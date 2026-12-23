@@ -104,6 +104,17 @@ func until(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// settled has every file of the library inspected, and waits until nothing
+// is writing about them any more. Setting up a library starts an inspection
+// in the background, which runs beside the one a test asks for. On a slow
+// machine it is still writing afterwards: over what a test changes by hand,
+// or about a file that a test has replaced.
+func settled(t *testing.T, e *env) {
+	t.Helper()
+	e.s.InspectNow()
+	until(t, "the library's own inspection to end", func() bool { return !e.s.inspecting.Load() })
+}
+
 // converterAnswered waits until ffmpeg has said what it can do. The server
 // itself waits only a moment for that (see abilities), and a test that is
 // about converting must not depend on how fast this machine starts ffmpeg.
@@ -428,6 +439,7 @@ func TestTheSettingsOfAConversion(t *testing.T) {
 		{"480p", nil, 5, 854, 480, 25, 1, hls.UltraFast, 2500, 20},
 		{"a small film is never enlarged", func(f hls.PictureFacts) hls.PictureFacts { f.Width, f.Height = 640, 360; return f }, 1, 640, 360, 25, 1, hls.VeryFast, 10000, 20},
 		{"a slow film keeps its rate at the setting that halves fast ones", nil, 4, 1280, 720, 25, 1, hls.SuperFast, 5000, 20},
+		{"and so does one of 30 a second, which is not fast yet", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum = 30; return f }, 4, 1280, 720, 30, 1, hls.SuperFast, 5000, 20},
 		{"50 a second is halved there", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum = 50; return f }, 4, 1280, 720, 25, 1, hls.SuperFast, 5000, 20},
 		{"and so is 59.94", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum, f.RateDen = 60000, 1001; return f }, 4, 1280, 720, 30000, 1001, hls.SuperFast, 5000, 20},
 		{"but not at any other setting", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum = 50; return f }, 3, 1280, 720, 50, 1, hls.VeryFast, 5000, 20},
@@ -856,6 +868,120 @@ func TestAConverterThatCouldNotBeAskedIsAskedAgainLater(t *testing.T) {
 	}
 }
 
+// ffmpeg may also never answer: it hangs, as programs do that a virus
+// scanner holds back. It is given up on after a while and asked again later,
+// as when it fails. Without that limit every film that needs converting
+// would be "not known yet" until the program is next started, and each Play
+// of one would wait for nothing.
+func TestAConverterThatHangsWhenAskedIsGivenUpOn(t *testing.T) {
+	hung := newHeldProgram(t, realFFmpeg(t))
+	hung.begin("hold") // and it is never let go
+	takes(t, &abilityAskLimit, 300*time.Millisecond)
+	takes(t, &abilityWait, 10*time.Millisecond)
+	e, c, film := oldFilmOn(t, hung)
+	until(t, "ffmpeg to be given up on", func() bool {
+		_, state := e.s.abilities()
+		return state == playback.ConverterSilent
+	})
+	if it := listed(t, e, c, film); it.Playable != "no" || !it.PCCannot || !strings.Contains(strings.Join(it.Reasons, " "), "did not answer when the app asked what it can do") {
+		t.Errorf("the list, once ffmpeg was given up on: %s (the PC cannot: %v) %q", it.Playable, it.PCCannot, it.Reasons)
+	}
+}
+
+// playedWhileAsked presses Play while ffmpeg has not said what it can do
+// (see stillAsked), and has ffmpeg answer once Play has not come back for as
+// long as given. It returns what Play said, and whether it had waited.
+func (e *env) playedWhileAsked(t *testing.T, c *http.Cookie, film string, long time.Duration, answer func()) (w *httptest.ResponseRecorder, waited bool) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w = e.do("POST", "/api/items/"+film+"/play", remote, c, nil)
+	}()
+	select {
+	case <-done:
+	case <-time.After(long):
+		waited = true
+	}
+	answer()
+	<-done
+	return w, waited
+}
+
+// A film may play as it is and still be better converted: a 4K film, for a
+// device that says it does not play 4K smoothly. Whoever presses Play just
+// after the program has started waits for ffmpeg's answer then too. The
+// fault: only a film that would otherwise have been refused waited. This one
+// was sent as it is, to stutter or not play at all, and was converted when
+// Play was pressed a few seconds later.
+func TestAFilmTheDeviceWarnedAboutWaitsForTheConvertersAnswer(t *testing.T) {
+	takes(t, &playWait, 2*time.Minute)
+	e := newConvertEnv(t)
+	made(t, "make a film browsers play", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=8", "-f", "lavfi", "-i", "sine=frequency=440:duration=8",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", filepath.Join(e.media, "Large Film (2019).mkv"))
+	c := e.setup()
+	settled(t, e)
+	film := e.firstItem(c, "Large Film")
+	// The library takes it for a 4K one, which would take this test longer
+	// to make than all the rest of it.
+	if _, err := e.s.db.Exec(`UPDATE streams SET width=3840, height=2160 WHERE kind='video'`); err != nil {
+		t.Fatal(err)
+	}
+	e.do("POST", "/api/capabilities", remote, c, map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": false}, "pageFullscreen": true})
+	answer := stillAsked(t, e)
+
+	// The list says what is true either way: it plays.
+	if it := listed(t, e, c, film); it.Playable != "yes" || it.Method != "direct" {
+		t.Errorf("the list, while ffmpeg has not answered: %s/%s %q", it.Playable, it.Method, it.Reasons)
+	}
+	w, waited := e.playedWhileAsked(t, c, film, 300*time.Millisecond, answer)
+	var p convertedAnswer
+	decode(t, w, &p)
+	if !waited || p.Plan.Method != "convert" || p.HLS == "" {
+		t.Errorf("Play, with ffmpeg answering a moment later (it waited: %v): %s", waited, w.Body)
+	}
+	if it := listed(t, e, c, film); it.Playable != "yes" || it.Method != "convert" {
+		t.Errorf("the list, once ffmpeg has answered: %s/%s %q", it.Playable, it.Method, it.Reasons)
+	}
+}
+
+// Everything else is played and listed at once, whatever ffmpeg is doing: a
+// film that plays as it is, and one that no converter would help.
+func TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer(t *testing.T) {
+	takes(t, &playWait, 2*time.Minute)
+	caps := func(smooth bool) map[string]any {
+		return map[string]any{"containers": map[string]bool{"mp4": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true}, "audio": map[string]bool{"aac": true},
+			"hls": true, "tall": map[string]bool{"h264": smooth, "hevc": smooth, "hevc10": smooth}, "pageFullscreen": true}
+	}
+	const hdr = `color_transfer='smpte2084', codec_tag='hvc1'`
+	for _, tc := range []struct {
+		name           string
+		picture, about string
+		smooth         bool
+	}{
+		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false},
+		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true},
+		// Turning HDR into normal colour is not built yet. Once it is, this
+		// film waits like any other 4K film the device warned about.
+		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false},
+	} {
+		v := oneCopy(t, "mp4", tc.picture, tc.about)
+		pretendPictures(t, v.env)
+		v.do("POST", "/api/capabilities", remote, v.c, caps(tc.smooth))
+		answer := stillAsked(t, v.env)
+		if it := listed(t, v.env, v.c, v.film); it.Playable != "yes" || it.Method != "direct" {
+			t.Errorf("%s: the list, while ffmpeg has not answered: %s/%s %q", tc.name, it.Playable, it.Method, it.Reasons)
+		}
+		w, waited := v.playedWhileAsked(t, v.c, v.film, 30*time.Second, answer)
+		var p convertedAnswer
+		decode(t, w, &p)
+		if waited || p.Plan.Playable != "yes" || p.Plan.Method != "direct" {
+			t.Errorf("%s: Play, while ffmpeg has not answered (it waited: %v): %s", tc.name, waited, w.Body)
+		}
+	}
+}
+
 // A look at a film on a disk that is slow to wake up is not waited for
 // without end. Play says that the film could not be read in time, which is
 // not that it cannot be played; the look carries on, and the next Play
@@ -1152,6 +1278,29 @@ func pretendPictures(t *testing.T, e *env) {
 	cv.mu.Lock()
 	cv.known, cv.can = true, hls.Abilities{X264: true, Basics: true}
 	cv.mu.Unlock()
+}
+
+// stillAsked makes a server that converts pictures behave as in the first
+// moments after the program has started: ffmpeg has been asked what it can
+// do, long enough ago that no list waits for it any more, and has not said.
+// It says so when the function that comes back is called.
+func stillAsked(t *testing.T, e *env) (answer func()) {
+	t.Helper()
+	cv := e.s.helpers.convert
+	asking := make(chan struct{})
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	if !cv.known {
+		t.Fatal("ffmpeg has not answered in the first place")
+	}
+	can := cv.can
+	cv.known, cv.can, cv.asking, cv.askedAt = false, hls.Abilities{}, asking, time.Now().Add(-time.Hour)
+	return func() {
+		cv.mu.Lock()
+		cv.known, cv.can, cv.asking = true, can, nil
+		cv.mu.Unlock()
+		close(asking)
+	}
 }
 
 // oneCopy is a library with one film in one file, recorded as inspected

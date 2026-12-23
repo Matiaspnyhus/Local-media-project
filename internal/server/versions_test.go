@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 	"github.com/Matiaspnyhus/Local-media-project/internal/playback"
@@ -544,5 +545,67 @@ func TestOfTwoCopiesToConvertTheBetterResultIsChosen(t *testing.T) {
 		if which(play.DurationMs) != tc.want {
 			t.Errorf("%s: Play opens the %s copy, want the %s copy", tc.name, which(play.DurationMs), tc.want)
 		}
+	}
+}
+
+// While ffmpeg has not said what it can do, no copy that needs converting
+// can be told from another by what would come out of it. Play waits for the
+// answer, and then the copies are weighed again: the one opened is the one
+// that is best with it. Which copy looked best before does not matter, not
+// even when that one plays: a copy the device warned about is no better than
+// one that is converted a moment later.
+func TestTheCopyIsChosenAgainOnceTheConverterHasAnswered(t *testing.T) {
+	takes(t, &playWait, 2*time.Minute)
+	noHEVC := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true}, "pageFullscreen": true}
+	tv := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": false, "hevc": false, "hevc10": false}, "pageFullscreen": true}
+	stereo := sound("aac", "eng", "", true, false)
+	for _, tc := range []struct {
+		name         string
+		caps         map[string]any
+		small, large string // the picture of the 1080p copy and of the 2160p copy
+		before       string // what the list says meanwhile, about the 2160p copy
+	}{
+		{"neither copy plays as it is", noHEVC, picture("hevc", 8, 1920, 1080), picture("hevc", 8, 3840, 2160), "unknown"},
+		{"the 4K copy is an HDR one, which no converter would help", noHEVC, picture("hevc", 8, 1920, 1080), picture("hevc", 10, 3840, 2160), "unknown"},
+		{"the 4K copy plays, but the device warned about it", tv, picture("mpeg4", 8, 1920, 1080), picture("hevc", 10, 3840, 2160), "yes"},
+	} {
+		v := twoVersions(t)
+		pretendPictures(t, v.env)
+		v.inspected(t, "1080p", "matroska", tc.small, stereo)
+		v.inspected(t, "2160p", "matroska", tc.large, stereo)
+		// Every picture here in more than 8 bits is an HDR one.
+		if _, err := v.s.db.Exec(`UPDATE streams SET color_transfer='smpte2084' WHERE bit_depth > 8`); err != nil {
+			t.Fatal(err)
+		}
+		v.do("POST", "/api/capabilities", remote, v.c, tc.caps)
+		answer := stillAsked(t, v.env)
+		if it := listed(t, v.env, v.c, v.film); which(it.DurationMs) != "2160p" || it.Playable != tc.before {
+			t.Errorf("%s: the list, while ffmpeg has not answered, judges the %s copy as %s, want the 2160p copy as %s", tc.name, which(it.DurationMs), it.Playable, tc.before)
+		}
+		w, waited := v.playedWhileAsked(t, v.c, v.film, 300*time.Millisecond, answer)
+		var play versionAnswer
+		decode(t, w, &play)
+		if !waited || which(play.DurationMs) != "1080p" {
+			t.Errorf("%s: Play, with ffmpeg answering a moment later (it waited: %v), opens the %s copy, want the 1080p copy", tc.name, waited, which(play.DurationMs))
+		}
+		if it := listed(t, v.env, v.c, v.film); which(it.DurationMs) != "1080p" || it.Playable != "yes" || it.Method != "convert" {
+			t.Errorf("%s: the list, once ffmpeg has answered, judges the %s copy as %s/%s", tc.name, which(it.DurationMs), it.Playable, it.Method)
+		}
+	}
+
+	// A copy that plays is opened at once. Whatever ffmpeg will say, none of
+	// the others can turn out better than it.
+	v := twoVersions(t)
+	pretendPictures(t, v.env)
+	v.inspected(t, "1080p", "matroska", picture("h264", 8, 1920, 1080), stereo)
+	v.inspected(t, "2160p", "matroska", picture("hevc", 8, 3840, 2160), stereo)
+	v.do("POST", "/api/capabilities", remote, v.c, noHEVC)
+	w, waited := v.playedWhileAsked(t, v.c, v.film, 30*time.Second, stillAsked(t, v.env))
+	var play versionAnswer
+	decode(t, w, &play)
+	if waited || which(play.DurationMs) != "1080p" || play.Plan.Method != "direct" {
+		t.Errorf("Play of a film with a copy that plays, while ffmpeg has not answered (it waited: %v), opens the %s copy (%s), want the 1080p copy at once", waited, which(play.DurationMs), play.Plan.Method)
 	}
 }

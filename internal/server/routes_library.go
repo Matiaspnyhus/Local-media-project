@@ -199,9 +199,10 @@ type version struct {
 	pixels int           // how large its picture is; 0 until the file has been inspected
 	frame  int           // where it is converted, the size it is shown at (see shownAs)
 	shown  int           // and how many pixels that is
-	// undecided says that the plan's no is only for now: the program has
-	// just started, and ffmpeg has not said yet whether it can convert
-	// pictures.
+	// undecided says that the plan is only for now. The program has just
+	// started, ffmpeg has not said yet whether it can convert pictures, and
+	// if it can, this copy is converted. Of the copy to play it also says
+	// that the pick between the copies is only for now (see preferred).
 	undecided bool
 }
 
@@ -292,12 +293,21 @@ func work(m playback.Method) int {
 // preferred is the copy to play, of the copies of one film or episode. The
 // lists and Play both ask here, so what a list says about a film is about
 // the very file Play then opens.
+//
+// While ffmpeg has not said what it can do, the pick may be only for now. A
+// copy that is converted a moment later is better than one that is doubtful,
+// that may not play or that does not. So where the pick is such a copy, and
+// another waits for ffmpeg's answer, the pick waits for it too.
 func preferred(copies []*version) *version {
-	best := copies[0]
-	for _, v := range copies[1:] {
+	best, waiting := copies[0], false
+	for _, v := range copies {
 		if v.before(best) {
 			best = v
 		}
+		waiting = waiting || v.undecided
+	}
+	if waiting && best.effort() > work(playback.Convert) {
+		best.undecided = true
 	}
 	return best
 }
@@ -368,14 +378,19 @@ func (s *Server) judge(u *User, copies []*version) error {
 	// What a film would need on this device with the PC otherwise idle: a
 	// list must not call a film unplayable because the PC happens to be
 	// converting for someone else at this moment.
-	caps, limits := s.playCaps(u), s.limits(nil)
+	caps, limits, want := s.playCaps(u), s.limits(nil), playback.Want{Audio: -1, Subtitle: -1}
+	hoped := withConverter(limits, ableConverter, "")
 	for _, v := range copies {
 		m := media[v.fileID]
-		v.plan = planOf(*m, v.durationMs, caps, playback.Want{Audio: -1, Subtitle: -1}, limits)
+		v.plan = planOf(*m, v.durationMs, caps, want, limits)
 		if v.plan.Method == playback.Convert {
 			v.frame, v.shown = shownAs(m.Video[0], v.plan.Video)
 		}
-		v.undecided = v.plan.PCCannot && limits.Converter == playback.ConverterAsked
+		if limits.Converter == playback.ConverterAsked {
+			// A film that plays as it is, and one that no converter would
+			// help, do not wait for ffmpeg's answer: it changes nothing.
+			v.undecided = planOf(*m, v.durationMs, caps, want, hoped).Method == playback.Convert
+		}
 	}
 	return nil
 }
@@ -514,7 +529,7 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 			v.Container = strings.TrimPrefix(strings.ToLower(filepath.Ext(c.rel)), ".")
 		}
 		v.Playable, v.Method, v.PCCannot = string(c.plan.Playable), string(c.plan.Method), c.plan.PCCannot
-		if c.undecided {
+		if c.undecided && c.plan.Playable == playback.No {
 			// The page keeps a list for a while. It must not go on calling
 			// a film unplayable that plays a moment from now.
 			v.Playable, v.PCCannot = string(playback.Unknown), false
