@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/ids"
@@ -549,11 +550,16 @@ func (s *storing) twins(e *entry) []*entry {
 	return out
 }
 
-// twin returns the one of them whose name agrees most.
+// twin returns the one of them whose name agrees most. One that can be
+// reached now comes before one on a drive that is away: that is the one it
+// can have been copied from.
 func (s *storing) twin(e *entry) *entry {
 	var best *entry
 	points := func(o *entry) (n int) {
 		if label(o.name()) == label(e.name()) {
+			n += 4
+		}
+		if !o.away && !o.unknown {
 			n += 2
 		}
 		if !o.renewed {
@@ -719,19 +725,29 @@ func (s *storing) restore(e *entry) error {
 			}
 			if k.folder == s.folder.Path {
 				s.keptFor["at "+k.rel] = append(s.keptFor["at "+k.rel], k)
+			} else if k.print == "" && k.size >= smallest {
+				// It had no fingerprint yet. In a folder that has another
+				// name now, or is on another drive, a file in the same
+				// place in it and of the same size is that file.
+				like := likeKey(k.rel, k.size)
+				s.keptFor[like] = append(s.keptFor[like], k)
 			}
 		}
 	}
 	list := s.keptFor[e.print]
 	if len(list) == 0 && e.fresh {
+		list = s.keptFor[likeKey(e.rel, e.at.size)]
+	}
+	if len(list) == 0 && e.fresh {
 		// Or it is where the film was. (It may be a better copy of it. But
 		// not if it is an episode, and the one that was here has another
-		// number now.)
+		// number now: then it is still in this folder. In another one there
+		// may be an old copy of it.)
 		list = s.keptFor["at "+e.rel]
 		if e.name().Kind == naming.Episode {
 			list = slices.DeleteFunc(slices.Clone(list), func(k kept) bool {
 				return k.print != "" && slices.ContainsFunc(s.prints[k.print], func(o *entry) bool {
-					return o != e && o.there() && o.at.size == k.size && label(o.name()) != label(e.name()) && !s.wasThere(o)
+					return o != e && o.lib == s.folder.ID && o.there() && o.at.size == k.size && label(o.name()) != label(e.name()) && !s.wasThere(o)
 				})
 			})
 		}
@@ -747,10 +763,14 @@ func (s *storing) restore(e *entry) error {
 	return nil
 }
 
+func likeKey(rel string, size int64) string {
+	return "like " + strconv.FormatInt(size, 10) + " " + rel
+}
+
 // wasThere reports whether a file was in its place already when what had
 // been watched of it was put aside.
 func (s *storing) wasThere(e *entry) bool {
-	return e.lib == s.folder.ID && slices.ContainsFunc(s.keptFor["at "+e.rel], func(k kept) bool { return k.print == e.print })
+	return slices.ContainsFunc(s.keptFor["at "+e.rel], func(k kept) bool { return k.print == e.print })
 }
 
 // crossOff removes the kept marks that have been given back.

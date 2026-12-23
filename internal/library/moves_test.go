@@ -419,6 +419,24 @@ func TestWhatPeopleDoWithFiles(t *testing.T) {
 			h.shows("Some Movie (2001); Good Show 1x1")
 			h.marked(map[string]string{"ann Films/Some Movie (2001).mkv": "watched"})
 		}},
+		{"a film is copied while the folder that it came from is not there", both, func(h *house) {
+			h.film("Films/One (2001).mkv", "one")
+			h.film("Films/Two (2002).mkv", "two")
+			h.look()
+			h.move("Films/One (2001).mkv", "More/Show S01E01.mkv")
+			h.move("Films", "unplugged")
+			h.look()
+			h.watch("ann", "More/Show S01E01.mkv")
+			h.copy("More/Show S01E01.mkv", "More/Zebra (2003).mkv", true)
+			h.look()
+			// It is a copy of the one that is there, and not of the one that
+			// may be on the drive.
+			h.marked(map[string]string{"ann More/Show S01E01.mkv": "watched", "ann More/Zebra (2003).mkv": "watched"})
+			h.move("unplugged", "Films")
+			h.look()
+			h.look()
+			h.marked(map[string]string{"ann More/Show S01E01.mkv": "watched", "ann More/Zebra (2003).mkv": "watched", "ann Films/Two (2002).mkv": ""})
+		}},
 		{"another program has the file open", both, func(h *house) {
 			h.film("Films/One (2001).mkv", "one")
 			h.film("Films/Two (2002).mkv", "two")
