@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,12 +29,20 @@ type Folder struct {
 	serial, serialNow string // of the drive it is on, as stored and as found (see drives.go)
 }
 
+// Refusal is an answer to the owner, in words for them: what they asked for
+// cannot be done, and nothing is the matter with the program. Any other
+// error is one they can do nothing with.
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
+
 // Why a folder is away.
 const (
-	Gone       = "gone"       // there is no such folder: its drive is not connected, or it has another name now
-	Unreadable = "unreadable" // it is there and cannot be read
-	Emptied    = "empty"      // it is there, and nothing is in it any more
-	Silent     = "silent"     // its drive does not answer
+	Gone       = "gone"          // there is no such folder: its drive is not connected, or it has another name now
+	Another    = "another drive" // Windows: another drive has the letter of its drive now, and does not hold the films
+	Unreadable = "unreadable"    // it is there and cannot be read
+	Emptied    = "empty"         // it is there, and nothing is in it any more
+	Silent     = "silent"        // its drive does not answer
 )
 
 // Reason says in plain words why the folder cannot be reached.
@@ -41,6 +50,8 @@ func (f Folder) Reason() string {
 	switch f.AwayWhy {
 	case Gone:
 		return "The folder is not there. If it is on a drive that can be unplugged, that drive is probably not connected. It may also have been given another name."
+	case Another:
+		return "Another drive has the letter of this folder's drive now, and the films are not on it. When the drive with the films is connected, Local Media finds it by itself, whatever its letter is then."
 	case Emptied:
 		return "There is nothing in the folder any more. That is how it looks when the drive with the films is not connected. If you have emptied it yourself, take it out of the library."
 	case Silent:
@@ -151,13 +162,12 @@ func StillAway(ctx context.Context, d *sql.DB, id string) (bool, error) {
 	if f == nil {
 		return true, sql.ErrNoRows
 	}
-	var known []*entry
-	if f.serial != "" {
-		if known, err = entriesWhere(d, `f.library_id=? AND f.missing=0`, id); err != nil {
-			return true, err
-		}
-	}
-	why, err := f.locate(ctx, d, known)
+	// (This is asked every few seconds for as long as a drive is unplugged,
+	// so the files of the folder are read from the database only when there
+	// is a drive to look for them on.)
+	why, err := f.locate(ctx, d, folders, false, func() ([]*entry, error) {
+		return entriesWhere(d, `f.library_id=? AND f.missing=0`, id)
+	})
 	if err != nil {
 		return true, err
 	}
@@ -177,47 +187,118 @@ func StillAway(ctx context.Context, d *sql.DB, id string) (bool, error) {
 	return why != "", ctx.Err()
 }
 
+// Changing runs the last part of a change of the library folders while
+// nothing else is done with them. That part only writes to the database.
+// Everything that is asked of a drive is asked before it: a drive may take
+// long to answer or never do, and whoever holds the library folders keeps
+// everybody else from them. Its error is that of do, or why do was not run.
+type Changing func(do func() error) error
+
+func atOnce(do func() error) error { return do() }
+
+// errAskAgain says that the library folders are no longer those that the
+// drives were asked about.
+var errAskAgain = errors.New("the library folders have been changed meanwhile")
+
 // Add makes a folder part of the library and returns its ID.
 func Add(d *sql.DB, folder string) (string, error) {
-	p, err := openFolder(folder)
+	return AddWith(context.Background(), d, folder, atOnce)
+}
+
+// AddWith is Add for a program that does something else at the same time.
+func AddWith(ctx context.Context, d *sql.DB, folder string, change Changing) (string, error) {
+	id := ids.New()
+	err := asking(func() error {
+		p, err := openFolder(ctx, folder)
+		if err != nil {
+			return err
+		}
+		among, err := apart(ctx, d, p, "")
+		if err != nil {
+			return err
+		}
+		return change(func() error {
+			if err := unchanged(d, among); err != nil {
+				return err
+			}
+			_, err := d.Exec(`INSERT INTO libraries(id,name,path,created_at) VALUES(?,?,?,?)`, id, nameOf(p), p, time.Now().Unix())
+			return onlyOnce(err)
+		})
+	})
 	if err != nil {
 		return "", err
 	}
-	if err := apart(d, p, ""); err != nil {
-		return "", err
-	}
-	id := ids.New()
-	if _, err := d.Exec(`INSERT INTO libraries(id,name,path,created_at) VALUES(?,?,?,?)`, id, nameOf(p), p, time.Now().Unix()); err != nil {
-		return "", errors.New("that folder is already in the library")
-	}
 	return id, nil
+}
+
+// asking repeats a change of the library folders, from its questions to the
+// drives on, for as long as somebody else has changed the folders between
+// the questions and the change itself.
+func asking(change func() error) error {
+	for range 5 {
+		if err := change(); err != errAskAgain {
+			return err
+		}
+	}
+	return Refusal("the library folders are being changed by somebody else at this moment. Try again")
+}
+
+// places says which library folders there are, and where.
+func places(folders []Folder) string {
+	var out strings.Builder
+	for _, f := range folders {
+		out.WriteString(f.ID + "\x00" + f.Path + "\x00")
+	}
+	return out.String()
+}
+
+func unchanged(q queryer, among string) error {
+	folders, err := Folders(q)
+	if err == nil && places(folders) != among {
+		err = errAskAgain
+	}
+	return err
+}
+
+// onlyOnce puts words to the one error of the database that the owner can do
+// something about: no two library folders have the same path. (Any other,
+// such as a full disk, is not the fault of the folder.)
+func onlyOnce(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: libraries.path") {
+		return Refusal("that folder is already in the library")
+	}
+	return err
 }
 
 // openFolder returns the full path of a folder that somebody chose, once it
 // is sure that it can be read. If it is a link, that of the folder it leads
 // to: a link may later lead elsewhere without anybody noticing.
-func openFolder(folder string) (string, error) {
+func openFolder(ctx context.Context, folder string) (string, error) {
 	abs, err := filepath.Abs(folder)
 	if err != nil {
 		return "", err
 	}
-	return patiently(context.Background(), abs, drivePatience, func(context.Context, func()) (string, error) {
+	p, err := patiently(ctx, abs, drivePatience, func(context.Context, func()) (string, error) {
 		p := abs
 		if real, err := filepath.EvalSymlinks(abs); err == nil {
 			p = real
 		} // (On Windows this fails on a few kinds of drives that work.)
 		st, err := os.Stat(p)
 		if err != nil {
-			return "", errors.New("that folder cannot be opened")
+			return "", Refusal("that folder cannot be opened")
 		}
 		if !st.IsDir() {
-			return "", errors.New("that is a file, not a folder")
+			return "", Refusal("that is a file, not a folder")
 		}
 		if _, err := readFolder(p); err != nil {
-			return "", errors.New("that folder cannot be opened")
+			return "", Refusal("that folder cannot be opened")
 		}
 		return p, nil
 	})
+	if err == ErrSilent {
+		err = Refusal("the drive that folder is on does not answer")
+	}
+	return p, err
 }
 
 // nameOf is what a library folder is called in the lists.
@@ -231,47 +312,93 @@ func nameOf(p string) string {
 	return "This computer"
 }
 
+// apartPatience is how long another library folder's drive may take to say
+// whether that folder is the chosen one, or in it, or around it. (A hard disk
+// that was asleep needs about ten seconds.)
+var apartPatience = 15 * time.Second
+
 // apart makes sure that a folder is neither in another library folder nor
 // around one (every film in both would be in the library twice), and not
-// the program's own.
-func apart(q queryer, p, except string) error {
-	if own := ownFolder(q); own != "" && within(p, own) {
-		return errors.New("that is the folder Local Media keeps its own things in")
+// the program's own. It returns among which library folders it is so (see
+// places).
+func apart(ctx context.Context, q queryer, p, except string) (among string, err error) {
+	if own := ownFolder(q); own != "" {
+		if in, _ := lies(ctx, p, own, apartPatience); in {
+			return "", Refusal("that is the folder Local Media keeps its own things in")
+		}
 	}
 	folders, err := Folders(q)
 	if err != nil {
-		return err
+		return "", err
 	}
-	for _, f := range folders {
+	// All are asked at once: the owner is waiting, and more than one of the
+	// drives may not answer.
+	type way struct{ in, around bool }
+	ways := make([]way, len(folders))
+	var all sync.WaitGroup
+	for i, f := range folders {
 		if f.ID == except {
 			continue
 		}
-		switch in, around := within(p, f.Path), within(f.Path, p); {
-		case in && around:
-			return errors.New("that folder is already in the library")
-		case in:
-			return fmt.Errorf("that folder is inside “%s”, which is in the library already, with everything in it", f.Name)
-		case around:
-			return fmt.Errorf("“%s”, which is in the library already, is inside that folder. Every film in it would be there twice. Take “%s” out of the library first, or choose another folder", f.Name, f.Name)
+		patience := apartPatience
+		if f.AwaySince != 0 {
+			patience /= 5 // it has had its time already
+		}
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			ways[i].in, ways[i].around = lies(ctx, p, f.Path, patience)
+		}()
+	}
+	all.Wait()
+	for i, f := range folders {
+		switch w := ways[i]; {
+		case w.in && w.around:
+			return "", Refusal("that folder is already in the library")
+		case w.in:
+			return "", Refusal(fmt.Sprintf("that folder is inside “%s”, which is in the library already, with everything in it", f.Name))
+		case w.around:
+			return "", Refusal(fmt.Sprintf("“%s”, which is in the library already, is inside that folder. Every film in it would be there twice. Take “%s” out of the library first, or choose another folder", f.Name, f.Name))
 		}
 	}
-	return nil
+	return places(folders), ctx.Err()
 }
 
-// within reports whether the folder at p is the one at q, or somewhere in
-// it. It asks the drives, as there can be more than one path to a folder;
-// for one that is not there now, what the paths say has to do.
-func within(p, q string) bool {
-	if at, err := os.Stat(q); err == nil {
-		for dir := p; ; dir = filepath.Dir(dir) {
-			if st, err := os.Stat(dir); err == nil && os.SameFile(st, at) {
-				return true
-			}
-			if filepath.Dir(dir) == dir {
-				break
-			}
+// lies reports how the folder at p lies to the one at q: in it, around it,
+// or both, and then they are the same. The drives are asked, as there can be
+// more than one path to a folder. For one that is not there now, or does not
+// answer in time, what the paths say has to do.
+func lies(ctx context.Context, p, q string, patience time.Duration) (in, around bool) {
+	type way struct{ in, around bool }
+	w, _ := patiently(ctx, q, patience, func(context.Context, func()) (way, error) {
+		return way{leads(p, q), leads(q, p)}, nil
+	})
+	return w.in || below(p, q), w.around || below(q, p)
+}
+
+// leads reports whether the folder at p is the one at q, or somewhere in it,
+// going by what the drives say. It must be called through patiently. (On
+// Windows also os.SameFile asks the drive.)
+func leads(p, q string) bool {
+	if touch(q) != nil {
+		return false
+	}
+	at, err := os.Stat(q)
+	if err != nil {
+		return false
+	}
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if st, err := os.Stat(dir); err == nil && os.SameFile(st, at) {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
 		}
 	}
+}
+
+// below is the same going by the paths alone.
+func below(p, q string) bool {
 	p, q = filepath.Clean(p), filepath.Clean(q)
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		p, q = strings.ToLower(p), strings.ToLower(q)
@@ -297,33 +424,68 @@ var (
 // Nothing is changed before the same films have been found there: most of
 // them, or, if the owner insists (anyway), at least one.
 func MoveTo(ctx context.Context, d *sql.DB, id, folder string, anyway bool) (Comparison, error) {
-	var c Comparison
-	folders, err := folderRows(d)
-	if err != nil {
-		return c, err
-	}
-	f := folders[id]
-	if f == nil {
-		return c, sql.ErrNoRows
-	}
-	p, err := openFolder(folder)
-	if err != nil {
-		return c, err
-	}
-	if err := apart(d, p, id); err != nil {
-		return c, err
-	}
-	known, err := entriesWhere(d, `f.library_id=? AND f.missing=0`, id)
-	if err != nil {
-		return c, err
-	}
-	own := ownFolder(d)
-	there, err := patiently(ctx, p, drivePatience, func(ctx context.Context, beat func()) (*found, error) { return walk(ctx, beat, p, own) })
-	if err != nil {
-		return c, errors.New("that folder cannot be read")
-	}
-	// The same file: under the same path, or at least with the same name.
-	// (The folder above the old one may have been chosen, or the one below.)
+	return MoveToWith(ctx, d, id, folder, anyway, atOnce)
+}
+
+// MoveToWith is MoveTo for a program that does something else at the same
+// time.
+func MoveToWith(ctx context.Context, d *sql.DB, id, folder string, anyway bool, change Changing) (c Comparison, err error) {
+	err = asking(func() error {
+		folders, err := folderRows(d)
+		if err != nil {
+			return err
+		}
+		f := folders[id]
+		if f == nil {
+			return sql.ErrNoRows
+		}
+		p, err := openFolder(ctx, folder)
+		if err != nil {
+			return err
+		}
+		among, err := apart(ctx, d, p, id)
+		if err != nil {
+			return err
+		}
+		known, err := entriesWhere(d, `f.library_id=? AND f.missing=0`, id)
+		if err != nil {
+			return err
+		}
+		own := ownFolder(d)
+		there, err := patiently(ctx, p, drivePatience, func(ctx context.Context, beat func()) (*found, error) { return walk(ctx, beat, p, own) })
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return Refusal("that folder cannot be read")
+		}
+		c = there.compare(known)
+		switch {
+		case c.Known > 0 && c.Found == 0:
+			return ErrNotTheSame
+		case c.Found*2 < c.Known && !anyway:
+			return ErrFewFound
+		}
+		name := f.Name
+		if name == nameOf(f.Path) {
+			name = nameOf(p)
+		}
+		return change(func() error {
+			if err := unchanged(d, among); err != nil {
+				return err
+			}
+			_, err := d.Exec(`UPDATE libraries SET path=?, name=?, drive_serial='' WHERE id=?`, p, name, id)
+			return onlyOnce(err)
+		})
+	})
+	return c, err
+}
+
+// compare counts how many of the files that are known are among those that
+// were found, wherever in the folder: under the same path, or at least with
+// the same name. (The folder above the old one may have been chosen, or the
+// one below.)
+func (there *found) compare(known []*entry) (c Comparison) {
 	type face struct {
 		name string
 		size int64
@@ -332,26 +494,16 @@ func MoveTo(ctx context.Context, d *sql.DB, id, folder string, anyway bool) (Com
 	for rel, at := range there.files {
 		faces[face{path.Base(rel), at.size}] = true
 	}
-	c.Known = len(known)
 	for _, e := range known {
+		if e.missing {
+			continue
+		}
+		c.Known++
 		if faces[face{path.Base(e.rel), e.at.size}] {
 			c.Found++
 		}
 	}
-	switch {
-	case c.Known > 0 && c.Found == 0:
-		return c, ErrNotTheSame
-	case c.Found*2 < c.Known && !anyway:
-		return c, ErrFewFound
-	}
-	name := f.Name
-	if name == nameOf(f.Path) {
-		name = nameOf(p)
-	}
-	if _, err := d.Exec(`UPDATE libraries SET path=?, name=?, drive_serial='' WHERE id=?`, p, name, id); err != nil {
-		return c, err
-	}
-	return c, nil
+	return c
 }
 
 // Remove takes a folder out of the library. Nothing on the disk is touched.
