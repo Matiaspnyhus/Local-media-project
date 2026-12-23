@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -89,9 +90,10 @@ func HashToken(secret string) string {
 }
 
 // ValidatePassword applies the one password rule: long enough to resist
-// guessing over a home network.
+// guessing over a home network. The length is counted in letters, as the
+// message says. (An "ø" takes two bytes, so four of them are eight.)
 func ValidatePassword(p string) error {
-	if len(p) < 8 {
+	if utf8.RuneCountInString(p) < 8 {
 		return errors.New("the password needs at least 8 characters")
 	}
 	if len(p) > 256 {
