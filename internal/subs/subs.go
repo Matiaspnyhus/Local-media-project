@@ -122,6 +122,10 @@
 //
 // and where that is not above zero, "-ss" is left out.
 //
+// A track without a single caption (its FirstMs is -1) is left out of all
+// this. There is nothing to lay over, and ffmpeg may refuse to open its file:
+// it does for a ".mks", and then nothing of the film is played at all.
+//
 // SIZE depends on the kind of file. The captions of a Blu-ray disc (".sup")
 // keep their shape: "W:H:force_original_aspect_ratio=decrease". Those of a
 // DVD or a broadcast (".mks") lie on the picture as it is stored, which can
