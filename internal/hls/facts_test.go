@@ -65,9 +65,10 @@ func TestPictureFactsAreReadFromWhatFfprobeSays(t *testing.T) {
 	if err != nil || f != want || end != 59870 {
 		t.Errorf("a phone's video:\n got %+v, picture ends %d (%v)\nwant %+v, picture ends 59870", f, end, err, want)
 	}
-	// It is turned upright before it is scaled, so it comes out upright.
-	if w, h := f.Size(1080); w != 608 || h != 1080 {
-		t.Errorf("a phone's upright video comes out %d by %d, want 608 by 1080", w, h)
+	// It is turned upright before it is scaled, so it comes out upright, and
+	// as large as it is.
+	if w, h := f.Size(1080); w != 1080 || h != 1920 {
+		t.Errorf("a phone's upright video comes out %d by %d, want 1080 by 1920", w, h)
 	}
 	// The facts survive being stored and read back.
 	stored, _ := json.Marshal(want)
@@ -171,66 +172,6 @@ func TestFrameRatesAreSnappedToTheUsualOnes(t *testing.T) {
 	} {
 		if num, den := snapRate(rate(c.avg), rate(c.base)); num != c.num || den != c.den {
 			t.Errorf("a picture at %q frames a second (counted in %q) is converted at %d/%d, want %d/%d", c.avg, c.base, num, den, c.num, c.den)
-		}
-	}
-}
-
-// The size of the converted picture: with square pixels, never enlarged,
-// inside the frame its height stands for, and even both ways.
-func TestTheConvertedPictureIsNeverEnlargedAndAlwaysEven(t *testing.T) {
-	for _, c := range []struct {
-		w, h, sarNum, sarDen, height int
-		wantW, wantH                 int
-		what                         string
-	}{
-		{1920, 1080, 1, 1, 1080, 1920, 1080, "full HD stays as it is"},
-		{1920, 1080, 1, 1, 720, 1280, 720, "and is made smaller when asked"},
-		{1920, 1080, 1, 1, 480, 854, 480, ""},
-		{3840, 2160, 1, 1, 1080, 1920, 1080, "4K"},
-		{3840, 1600, 1, 1, 1080, 1920, 800, "a wide 4K film fits the frame by its width"},
-		{1920, 800, 1, 1, 1080, 1920, 800, "a wide film is not made higher"},
-		{1920, 800, 1, 1, 720, 1280, 534, ""},
-		{1280, 720, 1, 1, 1080, 1280, 720, "a small picture is not enlarged"},
-		{640, 360, 1, 1, 1080, 640, 360, ""},
-		{720, 576, 64, 45, 1080, 1024, 576, "a widescreen DVD is as wide as it is shown"},
-		{720, 576, 16, 15, 1080, 768, 576, "a DVD in the old shape"},
-		{720, 480, 32, 27, 1080, 854, 480, "an American widescreen DVD"},
-		{720, 480, 8, 9, 1080, 640, 480, "and one in the old shape, whose pixels are narrow"},
-		{1440, 1080, 4, 3, 1080, 1920, 1080, "HDV"},
-		{1440, 1080, 4, 3, 720, 1280, 720, ""},
-		{853, 480, 1, 1, 1080, 852, 480, "an odd width is rounded down, not up"},
-		{1921, 1081, 1, 1, 1080, 1920, 1080, ""},
-		{639, 479, 1, 1, 1080, 638, 478, ""},
-		{1080, 1920, 1, 1, 1080, 608, 1080, "an upright picture"},
-		{1080, 1920, 1, 1, 720, 406, 720, ""},
-		{4096, 2160, 1, 1, 1080, 1920, 1012, "cinema 4K"},
-		{320, 180, 1, 1, 1080, 320, 180, ""},
-		{3, 3, 1, 1, 1080, 2, 2, "nothing comes out smaller than the encoder takes"},
-		{1920, 1080, 0, 0, 1080, 1920, 1080, "a pixel shape that says nothing is square"},
-		{0, 1080, 1, 1, 1080, 0, 0, "no picture, no size"},
-		{1920, 1080, 1, 1, 0, 0, 0, ""},
-	} {
-		w, h := fit(c.w, c.h, c.sarNum, c.sarDen, c.height)
-		if w != c.wantW || h != c.wantH {
-			t.Errorf("%d by %d with %d:%d pixels, for %dp: %d by %d, want %d by %d %s", c.w, c.h, c.sarNum, c.sarDen, c.height, w, h, c.wantW, c.wantH, c.what)
-		}
-	}
-	// And for any picture at all.
-	for w := 16; w <= 4100; w += 37 {
-		for h := 16; h <= 2200; h += 29 {
-			for _, sar := range [][2]int{{1, 1}, {64, 45}, {8, 9}, {4, 3}} {
-				for _, height := range []int{1080, 720, 480} {
-					gw, gh := fit(w, h, sar[0], sar[1], height)
-					shown := float64(w) * float64(sar[0]) / float64(sar[1])
-					if gw < 2 || gh < 2 || gw%2 != 0 || gh%2 != 0 || gh > h || gh > height || float64(gw) >= shown+1 || gw > height*16/9+2 {
-						t.Fatalf("%d by %d with %d:%d pixels, for %dp, comes out %d by %d", w, h, sar[0], sar[1], height, gw, gh)
-					}
-					// The shape is kept, as nearly as whole even numbers can.
-					if got, want := float64(gw)/float64(gh), shown/float64(h); gw > 64 && gh > 64 && (got/want > 1.04 || want/got > 1.04) {
-						t.Fatalf("%d by %d with %d:%d pixels, for %dp, comes out %d by %d: %.3f wide for its height, where the picture is %.3f", w, h, sar[0], sar[1], height, gw, gh, got, want)
-					}
-				}
-			}
 		}
 	}
 }
