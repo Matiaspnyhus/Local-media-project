@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -143,6 +144,19 @@ type job struct {
 
 func (j job) path() string { return filepath.Join(j.root, filepath.FromSlash(j.rel)) }
 
+// passed reports whether the file has gone from its path by now, or another
+// one is there. (On some drives the date that comes with a folder is
+// rounded, and that of the file by itself is not. Such a file must not be
+// left out for ever, so a difference of two seconds is none.)
+func (j job) passed() bool {
+	st, err := os.Stat(j.path())
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	at := stampOf(st)
+	return at.size != j.at.size || at.mtime > j.at.mtime+2 || at.mtime < j.at.mtime-2
+}
+
 func jobs(d *sql.DB, where string, args ...any) ([]job, error) {
 	rows, err := d.Query(`SELECT f.id, f.library_id, l.path, f.rel_path, f.size, f.mtime, f.tries, f.print_size<>f.size OR f.print_mtime<>f.mtime, `+unreadable+`
 		FROM files f JOIN libraries l ON l.id=f.library_id WHERE `+where, args...)
@@ -169,6 +183,15 @@ var inspectPatience = 90 * time.Second
 // Inspect finds out what is in every file for which that is not known, and
 // tries those again that could not be read and are due. version is which
 // version of the program this is.
+//
+// The list of files is made at the beginning, and a large library takes
+// hours. In the meantime episodes may be given other numbers, and then what
+// is read under a path is not what is in the file that had it. What was
+// read of one episode used to be stored for another, for good, and the
+// second half of it could not be reached. So each file is held against what
+// is known of it before it is read and after. If it is not the one that was
+// meant, nothing is stored: the next look finds out what is where, and what
+// has not been inspected is inspected after that.
 func Inspect(ctx context.Context, d *sql.DB, ffprobe, version string) (ProbeResult, error) {
 	var res ProbeResult
 	if ffprobe == "" {
@@ -186,6 +209,7 @@ func Inspect(ctx context.Context, d *sql.DB, ffprobe, version string) (ProbeResu
 		err   error
 		print printed
 		away  bool // the file could not be opened
+		other bool // it is not the file that was meant
 	}
 	var mu sync.Mutex
 	lost := map[string]bool{} // library folders that turned out to be away
@@ -205,12 +229,18 @@ func Inspect(ctx context.Context, d *sql.DB, ffprobe, version string) (ProbeResu
 				res.err = caught(func() (err error) {
 					// (Opened here first: otherwise ffprobe would be started
 					// for every file that cannot be.)
-					if err = opens(j.path()); err == nil {
+					if err = opens(j.path()); err == nil && !j.passed() {
 						res.r, err = probe.Run(ctx, ffprobe, j.path())
 					}
 					return err
 				})
 				beat()
+				if res.other = j.passed(); res.other {
+					// (Unless it is not there because the drive has gone.)
+					_, err := readFolder(j.root)
+					res.away = err != nil
+					return res, err
+				}
 				if res.err == nil && !j.print {
 					return res, nil
 				}
@@ -244,7 +274,7 @@ func Inspect(ctx context.Context, d *sql.DB, ffprobe, version string) (ProbeResu
 	}()
 	var failure error
 	for r := range results {
-		if failure != nil {
+		if failure != nil || r.other {
 			continue
 		}
 		switch {
@@ -348,9 +378,13 @@ func storeProbe(d *sql.DB, fileID string, at stamp, r probe.Result) error {
 	if _, err := tx.Exec(`DELETE FROM streams WHERE file_id=?`, fileID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE files SET probed=1, probed_size=?, probed_mtime=?, duration_ms=?, container=?, bit_rate=?, tries=0, retry_at=0, tried_by='' WHERE id=?`,
-		at.size, at.mtime, r.DurationMs, r.Container, r.BitRate, fileID); err != nil {
+	res, err := tx.Exec(`UPDATE files SET probed=1, probed_size=?, probed_mtime=?, duration_ms=?, container=?, bit_rate=?, tries=0, retry_at=0, tried_by='' WHERE id=?`,
+		at.size, at.mtime, r.DurationMs, r.Container, r.BitRate, fileID)
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil // its folder has been taken out of the library meanwhile
 	}
 	for _, s := range r.Streams {
 		if _, err := tx.Exec(`INSERT INTO streams(file_id,idx,kind,codec,profile,level,width,height,pix_fmt,bit_depth,color_transfer,color_primaries,frame_rate,channels,channel_layout,sample_rate,bit_rate,language,title,is_default,is_forced,is_commentary,is_hearing_impaired,side_data,codec_tag)
