@@ -485,15 +485,18 @@ func (l *look) match() error {
 			bare[e.at] = append(bare[e.at], e)
 		}
 	})
-	rivals := map[stamp]int{}
+	rivals := map[stamp][]*spot{}
 	for _, s := range l.spots {
 		if s.from == nil {
-			rivals[s.at]++
+			rivals[s.at] = append(rivals[s.at], s)
 		}
 	}
-	for _, s := range l.spots {
-		if s.from == nil && rivals[s.at] == 1 && len(bare[s.at]) == 1 {
-			s.takes(bare[s.at][0])
+	for at, list := range rivals {
+		// (Or several that are copies of each other: it was renamed, and
+		// copied as well. Then it does not matter which of them it is.)
+		p := list[0].fingerprint()
+		if len(bare[at]) == 1 && (len(list) == 1 || p != "" && !slices.ContainsFunc(list, func(s *spot) bool { return s.fingerprint() != p })) {
+			list[0].takes(bare[at][0])
 		}
 	}
 	return l.matchGrown()
