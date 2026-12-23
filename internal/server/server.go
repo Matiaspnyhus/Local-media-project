@@ -247,7 +247,8 @@ func (s *Server) inspectSoon() {
 			s.inspect(ffprobe)
 			// By its fingerprint a file is known again when it has been
 			// moved. That is found out also where there is no inspector.
-			if err := library.PrintPending(s.ctx, s.db); err != nil && s.ctx.Err() == nil {
+			// (It can take long, and new films are inspected first.)
+			if err := library.PrintPending(s.ctx, s.db, s.inspectAsk.Load); err != nil && s.ctx.Err() == nil {
 				s.cannot("remember what the files look like", err)
 			}
 		}
@@ -341,7 +342,7 @@ func (s *Server) EnrichNow() {
 // InspectNow inspects pending files and waits; tests use it.
 func (s *Server) InspectNow() {
 	s.inspect(s.ffprobe)
-	library.PrintPending(s.ctx, s.db)
+	library.PrintPending(s.ctx, s.db, func() bool { return false })
 }
 
 // Routes returns the route table (used by tests to prove nothing is open).

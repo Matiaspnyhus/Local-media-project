@@ -110,6 +110,8 @@ func (h *house) remove(p string) {
 	}
 }
 
+func never() bool { return false }
+
 // look looks through the given folders, or all of them.
 func (h *house) look(folders ...string) ScanResult {
 	h.t.Helper()
@@ -132,7 +134,7 @@ func (h *house) look(folders ...string) ScanResult {
 	}
 	h.sound()
 	if h.prints {
-		if err := PrintPending(context.Background(), h.d); err != nil {
+		if err := PrintPending(context.Background(), h.d, never); err != nil {
 			h.t.Fatal(err)
 		}
 		h.sound()

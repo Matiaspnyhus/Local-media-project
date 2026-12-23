@@ -407,10 +407,10 @@ func printOne(path string) printed {
 }
 
 // printAll takes fingerprints with a few readers at once.
-func printAll(ctx context.Context, beat func(), root string, rels []string) map[string]printed {
+func printAll(ctx context.Context, beat func(), readers int, root string, rels []string) map[string]printed {
 	out := make(map[string]printed, len(rels))
 	var mu sync.Mutex
-	each(4, rels, func(rel string) {
+	each(readers, rels, func(rel string) {
 		if ctx.Err() != nil {
 			return
 		}

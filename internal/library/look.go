@@ -531,7 +531,7 @@ func (l *look) takePrints() error {
 	}
 	root := l.folder.Path
 	prints, err := patiently(l.ctx, root, drivePatience, func(ctx context.Context, beat func()) (map[string]printed, error) {
-		prints := printAll(ctx, beat, root, rels)
+		prints := printAll(ctx, beat, 4, root, rels)
 		for _, p := range prints {
 			if p.err == nil {
 				continue
@@ -583,7 +583,7 @@ func (l *look) takePrints() error {
 			rels = append(rels, e.rel)
 		}
 		prints, err := patiently(l.ctx, root, drivePatience, func(ctx context.Context, beat func()) (map[string]printed, error) {
-			return printAll(ctx, beat, root, rels), ctx.Err()
+			return printAll(ctx, beat, 4, root, rels), ctx.Err()
 		})
 		for _, e := range list {
 			if p, ok := prints[e.rel]; err == nil && ok && p.err == nil && p.at == e.at {

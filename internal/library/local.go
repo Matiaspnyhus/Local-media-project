@@ -134,7 +134,7 @@ func aboutItems(q queryer, library string, only []string) (map[string]about, err
 	out := map[string]about{}
 	read := func(where string, args ...any) error {
 		rows, err := q.Query(`SELECT i.id, i.kind, i.name_source, i.poster, COALESCE(sh.id,''), COALESCE(sh.name_source,''), COALESCE(sh.poster,'')
-			FROM items i LEFT JOIN items sh ON sh.id=i.show_id AND i.kind='episode' WHERE i.library_id=? AND i.kind IN ('movie','episode')`+where, append([]any{library}, args...)...)
+			FROM items i LEFT JOIN items sh ON sh.id=i.show_id AND i.kind='episode' WHERE `+where, args...)
 		if err != nil {
 			return err
 		}
@@ -150,11 +150,14 @@ func aboutItems(q queryer, library string, only []string) (map[string]about, err
 		return rows.Err()
 	}
 	if only == nil {
-		return out, read(``)
+		return out, read(`i.library_id=? AND i.kind IN ('movie','episode')`, library)
 	}
 	for len(only) > 0 {
 		n := min(400, len(only))
-		if err := read(` AND i.id IN (`+marksFor(n)+`)`, asArgs(only[:n])...); err != nil {
+		// (With the plus signs SQLite starts from the ids. In a database it
+		// had not measured yet it started from the library folder instead,
+		// and read all of it for every 400 items.)
+		if err := read(`i.id IN (`+marksFor(n)+`) AND +i.library_id=? AND +i.kind IN ('movie','episode')`, append(asArgs(only[:n]), library)...); err != nil {
 			return nil, err
 		}
 		only = only[n:]
