@@ -186,7 +186,8 @@ func TestASecondJumpDuringARestartIsAnswered(t *testing.T) {
 
 // The idle check stops a converter nobody has asked anything of for a
 // while and deletes its chunks. A viewer who presses play at that very
-// moment gets the film: what is started for them is not swept away.
+// moment gets the film: what is still there is handed over at once, and
+// what is started for them is not swept away.
 func TestPressingPlayWhileTheIdleCheckIsStopping(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	spec := longSpec(t, ffmpeg, ffprobe, "ann")
@@ -195,25 +196,30 @@ func TestPressingPlayWhileTheIdleCheckIsStopping(t *testing.T) {
 	m.Ahead, m.IdleStop = 2, 50*time.Millisecond
 	bg := context.Background()
 	token := m.Open(spec)
-	for round := 0; round < 3; round++ {
-		if _, err := m.Segment(bg, token, 0); err != nil {
+	for round, next := range []int{4, 1, 4} { // not made yet; made already; not made yet
+		at := 5 * round
+		if _, err := m.Segment(bg, token, at); err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
+		running(t, m, token, "it is two chunks ahead", func(s *session, r *run) bool { return r.next == at+3 })
 		reached, resume := gap(t, m)
 		arrive(t, reached) // within a second or so: the idle check is stopping ffmpeg
 		play := make(chan error, 1)
 		go func() {
-			b, err := m.Segment(bg, token, 1)
+			b, err := m.Segment(bg, token, at+next)
 			if err == nil && len(b) == 0 {
 				err = errors.New("an empty chunk")
 			}
 			play <- err
 		}()
-		time.Sleep(moment)
-		resume()
+		if next > 1 {
+			time.Sleep(moment)
+			resume()
+		}
 		if err := <-play; err != nil {
 			t.Fatalf("round %d: pressing play as the idle check stopped the converter: %v", round, err)
 		}
+		resume()
 	}
 }
 

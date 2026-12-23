@@ -1076,14 +1076,14 @@ func TestChunksThatVanishFromTheDiskAreMadeAgain(t *testing.T) {
 			t.Fatalf("request %d after the chunks vanished: %d bytes, %v, after %v", i, len(b), err, time.Since(start))
 		}
 		if i == 1 && !bytes.Equal(b, header) {
-			t.Errorf("the header made again differs from the first (%d and %d bytes)", len(b), len(header))
+			t.Errorf("the header differs from the one given first (%d and %d bytes)", len(b), len(header))
 		}
 	}
 	m.mu.Lock()
 	starts := s.starts
 	m.mu.Unlock()
-	if starts != 3 {
-		t.Errorf("ffmpeg was started %d times, want 3 (the film, and once for each time its chunks vanished)", starts)
+	if starts != 2 {
+		t.Errorf("ffmpeg was started %d times, want 2 (the film, and once for the chunk that had vanished: the header is not kept on the disk)", starts)
 	}
 }
 
