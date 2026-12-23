@@ -8,6 +8,8 @@
 //   --out <folder>   where the pictures go (a new folder, whose name is said)
 //   --only <a,b>     only these screens; --list says which there are
 //   --size <a,b>     only these sizes: pc, phone, tv
+//   --scheme <s>     light (the default) or dark: what the device asks for
+//   --agent <name>   what the browser calls itself, such as SMART-TV
 //   --bin <file>     another build of the program (./localmedia, or LOCALMEDIA_BIN)
 //   --list           say which screens there are, and stop
 //
@@ -137,6 +139,7 @@ const cards = ['playback-card', 'settings', 'updates']
 
 const { values: opt } = parseArgs({ options: {
   port: { type: 'string', default: '18600' }, out: { type: 'string' }, only: { type: 'string' }, size: { type: 'string' },
+  scheme: { type: 'string', default: 'light' }, agent: { type: 'string' },
   bin: { type: 'string', default: process.env.LOCALMEDIA_BIN || join(here, '..', process.platform === 'win32' ? 'localmedia.exe' : 'localmedia') },
   list: { type: 'boolean' },
 } })
@@ -427,7 +430,7 @@ try {
       let session // signed in once for each size
       for (const name of wantedScreens.filter((n) => screens[n].state === state)) {
         const screen = screens[name]
-        const context = await browser.newContext({ ...sizes[size], locale: 'en-GB', timezoneId: 'UTC', ...(screen.guest ? {} : { storageState: session }) })
+        const context = await browser.newContext({ ...sizes[size], colorScheme: opt.scheme === 'dark' ? 'dark' : 'light', ...(opt.agent ? { userAgent: opt.agent } : {}), locale: 'en-GB', timezoneId: 'UTC', ...(screen.guest ? {} : { storageState: session }) })
         await replaceAnswers(context, size)
         const errors = []
         try {
