@@ -9,6 +9,12 @@ import './styles.css'
 if (/\b(Tizen|Web0S|webOS|SMART-TV|SmartTV|BRAVIA|AFT[A-Z]|Android TV|GoogleTV|HbbTV)/i.test(navigator.userAgent))
   document.documentElement.classList.add('tv')
 
+// The colours of the evening are for a device that asks for a dark page.
+const dark = window.matchMedia('(prefers-color-scheme: dark)')
+const follow = () => document.documentElement.classList.toggle('evening', dark.matches)
+follow()
+dark.addEventListener('change', follow)
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

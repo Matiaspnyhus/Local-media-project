@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { api, type ApiError, type Home, type Item, type Show, type State } from './api'
 import { BareShelf, Name } from './brand'
-import { Cover } from './covers'
+import { Cover, wide } from './covers'
 import { forget, kept, leavePlace, meet, sessionStorageGet, sessionStorageSet, useArrive } from './memory'
 import { PlaybackCard, SettingsCard, UpdateCard } from './Settings'
-import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle } from './words'
+import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle, shorten, timeLeft } from './words'
 
 type Panel = '' | 'settings' | 'connect'
 
@@ -127,23 +127,28 @@ export function Library({
     sessionStorageSet('tab', t)
   }
   const empty = !!movies && !!shows && movies.length === 0 && shows.length === 0
+  const underlined = useMemo(() => underliner(query), [query])
   const ready = !!home && !!movies && !!shows && (!kept.query.trim() || !!found)
   useArrive(ready, top, '')
 
   // Opening something remembers where it stood, so that Back leads there.
-  const play = (id: string, from: string) => {
+  // These two stay the same from one drawing of the page to the next, so
+  // that a message or a letter typed does not draw a thousand covers again.
+  const open = useRef({ onPlay, onShow })
+  open.current = { onPlay, onShow }
+  const play = useCallback((id: string, from: string) => {
     leavePlace(`${from}:${id}`)
-    onPlay(id)
-  }
-  const show = (id: string, from: string) => {
+    open.current.onPlay(id)
+  }, [])
+  const show = useCallback((id: string, from: string) => {
     leavePlace(`${from}:${id}`)
-    onShow(id)
-  }
-  const list = { shows, onPlay: play, onShow: show }
+    open.current.onShow(id)
+  }, [])
 
-  const opener = (p: Panel, words: string, more = '') => (
-    <button className={'quiet' + more} id={`open-${p}`} onClick={() => setPanel(panel === p ? '' : p)} aria-expanded={panel === p}>
+  const opener = (p: Panel, words: string, hint = '') => (
+    <button className="quiet" id={`open-${p}`} onClick={() => setPanel(panel === p ? '' : p)} aria-expanded={panel === p}>
       {words}
+      {hint && <span className="hint">{hint}</span>}
     </button>
   )
   const closePanel = () => {
@@ -151,20 +156,26 @@ export function Library({
     setPanel('')
     button?.focus()
   }
-  const connectButton = opener('connect', 'Open on another device')
+  const connectButton = opener('connect', 'Open on another device', narrow ? 'Shows the address, and a code to scan' : '')
   const signOutButton = (
     <button className="quiet" onClick={signOut}>
       Sign out
+      {narrow && <span className="hint">On this device only</span>}
     </button>
   )
   const scanButton = (look: string) =>
     isOwner && (
       <button className={look} onClick={rescan}>
         Look for new files
+        {look === 'quiet' && <span className="hint">After copying films into your folder</span>}
       </button>
     )
   const scanNote = note && <p className="say" role="status">{note}</p>
 
+  const clearSearch = () => {
+    setQuery('')
+    searchBox.current?.focus()
+  }
   const searchField = !empty && (
     <div className="search" role="search">
       <label htmlFor="search" className="visually-hidden">
@@ -183,6 +194,13 @@ export function Library({
         spellCheck={false}
         enterKeyHint="search"
       />
+      {query && (
+        <button className="clear" aria-label="Clear the search" title="Clear the search" onClick={clearSearch}>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 3l10 10M13 3L3 13" />
+          </svg>
+        </button>
+      )}
     </div>
   )
 
@@ -237,14 +255,7 @@ export function Library({
               <BareShelf />
               <h2>Nothing found for "{query.trim()}"</h2>
               <p className="dim">Check the spelling, or try just one word of the title.</p>
-              <button
-                onClick={() => {
-                  setQuery('')
-                  searchBox.current?.focus()
-                }}
-              >
-                Clear the search
-              </button>
+              <button onClick={clearSearch}>Clear the search</button>
             </div>
           ) : (
             <>
@@ -258,7 +269,7 @@ export function Library({
                         <button className="slip" data-key={`found:${sh.id}`} onClick={() => show(sh.id, 'found')}>
                           <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} />
                           <span className="slip-words">
-                            <span className="title">{sh.title}</span>
+                            <span className="title" style={tight(sh.title)}>{underlined(sh.title)}</span>
                             <span className="meta">{showFacts(sh)}</span>
                             {sh.overview && <span className="overview">{sh.overview}</span>}
                           </span>
@@ -277,9 +288,9 @@ export function Library({
                         <button className="slip" data-key={`found:${it.id}`} onClick={() => play(it.id, 'found')}>
                           <ItemCover it={it} shows={shows} />
                           <span className="slip-words">
-                            <Title it={it} />
+                            <Title it={it} words={underlined} />
                             <span className="meta">{itemFacts(it)}</span>
-                            {it.playable === 'no' && <span className="needs">{NEEDS}</span>}
+                            <Needs it={it} />
                             {it.overview && <span className="overview">{it.overview}</span>}
                             <Progress it={it} />
                           </span>
@@ -295,17 +306,17 @@ export function Library({
       ) : (
         <>
           {home && home.continue.length + home.nextUp.length > 0 && (
-            <div className="now">
+            <div className={home.continue.length + home.nextUp.length === 1 ? 'now alone' : 'now'}>
               {home.continue.length > 0 && (
-                <section style={{ '--units': home.continue.length + 2 } as CSSProperties} aria-labelledby="continue">
+                <section style={{ '--halves': home.continue.length * 2 + 3 } as CSSProperties} aria-labelledby="continue">
                   <h2 id="continue">Continue watching</h2>
-                  <Shelf items={home.continue} from="continue" lead {...list} />
+                  <Shelf items={home.continue} from="continue" shows={shows} onPlay={play} lead />
                 </section>
               )}
               {home.nextUp.length > 0 && (
-                <section style={{ '--units': home.nextUp.length } as CSSProperties} aria-labelledby="next">
+                <section style={{ '--halves': home.nextUp.length * 2 } as CSSProperties} aria-labelledby="next">
                   <h2 id="next">Next up</h2>
-                  <Shelf items={home.nextUp} from="next" {...list} />
+                  <Shelf items={home.nextUp} from="next" shows={shows} onPlay={play} />
                 </section>
               )}
             </div>
@@ -339,23 +350,9 @@ export function Library({
               </div>
               {!narrow && scanNote}
               {tab === 'films' ? (
-                <Shelf items={movies} from="films" letters {...list} />
+                <Shelf items={movies} from="films" shows={shows} onPlay={play} letters />
               ) : (
-                <ul className="shelf">
-                  {shows.map((sh) => (
-                    <li key={sh.id}>
-                      <button className="book" data-key={`shows:${sh.id}`} onClick={() => show(sh.id, 'shows')}>
-                        <span className="stand">
-                          <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} />
-                        </span>
-                        <span className="caption">
-                          <span className="title">{sh.title}</span>
-                          <span className="meta">{showFacts(sh)}</span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <ShowShelf shows={shows} onShow={show} />
               )}
               {tab === 'films' && movies.length === 0 && <p className="dim">No films found.</p>}
               {tab === 'shows' && shows.length === 0 && <p className="dim">No shows found.</p>}
@@ -372,6 +369,7 @@ export function Library({
           {isOwner && (
             <a className="button quiet" href="/api/support-bundle" download>
               Export support bundle
+              <span className="hint">A file to send along when something goes wrong</span>
             </a>
           )}
           {narrow && signOutButton}
@@ -379,8 +377,8 @@ export function Library({
         {narrow && !empty && scanNote}
         <p>Local Media {state.version}</p>
         <p>
-          Files this device cannot play as they are get repackaged while you watch, with their sound converted if need
-          be. Posters and descriptions come from TMDB: this product uses the TMDB API but is not endorsed or certified
+          Files this device cannot play as they are get repackaged while you watch, with their sound or picture
+          converted if need be. Posters and descriptions come from TMDB: this product uses the TMDB API but is not endorsed or certified
           by TMDB.
         </p>
       </footer>
@@ -389,11 +387,14 @@ export function Library({
 }
 
 const showFacts = (sh: Show) => facts(count(sh.episodes, 'episode', 'episodes'), sh.watched > 0 && `${sh.watched} watched`)
+const stopped = (it: Item) => it.positionMs >= 1000 && `Stopped at ${formatTime(it.positionMs)}`
+const started = (it: Item) => !it.played && it.positionMs > 0
 const itemFacts = (it: Item) =>
   facts(
-    it.played ? '✓ Watched' : it.positionMs > 0 && `Stopped at ${formatTime(it.positionMs)}`,
     it.kind !== 'episode' && it.year,
-    it.durationMs > 0 && formatLength(it.durationMs),
+    started(it) ? stopped(it) : it.durationMs > 0 && formatLength(it.durationMs),
+    started(it) && timeLeft(it),
+    it.played && '✓ Watched',
   )
 
 const foundWords = (items: Item[]) => {
@@ -402,10 +403,32 @@ const foundWords = (items: Item[]) => {
   return [films && count(films, 'film', 'films'), episodes && count(episodes, 'episode', 'episodes')].filter(Boolean).join(' and ')
 }
 
-// Below a shelf there is room for one thing: how far it was watched, or
+// Below a shelf there is room for one thing: how much of it is left, or
 // else when it was made and how long it takes.
 const shelfFacts = (it: Item) =>
-  it.played ? '✓ Watched' : it.positionMs > 0 ? `Stopped at ${formatTime(it.positionMs)}` : itemFacts(it)
+  it.played ? '✓ Watched' : started(it) ? facts(timeLeft(it) || stopped(it)) : itemFacts(it)
+
+type Words = (title: string) => ReactNode
+
+// underliner makes the words that were searched for stand out in a title.
+// The PC finds words that begin with what was typed, accents or not, and
+// this follows the same rule.
+function underliner(query: string): Words {
+  const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const wanted = plain(query).match(/[\p{L}\p{N}]+/gu) || []
+  return (title) =>
+    (title.normalize('NFC').match(/[\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+/gu) || []).map((part, i) => {
+      const hit = Math.max(0, ...wanted.filter((w) => plain(part).startsWith(w)).map((w) => w.length))
+      return hit ? (
+        <span key={i}>
+          <u>{part.slice(0, hit)}</u>
+          {part.slice(hit)}
+        </span>
+      ) : (
+        part
+      )
+    })
+}
 
 // PanelFrame is a drawer that opens between the top of the page and the
 // shelves. The keyboard goes into it, and back to its button on closing.
@@ -443,7 +466,12 @@ function Connect({ urls }: { urls: string[] }) {
               Scan the code with its camera, or type this address into its browser:
               {urls.map((u) => (
                 <strong className="addr" key={u}>
-                  {u}
+                  {u.match(/^\w+:\/\/|[.:]?[^.:]+/g)?.map((part, i) => (
+                    <Fragment key={i}>
+                      {part}
+                      <wbr />
+                    </Fragment>
+                  ))}
                 </strong>
               ))}
             </li>
@@ -459,11 +487,6 @@ function Connect({ urls }: { urls: string[] }) {
   )
 }
 
-interface ListProps {
-  shows: Show[] | null
-  onPlay: (id: string, from: string) => void
-}
-
 // sortLetter is where a title stands in the alphabet, by the PC's own
 // rule: The, A and An at its beginning do not count.
 function sortLetter(title: string): string {
@@ -473,57 +496,74 @@ function sortLetter(title: string): string {
 
 // Shelf is a row (or as many rows as it takes) of covers standing on a
 // board, with what they are called written below it. With lead, the first
-// is larger and has more to say. With letters, a long collection has the
-// letter where each new one begins on the edge of the board.
-function Shelf({
+// has more to say and the button to carry on with. With letters, a long
+// collection has the letter where each new one begins on the board.
+const Shelf = memo(function Shelf({
   items,
   from,
   shows,
   onPlay,
   lead,
   letters,
-}: ListProps & { items: Item[]; from: string; onShow?: unknown; lead?: boolean; letters?: boolean }) {
+}: {
+  items: Item[]
+  from: string
+  shows: Show[] | null
+  onPlay: (id: string, from: string) => void
+  lead?: boolean
+  letters?: boolean
+}) {
   const lettered = letters && items.length > 40
   let before = ''
   return (
-    <ul className={lead ? 'shelf with-lead' : 'shelf'}>
+    <ul className={lettered ? 'shelf lettered' : 'shelf'}>
       {items.map((it, i) => {
         const letter = lettered ? sortLetter(it.title) : ''
         const starts = letter !== before
         before = letter
         const first = !!lead && i === 0
+        const episode = it.kind === 'episode'
+        const long = ((episode && it.showTitle) || it.title).length > 32
         return (
-          <li key={it.id} className={first ? 'lead' : undefined} data-letter={starts ? letter : undefined}>
-            <button className="book" data-key={`${from}:${it.id}`} onClick={() => onPlay(it.id, from)} title={it.title}>
+          <li key={it.id} className={first ? (long ? 'lead long' : 'lead') : undefined} data-letter={starts ? letter : undefined}>
+            <button
+              className="film"
+              data-key={`${from}:${it.id}`}
+              onClick={() => onPlay(it.id, from)}
+              title={episode && it.showTitle ? `${it.showTitle} · ${it.title}` : it.title}
+            >
               <span className="stand">
-                <span className="cover-box">
-                  <ItemCover it={it} shows={shows} eager={!!lead} />
-                  {it.playable === 'no' && <span className="needs sticker">{NEEDS}</span>}
-                  {it.played && <span className="tick" aria-hidden="true">✓</span>}
+                <ItemCover it={it} shows={shows} eager={!!lead || i < 24}>
                   {!first && <Progress it={it} />}
-                </span>
+                </ItemCover>
                 {first && (
                   <span className="lead-words">
-                    <Title it={it} />
-                    <span className="meta">
-                      {facts(it.kind !== 'episode' && it.year, it.durationMs > 0 && formatLength(it.durationMs))}
-                    </span>
-                    {it.overview && <span className="overview">{it.overview}</span>}
-                    <span className="stopped">{it.positionMs > 0 ? `Stopped at ${formatTime(it.positionMs)}` : ''}</span>
-                    <Progress it={it} />
+                    <Title it={it} words={(t) => <Short title={t} most={episode ? 44 : 60} />} />
+                    {!episode && <span className="meta">{facts(it.year, it.durationMs > 0 && formatLength(it.durationMs))}</span>}
+                    {it.overview && (!episode || items.length === 1) && <span className="overview">{it.overview}</span>}
                   </span>
                 )}
+                {starts && letter && <span className="letter" aria-hidden="true">{letter}</span>}
               </span>
-              {!first && (
-                <span className="caption">
-                  <Title it={it} />
-                  <span className="meta">{shelfFacts(it)}</span>
+              {first ? (
+                <span className="caption carry-on">
+                  <span className="go">
+                    <span className="play-mark" aria-hidden="true" />
+                    Carry on
+                  </span>
+                  <span className="stopped">
+                    {stopped(it) && <span>{stopped(it)}</span>}
+                    {stopped(it) && timeLeft(it) && '\u00a0· '}
+                    <span>{timeLeft(it)}</span>
+                    <Progress it={it} />
+                    <Needs it={it} />
+                  </span>
                 </span>
-              )}
-              {first && (
-                <span className="caption lead-more">
-                  <span className="play-mark" aria-hidden="true" />
-                  Carry on watching
+              ) : (
+                <span className="caption">
+                  <Title it={it} words={(t) => <Short title={t} most={44} />} />
+                  <span className="meta">{shelfFacts(it)}</span>
+                  <Needs it={it} />
                 </span>
               )}
             </button>
@@ -532,30 +572,94 @@ function Shelf({
       })}
     </ul>
   )
+})
+
+const ShowShelf = memo(function ShowShelf({ shows, onShow }: { shows: Show[]; onShow: (id: string, from: string) => void }) {
+  return (
+    <ul className="shelf">
+      {shows.map((sh, i) => (
+        <li key={sh.id}>
+          <button className="film" data-key={`shows:${sh.id}`} onClick={() => onShow(sh.id, 'shows')} title={sh.title}>
+            <span className="stand">
+              <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} eager={i < 24} />
+            </span>
+            <span className="caption">
+              <span className="title" style={tight(sh.title)}>
+                <Short title={sh.title} most={44} />
+              </span>
+              <span className="meta">{showFacts(sh)}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+})
+
+// Short is a title that stops after a whole word when it is very long. The
+// rest of it is there for a screen reader, and is shown when the keyboard
+// is on the film.
+function Short({ title, most }: { title: string; most: number }) {
+  const [start, rest] = shorten(title, most)
+  if (!rest) return <>{title}</>
+  return (
+    <>
+      <span className="cut">{start}</span>
+      <span className="rest">{rest}</span>
+    </>
+  )
 }
 
-function Title({ it }: { it: Item }) {
-  if (it.kind !== 'episode') return <span className="title">{it.title}</span>
+// A title is as large as its place asks for, unless a word in it would not
+// fit there in one piece: then it is a little smaller. This says how wide
+// the longest word is; how much room there is, styles.css knows.
+function tight(title: string): CSSProperties | undefined {
+  const longest = Math.max(...title.split(/[\s-]+/).map(wide))
+  return longest > 4.5 ? ({ '--longest': longest } as CSSProperties) : undefined
+}
+
+function Needs({ it }: { it: Item }) {
+  return it.playable === 'no' ? <span className="needs">{NEEDS}</span> : null
+}
+
+function Title({ it, words }: { it: Item; words: Words }) {
+  const name = it.kind === 'episode' ? it.showTitle || '' : it.title
+  if (it.kind !== 'episode')
+    return (
+      <span className="title" style={tight(name)}>
+        {words(name)}
+      </span>
+    )
   // Read out, copied or searched for, this is one line: "The Tide Office ·
   // Season 1 · Episode 4". On the page it is two.
   return (
-    <span className="title of-show">
-      {it.showTitle}
+    <span className="title" style={tight(name)}>
+      {words(name)}
       <span className="visually-hidden"> · </span>
       <span className="which">
-        Season {it.season} · {episodeNumber(it)}
+        <span>Season {it.season} · </span>
+        <span>{episodeNumber(it)}</span>
       </span>
-      {hasOwnTitle(it) && <span className="own">{it.title}</span>}
+      {hasOwnTitle(it) && <span className="own" style={tight(it.title)}>{words(it.title)}</span>}
     </span>
   )
 }
 
 // An episode wears its show's cover.
-function ItemCover({ it, shows, eager }: { it: Item; shows: Show[] | null; eager?: boolean }) {
-  if (it.kind !== 'episode' || !it.showId) return <Cover id={it.id} title={it.title} year={it.year} has={it.poster} eager={eager} />
+function ItemCover({ it, shows, eager, children }: { it: Item; shows: Show[] | null; eager?: boolean; children?: ReactNode }) {
+  if (it.kind !== 'episode' || !it.showId)
+    return (
+      <Cover id={it.id} title={it.title} year={it.year} has={it.poster} eager={eager}>
+        {children}
+      </Cover>
+    )
   const sh = shows?.find((s) => s.id === it.showId)
   if (!shows) return <span className="cover waiting" />
-  return <Cover id={it.showId} title={it.showTitle || it.title} year={sh?.year} has={!!sh?.poster} eager={eager} />
+  return (
+    <Cover id={it.showId} title={it.showTitle || it.title} year={sh?.year} has={!!sh?.poster} eager={eager}>
+      {children}
+    </Cover>
+  )
 }
 
 function Progress({ it }: { it: Item }) {

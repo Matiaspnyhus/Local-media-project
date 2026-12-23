@@ -118,6 +118,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [mistyped, setMistyped] = useState(false)
   const [busy, setBusy] = useState(false)
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -127,10 +128,11 @@ export function Login({ onDone }: { onDone: () => void }) {
       .then(onDone)
       .catch((err: ApiError) => {
         setError(err.message)
+        setMistyped(err.status === 401)
         setBusy(false)
       })
   }
-  const wrong = !!error || undefined
+  const wrong = mistyped || undefined
   return (
     <Entrance>
       <form onSubmit={submit}>
@@ -159,7 +161,16 @@ export function Login({ onDone }: { onDone: () => void }) {
           aria-describedby={wrong && 'sign-in-error'}
           required
         />
-        {error && <p className="say bad" role="alert" id="sign-in-error">{error}</p>}
+        {error && (
+          <div className="say bad" role="alert" id="sign-in-error">
+            <p>{error}</p>
+            {mistyped && (
+              <p className="say-more">
+                Use the ones chosen when Local Media was set up. In the password, capital letters count.
+              </p>
+            )}
+          </div>
+        )}
         <button className="primary full" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
