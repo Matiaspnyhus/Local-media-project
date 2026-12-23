@@ -3,8 +3,10 @@ package subs
 import (
 	"bytes"
 	"encoding/binary"
+	"html"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Text tracks are not converted to WebVTT by ffmpeg. It would do it, but it
@@ -213,8 +215,10 @@ func movLines(b []byte) (lines []string, whole bool) {
 // Such text is mostly just text. It may mark words as italic, bold or
 // underlined the way web pages do, which WebVTT does too; anything else
 // written that way (a colour, a font) is left out, as are the instructions
-// borrowed from styled tracks ("{\an8}" puts a line at the top). What is
-// left is written so that no "<" or "&" in it means anything to WebVTT.
+// borrowed from styled tracks ("{\an8}" puts a line at the top). Some of it
+// was taken from web pages with single characters written by their names
+// ("&amp;"), and those are read as what they stand for. What is left is
+// written so that no "<" or "&" in it means anything to WebVTT.
 func srtLines(words []byte) []string {
 	text := string(captionText(words))
 	var b strings.Builder
@@ -241,6 +245,11 @@ func srtLines(words []byte) []string {
 		case '>':
 			b.WriteString("&gt;")
 		case '&':
+			if sign, n := namedSign(text[i:]); n > 0 {
+				b.WriteString(meantAsIs.Replace(sign))
+				i += n
+				continue
+			}
 			b.WriteString("&amp;")
 		default:
 			b.WriteByte(c)
@@ -248,6 +257,30 @@ func srtLines(words []byte) []string {
 		i++
 	}
 	return ownLines(b.String())
+}
+
+// meantAsIs writes the characters that mean something to WebVTT so that they
+// are shown.
+var meantAsIs = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// namedSign looks at text that begins with "&" and says whether it begins
+// with a character written by its name or its number, as web pages write
+// them ("&amp;", "&nbsp;", "&#39;", "&#x27;"). It returns the character, and
+// how much of the text its name takes up; that is 0 if this "&" is just an
+// "&", as in "Q&A" or "Tom & Jerry;".
+func namedSign(text string) (sign string, length int) {
+	end := strings.IndexByte(text[:min(len(text), 40)], ';')
+	if end < 2 {
+		return "", 0
+	}
+	sign = html.UnescapeString(text[:end+1])
+	// A name stands for one character, now and then for two. If more came of
+	// it, it is not one that is known. (Of "&copyright;" the first half is.)
+	// Nor is a number that no character has.
+	if utf8.RuneCountInString(sign) > 2 || strings.ContainsRune(sign, utf8.RuneError) {
+		return "", 0
+	}
+	return sign, end + 1
 }
 
 // markupTag looks at text that begins with "<" and says whether it begins
