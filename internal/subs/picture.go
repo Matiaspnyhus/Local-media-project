@@ -32,6 +32,9 @@ type PictureFacts struct {
 	// second on the clock the file was written with, or -1 if the track
 	// has no caption at all.
 	FirstMs int64
+	// untimed is how many captions there are before it that cannot be shown,
+	// because they are from before the zero of that clock (see readMKS).
+	untimed int
 }
 
 // madeFor is the size of picture a track was made for that does not say,
@@ -209,6 +212,12 @@ const dvbWidth, dvbHeight = 720, 576
 // With whole set, every element down to the last must be complete, and the
 // file must say how long it is: ffmpeg fills that in as the last thing it
 // does, so a file without it was never finished.
+//
+// The clock of a TV channel starts over from zero every 26 and a half hours.
+// To a recording that was begun in the last minute before that, ffmpeg gives
+// times below zero up to there. It writes them into such a file and cannot
+// read them back: a caption from that minute has no time any more, and is
+// never drawn. Those are counted, and the first one after them is the first.
 func readMKS(r io.ReaderAt, length int64, whole bool) (PictureFacts, error) {
 	facts := PictureFacts{FirstMs: -1}
 	id, size, data, err := ebmlHeader(r, 0)
@@ -251,8 +260,15 @@ func readMKS(r io.ReaderAt, length int64, whole bool) (PictureFacts, error) {
 		if !ok {
 			return
 		}
+		ms := (clusterTime + rel) * about.scale / 1000000
+		if ms < 0 {
+			if about.codec != "S_DVBSUB" || dvbShows(payload) {
+				facts.untimed++
+			}
+			return
+		}
 		if captions == 0 {
-			facts.FirstMs = (clusterTime + rel) * about.scale / 1000000
+			facts.FirstMs = ms
 		}
 		captions++
 		if w, h, ok := dvbSize(payload); ok && saidW == 0 {
@@ -365,6 +381,7 @@ func keepMKS(path string) (facts, error) {
 	if made.PictureFacts, err = readMKS(file, st.Size(), true); err != nil {
 		return noFacts, fmt.Errorf("%w: %w", errNotWhole, err)
 	}
+	made.lost = made.untimed
 	return made, nil
 }
 
@@ -416,25 +433,44 @@ func blockParts(b []byte) (rel int64, payload []byte, ok bool) {
 	return int64(int16(binary.BigEndian.Uint16(b[n : n+2]))), b[n+3:], true
 }
 
-// dvbSize looks through one caption of a broadcast subtitle track for the
-// piece that says what size of picture the track is for. A caption is a row
-// of pieces, each beginning with the byte 0x0F, its kind, a page number and
-// its length; kind 0x14 holds the width and height, each less one.
-func dvbSize(p []byte) (w, h int, ok bool) {
+// dvbPieces goes through one caption of a broadcast subtitle track. It is a
+// row of pieces, each beginning with the byte 0x0F, its kind, a page number
+// and its length. look is given each of them, as far as they are whole, until
+// it says that it has seen enough.
+func dvbPieces(p []byte, look func(kind byte, body []byte) (enough bool)) {
 	if len(p) >= 2 && p[0] == 0x20 && p[1] == 0x00 {
 		p = p[2:] // two bytes that some files keep in front, and some do not
 	}
 	for len(p) >= 6 && p[0] == 0x0F {
 		n := int(binary.BigEndian.Uint16(p[4:6]))
-		if len(p) < 6+n {
-			return 0, 0, false
-		}
-		if p[1] == 0x14 && n >= 5 {
-			return int(binary.BigEndian.Uint16(p[7:9])) + 1, int(binary.BigEndian.Uint16(p[9:11])) + 1, true
+		if len(p) < 6+n || look(p[1], p[6:6+n]) {
+			return
 		}
 		p = p[6+n:]
 	}
-	return 0, 0, false
+}
+
+// dvbSize looks for the piece that says what size of picture the track is
+// for: kind 0x14, with the width and the height, each less one.
+func dvbSize(p []byte) (w, h int, ok bool) {
+	dvbPieces(p, func(kind byte, body []byte) bool {
+		if ok = kind == 0x14 && len(body) >= 5; ok {
+			w, h = int(binary.BigEndian.Uint16(body[1:3]))+1, int(binary.BigEndian.Uint16(body[3:5]))+1
+		}
+		return ok
+	})
+	return w, h, ok
+}
+
+// dvbShows says whether a caption puts something on the screen, and does not
+// only take away what is there. Kind 0x10 lists what is to be seen: after
+// two bytes that go for all of it, six for each part.
+func dvbShows(p []byte) (shows bool) {
+	dvbPieces(p, func(kind byte, body []byte) bool {
+		shows = kind == 0x10 && len(body) > 2
+		return shows
+	})
+	return shows
 }
 
 // ebmlHeader reads one element header at off: its ID, the size of its

@@ -344,8 +344,9 @@ type Track struct {
 	Damaged bool `json:"damaged,omitempty"`
 	// Lost is how many captions of a track that is done are missing from
 	// its file, or there only in part, because what the film has of them is
-	// not whole. (It is not counted for the pictures of DVDs and broadcasts,
-	// whose captions are not looked into.)
+	// not whole. (The captions of DVDs and broadcasts are not looked into.
+	// Of those only the ones are counted that have no time, and so are never
+	// shown: from the last minute before a TV channel's clock starts over.)
 	Lost int `json:"lost,omitempty"`
 }
 
