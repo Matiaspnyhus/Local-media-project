@@ -83,8 +83,14 @@ func (f *Folder) locate(ctx context.Context, d *sql.DB, folders map[string]*Fold
 		return "", err
 	}
 	// Another drive has the letter now, or none. A new drive may have been
-	// given the films and the letter of the old one, though.
-	if now != "" && holdsSome(ctx, f.Path, files) {
+	// given the films and the letter of the old one, though. (If the old one
+	// is connected as well, a film or two that are on both prove nothing:
+	// the two may have exchanged their letters.)
+	some, of := 0, 0
+	if now != "" {
+		some, of = holds(ctx, f.Path, files)
+	}
+	if some > 0 && (some*2 >= of || len(own) == 0) {
 		f.serialNow = now
 		return "", nil
 	}
@@ -93,7 +99,7 @@ func (f *Folder) locate(ctx context.Context, d *sql.DB, folders map[string]*Fold
 	// else, at least under the same name. (Under its old letter that is
 	// enough as well.)
 	for _, is := range []func(p string) bool{
-		func(p string) bool { return holdsSome(ctx, p, files) },
+		func(p string) bool { n, _ := holds(ctx, p, files); return n > 0 },
 		func(p string) bool { return canBeRead(ctx, p) },
 	} {
 		for _, p := range own {
@@ -108,8 +114,12 @@ func (f *Folder) locate(ctx context.Context, d *sql.DB, folders map[string]*Fold
 			return "", nil
 		}
 	}
-	if now == "" {
+	switch {
+	case now == "":
 		return Gone, ctx.Err()
+	case some > 0:
+		f.serialNow = now
+		return "", nil
 	}
 	// The new drive may hold the same films, but put in order on the way:
 	// each in a folder of its own, say. Then they are not where they were.
@@ -183,9 +193,9 @@ func canBeRead(ctx context.Context, p string) bool {
 	return err == nil
 }
 
-// holdsSome reports whether some of the known files are in a folder: it
-// looks for a few of them.
-func holdsSome(ctx context.Context, root string, known []*entry) bool {
+// holds looks for a few of the known files in a folder, and returns how many
+// of them are there, and how many it has looked for.
+func holds(ctx context.Context, root string, known []*entry) (found, of int) {
 	var there, some []*entry
 	for _, e := range known {
 		if !e.missing {
@@ -195,7 +205,7 @@ func holdsSome(ctx context.Context, root string, known []*entry) bool {
 	for i := 0; i < len(there); i += max(1, len(there)/20) {
 		some = append(some, there[i])
 	}
-	yes, err := patiently(ctx, root, drivePatience, func(ctx context.Context, beat func()) (bool, error) {
+	found, err := patiently(ctx, root, drivePatience, func(ctx context.Context, beat func()) (n int, _ error) {
 		for _, e := range some {
 			p := filepath.Join(root, filepath.FromSlash(e.rel))
 			if err := touch(p); err != nil {
@@ -203,10 +213,13 @@ func holdsSome(ctx context.Context, root string, known []*entry) bool {
 			}
 			st, err := os.Stat(p)
 			if beat(); err == nil && st.Size() == e.at.size {
-				return true, nil
+				n++
 			}
 		}
-		return false, ctx.Err()
+		return n, ctx.Err()
 	})
-	return err == nil && yes
+	if err != nil {
+		return 0, len(some)
+	}
+	return found, len(some)
 }
