@@ -316,6 +316,13 @@ CREATE TABLE kept_marks (
 );
 CREATE INDEX kept_marks_user ON kept_marks(user_id);
 `,
+	// 8: the people of a household and their devices. A device is listed
+	// under a name made from how its browser describes itself, which was
+	// kept from the start; this is the name its person gave it instead, ''
+	// for none.
+	`
+ALTER TABLE sessions ADD COLUMN given_name TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // SchemaVersion is the version this build expects.
