@@ -1,0 +1,461 @@
+From 3a366f4b34bcd2df127b186f4e0defdc45f92310 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 15:50:42 +0000
+Subject: [PATCH] Convert HDR films where this PC can turn them into normal
+ colour
+
+What the converter can do with HDR and Dolby Vision is now told to the
+decision, so a film in HDR plays on a device that cannot show it, and the
+answer says that it is shown in normal colour. One function of package hls
+decides how a film's picture is converted (Prepare), and whether a film is
+in HDR goes by what the look at the film itself has found.
+
+Pictures are fitted by the same rule everywhere (hls.Fit): one that is only
+a few lines too large is left as it is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KC2RSMke3wKgaX8A1SWevg
+---
+ internal/playback/convert.go      |  28 +++----
+ internal/playback/convert_test.go |  17 +++--
+ internal/server/convert.go        |  72 +++++++-----------
+ internal/server/convert_test.go   | 122 +++++++++++++++++++++++-------
+ internal/server/routes_play.go    |   5 +-
+ 5 files changed, 144 insertions(+), 100 deletions(-)
+
+diff --git a/internal/playback/convert.go b/internal/playback/convert.go
+index f707eaa..4a34abe 100644
+--- a/internal/playback/convert.go
++++ b/internal/playback/convert.go
+@@ -3,6 +3,8 @@ package playback
+ import (
+ 	"math"
+ 	"strconv"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
+ )
+ 
+ // This file holds what converting the picture adds to the decision: what
+@@ -724,12 +726,10 @@ func Fits(width, height, lines int) bool {
+ // number of them, and some files say 1088 where they mean 1080. Shaving
+ // those lines off would cost the whole picture its sharpness for nothing.
+ func fits(width, height, lines int) bool {
+-	width, height, _ = lying(width, height)
+-	tall := lines
+-	if lines == 1080 {
+-		tall = 1088
++	if width <= 0 { // not read
++		return height <= lines
+ 	}
+-	return height <= tall && width <= wide(lines)
++	return hls.Fits(width, height, 1, 1, lines)
+ }
+ 
+ // fit is the size a picture has once it is made to fit the frame that is
+@@ -740,20 +740,10 @@ func fit(width, height, lines int) (int, int) {
+ 	if height <= 0 {
+ 		return 0, lines
+ 	}
+-	w, h, upright := lying(width, height)
+-	switch {
+-	case fits(w, h, lines):
+-		w, h = w&^1, h&^1
+-	case w*9 <= h*16:
+-		// No wider than the frame's shape: the height decides.
+-		w, h = (w*lines/h)&^1, lines
+-	default:
+-		w, h = wide(lines), (h*wide(lines)/w)&^1
+-	}
+-	if upright {
+-		return h, w
+-	}
+-	return w, h
++	if width <= 0 { // not read
++		return 0, min(height, lines)
++	}
++	return hls.Fit(width, height, 1, 1, lines)
+ }
+ 
+ // sizeOf sorts a picture by the smallest frame it fits; "" for unknown.
+diff --git a/internal/playback/convert_test.go b/internal/playback/convert_test.go
+index 1d64c85..0c735de 100644
+--- a/internal/playback/convert_test.go
++++ b/internal/playback/convert_test.go
+@@ -724,7 +724,7 @@ func TestWhereAnUnmeasuredPCStarts(t *testing.T) {
+ 		{"1080p HLG", 1920, 1080, HLG, 3, 720},
+ 		{"4K", 3840, 2160, SDR, 3, 720},
+ 		{"4K HDR", 3840, 2160, PQ, 3, 720},
+-		{"a wide 4K film", 3840, 1600, PQ, 3, 532},
++		{"a wide 4K film", 3840, 1600, PQ, 3, 534},
+ 		{"a phone video held upright: 1080p, not 4K, and not shrunk", 1080, 1920, SDR, 1, 1920},
+ 		{"a 4K phone video held upright", 2160, 3840, SDR, 3, 1280},
+ 	} {
+@@ -778,17 +778,18 @@ func TestPictureSizes(t *testing.T) {
+ 		{1280, 720, 1080, 1280, 720}, // never enlarged
+ 		{3840, 2160, 1080, 1920, 1080},
+ 		{3840, 2160, 720, 1280, 720},
+-		{3840, 2160, 480, 852, 480},
++		{3840, 2160, 480, 854, 480},
+ 		{3840, 1600, 1080, 1920, 800}, // wider than 16:9: the width decides
+ 		{1920, 800, 1080, 1920, 800},
+-		{1920, 800, 720, 1280, 532},
++		{1920, 800, 720, 1280, 534},
+ 		{1920, 700, 720, 1280, 466},    // few enough lines, still too wide
+ 		{1440, 1080, 720, 960, 720},    // narrower: the height decides
+ 		{1920, 1088, 1080, 1920, 1088}, // 1080p, as some files store it: left alone
+ 		{1440, 1088, 1080, 1440, 1088},
+ 		{1920, 1088, 720, 1270, 720},
+-		{1920, 1090, 1080, 1902, 1080},
+-		{1922, 1088, 1080, 1906, 1080}, // wider than the frame: made smaller after all
++		{1920, 1090, 1080, 1920, 1090}, // and so is one a few lines larger (see hls.Fit)
++		{1922, 1088, 1080, 1922, 1088},
++		{1920, 1096, 1080, 1892, 1080}, // but not one of more than a few
+ 		{854, 480, 480, 854, 480},
+ 		{0, 2160, 1080, 0, 1080}, // width not read
+ 		{0, 480, 1080, 0, 480},
+@@ -860,7 +861,8 @@ func TestASmallerPictureIsSaidToBeSmaller(t *testing.T) {
+ 	}{
+ 		{"1080p as some files store it", 1920, 1088, 1088, ""},
+ 		{"the same held upright", 1088, 1920, 1920, ""},
+-		{"two lines more: too many for 1080p", 1920, 1090, 720, "1920x1090 picture shown as 720p."},
++		{"two lines more", 1920, 1090, 1090, ""},
++		{"eight lines more: too many for 1080p", 1920, 1096, 720, "1920x1096 picture shown as 720p."},
+ 		{"4K", 3840, 2160, 720, "4K picture shown as 720p."},
+ 	} {
+ 		if p, said := sentence(c.width, c.height, able); p.Method != Convert || p.Video.Height != c.lines || said != c.said {
+@@ -868,7 +870,8 @@ func TestASmallerPictureIsSaidToBeSmaller(t *testing.T) {
+ 		}
+ 	}
+ 	for width := 0; width <= 4096; width += 64 {
+-		for height := 8; height <= 2400; height += 8 {
++		// (Of a strip of fewer lines than this, the width alone can get smaller.)
++		for height := 40; height <= 2400; height += 8 {
+ 			// Every rung in turn: the one a step after trouble asks for.
+ 			for lower := 1; lower <= NumRungs; lower++ {
+ 				l := fast
+diff --git a/internal/server/convert.go b/internal/server/convert.go
+index 35a8d13..3df61fe 100644
+--- a/internal/server/convert.go
++++ b/internal/server/convert.go
+@@ -2,7 +2,6 @@ package server
+ 
+ import (
+ 	"context"
+-	"errors"
+ 	"fmt"
+ 	"strconv"
+ 	"strings"
+@@ -175,12 +174,9 @@ func (s *Server) limits(u *User) playback.Limits {
+ 
+ // withConverter fills in what a converter that can do this much is good for
+ // in a decision, state being why it can do nothing where it cannot.
+-//
+-// Turning HDR into normal colour is not built yet, so no ability to do it is
+-// claimed, and the decision says plainly that an HDR film cannot be
+-// converted here.
+ func withConverter(l playback.Limits, can hls.Abilities, state playback.ConverterState) playback.Limits {
+ 	l.Convert, l.Converter = can.CanConvert(), state
++	l.ToneMap, l.DoViTone = can.ToneMaps(), can.ToneMapsDolbyVision()
+ 	return l
+ }
+ 
+@@ -211,20 +207,6 @@ func planOf(m playback.Media, durationMs int64, c *playback.Caps, w playback.Wan
+ 	return withLength(p, durationMs)
+ }
+ 
+-// sizeFor is how large a film's picture is made at a setting whose frame is
+-// lines high. A picture that is no larger than that frame by the decision's
+-// own rule keeps its size, since that is what the viewer has been told:
+-// 1920x1088, say, which is how some files store 1080p, and which fitted by
+-// its height came out as 1906x1080. Only a larger picture has to be fitted,
+-// and how that is done is the converter's to say.
+-func sizeFor(f hls.PictureFacts, lines int) (w, h int) {
+-	// First as large as it is shown: the right way up, with square pixels.
+-	if w, h = f.Size(1 << 20); playback.Fits(w, h, lines) {
+-		return w, h
+-	}
+-	return f.Size(lines)
+-}
+-
+ // shownAs is how large the picture is that a device gets when this one is
+ // converted as v says: the lines of the smallest frame that holds it, which
+ // is what people call its size (480p, 720p, 1080p), and its pixels. Both are
+@@ -249,39 +231,19 @@ func shownAs(t playback.Track, v playback.Video) (frame, pixels int) {
+ // convertSpec works out how one film's picture is converted for one play:
+ // where it is cut, and the size and quality of the rung the decision
+ // picked.
+-func convertSpec(f hls.PictureFacts, v playback.Video) (hls.Grid, *hls.Convert, error) {
++func convertSpec(f hls.PictureFacts, can hls.Abilities, v playback.Video) (hls.Grid, *hls.Convert, error) {
+ 	if v.Rung < 1 || v.Rung > playback.NumRungs {
+ 		return hls.Grid{}, nil, fmt.Errorf("the decision names setting %d, and there are %d", v.Rung, playback.NumRungs)
+ 	}
+ 	rung := playback.Ladder()[v.Rung-1]
+-	if rung.HalveFast && f.RateNum > 30*f.RateDen {
+-		// Every second picture is left out: the converted picture runs at
+-		// half the film's rate, and is cut by that rate's clock.
+-		if f.RateNum%2 == 0 {
+-			f.RateNum /= 2 // 50 becomes 25, 60000/1001 becomes 30000/1001
+-		} else {
+-			f.RateDen *= 2
+-		}
++	preset, err := hls.ParsePreset(rung.Preset)
++	if err != nil {
++		return hls.Grid{}, nil, err
+ 	}
+-	g, c := f.Lattice()
+-	if !g.Valid() {
+-		return hls.Grid{}, nil, errors.New("the film does not say enough about its picture's timing to be cut into chunks")
++	g, c, err := hls.Prepare(f, can, hls.Setting{Lines: rung.Height, Preset: preset, MaxRateK: rung.MaxRate / 1000, HalveFast: rung.HalveFast})
++	if err != nil {
++		return hls.Grid{}, nil, err
+ 	}
+-	c.W, c.H = sizeFor(f, rung.Height)
+-	if c.W < 2 || c.H < 2 {
+-		return hls.Grid{}, nil, fmt.Errorf("the film gives its picture's size as %d by %d", f.Width, f.Height)
+-	}
+-	switch rung.Preset {
+-	case "veryfast":
+-		c.Preset = hls.VeryFast
+-	case "superfast":
+-		c.Preset = hls.SuperFast
+-	case "ultrafast":
+-		c.Preset = hls.UltraFast
+-	default:
+-		return hls.Grid{}, nil, fmt.Errorf("the decision names an effort %q that the converter does not know", rung.Preset)
+-	}
+-	c.MaxRateK = rung.MaxRate / 1000
+ 	return g, &c, nil
+ }
+ 
+@@ -306,6 +268,24 @@ func transferOf(colorTransfer string) string {
+ 	return playback.SDR
+ }
+ 
++// lightOf says in the decision's words how the converter takes a film's
++// picture to store brightness and colour, which it has found out by looking
++// at the film itself: some films say that they are HDR only where the library
++// does not look. Colours that only Dolby Vision's own notes explain are called
++// profile 5, whichever profile it is, since that is how the decision knows a
++// film that has them.
++func lightOf(f hls.PictureFacts) (transfer string, dovi int) {
++	switch f.Colour().Light {
++	case hls.PQ:
++		return playback.PQ, f.DoVi
++	case hls.HLG:
++		return playback.HLG, f.DoVi
++	case hls.DolbyVision:
++		return playback.SDR, 5
++	}
++	return playback.SDR, f.DoVi
++}
++
+ // doviOf reads a picture's Dolby Vision profile from what the inspector
+ // noted about the track ("dovi:5"), 0 for none.
+ func doviOf(sideData string) int {
+diff --git a/internal/server/convert_test.go b/internal/server/convert_test.go
+index 8e29520..44442af 100644
+--- a/internal/server/convert_test.go
++++ b/internal/server/convert_test.go
+@@ -482,7 +482,7 @@ func TestTheSettingsOfAConversion(t *testing.T) {
+ 		if tc.facts != nil {
+ 			f = tc.facts(f)
+ 		}
+-		g, c, err := convertSpec(f, playback.Video{Rung: tc.rung})
++		g, c, err := convertSpec(f, ableConverter, playback.Video{Rung: tc.rung})
+ 		if err != nil {
+ 			t.Errorf("%s: %v", tc.name, err)
+ 			continue
+@@ -502,7 +502,7 @@ func TestTheSettingsOfAConversion(t *testing.T) {
+ 		"no size":              {hls.PictureFacts{EndMs: 60000, RateNum: 25, RateDen: 1}, 1},
+ 		"no length and no end": {hls.PictureFacts{RateNum: 25, RateDen: 1, Width: 1920, Height: 1080, SarNum: 1, SarDen: 1}, 1},
+ 	} {
+-		if _, c, err := convertSpec(bad.f, playback.Video{Rung: bad.rung}); err == nil || c != nil {
++		if _, c, err := convertSpec(bad.f, ableConverter, playback.Video{Rung: bad.rung}); err == nil || c != nil {
+ 			t.Errorf("%s: accepted", name)
+ 		}
+ 	}
+@@ -976,13 +976,13 @@ func TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer(t *testing.T) {
+ 	for _, tc := range []struct {
+ 		name           string
+ 		picture, about string
+-		smooth         bool
++		smooth, waits  bool
+ 	}{
+-		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false},
+-		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true},
+-		// Turning HDR into normal colour is not built yet. Once it is, this
+-		// film waits like any other 4K film the device warned about.
+-		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false},
++		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false, false},
++		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true, false},
++		// This one waits like any other 4K film the device warned about: most
++		// converters can turn HDR into normal colour.
++		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false, true},
+ 	} {
+ 		v := oneCopy(t, "mp4", tc.picture, tc.about)
+ 		pretendPictures(t, v.env)
+@@ -991,7 +991,17 @@ func TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer(t *testing.T) {
+ 		if it := listed(t, v.env, v.c, v.film); it.Playable != "yes" || it.Method != "direct" {
+ 			t.Errorf("%s: the list, while ffmpeg has not answered: %s/%s %q", tc.name, it.Playable, it.Method, it.Reasons)
+ 		}
+-		w, waited := v.playedWhileAsked(t, v.c, v.film, 30*time.Second, answer)
++		long := 30 * time.Second
++		if tc.waits {
++			long = 300 * time.Millisecond
++		}
++		w, waited := v.playedWhileAsked(t, v.c, v.film, long, answer)
++		if tc.waits {
++			if !waited {
++				t.Errorf("%s: Play did not wait for ffmpeg's answer: %s", tc.name, w.Body)
++			}
++			continue
++		}
+ 		var p convertedAnswer
+ 		decode(t, w, &p)
+ 		if waited || p.Plan.Playable != "yes" || p.Plan.Method != "direct" {
+@@ -1509,8 +1519,8 @@ func oneCopy(t *testing.T, container, pictureRow, about string) versionsEnv {
+ 
+ // A device's answer that it does not play 4K smoothly is advice: where this
+ // PC can make a smaller picture, it does. It is not a refusal. The fault:
+-// where this PC could not convert the film (it has no converter, or the film
+-// is HDR, which is not converted yet), a film that played on the device in
++// where this PC could not convert the film (it has no converter, or one that
++// cannot turn HDR into normal colour), a film that played on the device in
+ // the version before was refused.
+ func TestNotPlaying4KSmoothlyIsAdvice(t *testing.T) {
+ 	notSmooth := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true},
+@@ -1564,38 +1574,96 @@ func TestNotPlaying4KSmoothlyIsAdvice(t *testing.T) {
+ 	}
+ }
+ 
+-// An HDR film that a device cannot show as it is cannot be played there yet:
+-// turning HDR into normal colour is not built, and a film converted without
+-// it would come out grey and dim. The lists and Play both say so, and name
+-// the PC.
+-func TestAnHDRFilmThatNeedsConvertingIsRefusedForNow(t *testing.T) {
++// An HDR film that a device cannot show as it is has to be turned into normal
++// colour, and not every build of ffmpeg can do that. Converted without it, the
++// film would come out grey and dim. So where this PC's cannot, the lists and
++// Play both say so, and name the PC; where it can, the lists offer the film.
++func TestAnHDRFilmIsRefusedWhereTheConverterCannotMakeItNormal(t *testing.T) {
+ 	asked := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true, "dovi5": false},
+ 		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true, "hevc": true, "hevc10": true}, "pageFullscreen": true}
++	basic := hls.Abilities{X264: true, Basics: true}
++	zscale, tonemapx := basic, basic
++	zscale.Zscale, zscale.Tonemap, tonemapx.Tonemapx = true, true, true
+ 	for _, tc := range []struct {
+ 		name, about string
+ 		caps        map[string]any
+ 		why         string
++		needs       string // which of the converters above can do it
+ 	}{
+-		{"HDR (PQ) on a device without 10-bit HEVC", `color_transfer='smpte2084'`, chromeLike, "This PC's converter cannot turn HDR into normal colour"},
+-		{"HDR (HLG) on a device without 10-bit HEVC", `color_transfer='arib-std-b67'`, chromeLike, "This PC's converter cannot turn HDR into normal colour"},
+-		{"Dolby Vision profile 5 on a device that does not show it", `side_data='dovi:5', codec_tag='hvc1'`, asked, "This PC's converter cannot turn Dolby Vision of this kind into normal colour"},
++		{"HDR (PQ) on a device without 10-bit HEVC", `color_transfer='smpte2084'`, chromeLike, "This PC's converter cannot turn HDR into normal colour", "either"},
++		{"HDR (HLG) on a device without 10-bit HEVC", `color_transfer='arib-std-b67'`, chromeLike, "This PC's converter cannot turn HDR into normal colour", "either"},
++		{"Dolby Vision profile 5 on a device that does not show it", `side_data='dovi:5', codec_tag='hvc1'`, asked, "This PC's converter cannot turn Dolby Vision of this kind into normal colour", "tonemapx"},
+ 	} {
+ 		v := oneCopy(t, "mp4", picture("hevc", 10, 1920, 1080), tc.about)
+ 		pretendPictures(t, v.env)
+ 		v.do("POST", "/api/capabilities", remote, v.c, tc.caps)
+-		it := listed(t, v.env, v.c, v.film)
+-		if it.Playable != "no" || it.Method != "none" || !it.PCCannot || !strings.Contains(strings.Join(it.Reasons, " "), tc.why) {
+-			t.Errorf("%s: the list says %s/%s (the PC cannot: %v) %q", tc.name, it.Playable, it.Method, it.PCCannot, it.Reasons)
++		for with, can := range map[string]hls.Abilities{"none of it": basic, "zscale": zscale, "tonemapx": tonemapx} {
++			cv := v.s.helpers.convert
++			cv.mu.Lock()
++			cv.can = can
++			cv.mu.Unlock()
++			it := listed(t, v.env, v.c, v.film)
++			if with == "tonemapx" || with == "zscale" && tc.needs == "either" {
++				if it.Playable != "yes" || it.Method != "convert" || it.PCCannot {
++					t.Errorf("%s, with %s: the list says %s/%s (the PC cannot: %v) %q", tc.name, with, it.Playable, it.Method, it.PCCannot, it.Reasons)
++				}
++				continue // there is nothing to convert with here
++			}
++			if it.Playable != "no" || it.Method != "none" || !it.PCCannot || !strings.Contains(strings.Join(it.Reasons, " "), tc.why) {
++				t.Errorf("%s, with %s: the list says %s/%s (the PC cannot: %v) %q", tc.name, with, it.Playable, it.Method, it.PCCannot, it.Reasons)
++			}
++			var p convertedAnswer
++			w := v.do("POST", "/api/items/"+v.film+"/play", remote, v.c, nil)
++			decode(t, w, &p)
++			if p.Plan.Playable != "no" || p.Plan.Method != "none" || !p.Plan.PCCannot || p.HLS != "" || !strings.Contains(strings.Join(p.Plan.Reasons, " "), tc.why) {
++				t.Errorf("%s, with %s: Play says %s", tc.name, with, w.Body)
++			}
++			if n := v.s.hls.Sessions(); n != 0 {
++				t.Errorf("%s, with %s: %d conversions were opened", tc.name, with, n)
++			}
++		}
++	}
++}
++
++// An HDR film on a device that cannot show it arrives in normal colour, and
++// says so of itself, and the answer to Play says what is lost by it. That goes
++// by the film itself: some films say that they are HDR only where the library
++// does not look, which is played here by having the library forget it.
++func TestAnHDRFilmArrivesInNormalColour(t *testing.T) {
++	e := newConvertEnv(t)
++	can, _ := e.s.abilities()
++	if !can.ToneMaps() {
++		if os.Getenv("LM_REQUIRE_FFMPEG") != "" {
++			t.Fatal("this ffmpeg cannot turn HDR into normal colour, and LM_REQUIRE_FFMPEG says it must")
++		}
++		t.Skip("this ffmpeg cannot turn HDR into normal colour")
++	}
++	made(t, "make an HDR film", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=7", "-f", "lavfi", "-i", "sine=frequency=440:duration=7",
++		"-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv",
++		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=48:hdr10=1:repeat-headers=1:max-cll=1000,400",
++		"-c:a", "aac", filepath.Join(e.media, "Bright Film (2019).mkv"))
++	c := e.setup()
++	settled(t, e)
++	film := e.firstItem(c, "Bright Film")
++	e.do("POST", "/api/capabilities", remote, c, chromeLike)
++	if it := listed(t, e, c, film); it.Playable != "yes" || it.Method != "convert" || it.PCCannot {
++		t.Errorf("the list says %s/%s (the PC cannot: %v) %q", it.Playable, it.Method, it.PCCannot, it.Reasons)
++	}
++	for _, known := range []string{"smpte2084", ""} {
++		if _, err := e.s.db.Exec(`UPDATE streams SET color_transfer=?, side_data='' WHERE kind='video' AND codec='hevc'`, known); err != nil {
++			t.Fatal(err)
+ 		}
+ 		var p convertedAnswer
+-		w := v.do("POST", "/api/items/"+v.film+"/play", remote, v.c, nil)
++		w := e.do("POST", "/api/items/"+film+"/play", remote, c, nil)
+ 		decode(t, w, &p)
+-		if p.Plan.Playable != "no" || p.Plan.Method != "none" || !p.Plan.PCCannot || p.HLS != "" || !strings.Contains(strings.Join(p.Plan.Reasons, " "), tc.why) {
+-			t.Errorf("%s: Play says %s", tc.name, w.Body)
++		if p.Plan.Playable != "yes" || p.Plan.Method != "convert" || !p.Plan.Video.HDRToSDR || !strings.Contains(strings.Join(p.Plan.Lost, " "), "HDR shown as normal colour.") {
++			t.Fatalf("the library having noted %q, Play says %s", known, w.Body)
+ 		}
+-		if n := v.s.hls.Sessions(); n != 0 {
+-			t.Errorf("%s: %d conversions were opened", tc.name, n)
++		got := described(t, streamOf(t, e, p.URL, "seg-0.m4s"), "codec_name,pix_fmt,color_range,color_space,color_transfer,color_primaries")
++		if len(got) != 2 || got[0] != "h264,yuv420p,tv,bt709,bt709,bt709" {
++			t.Errorf("the stream holds %q, want an ordinary picture in normal colour", got)
+ 		}
++		e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+ 	}
+ }
+ 
+diff --git a/internal/server/routes_play.go b/internal/server/routes_play.go
+index fe85675..7d42690 100644
+--- a/internal/server/routes_play.go
++++ b/internal/server/routes_play.go
+@@ -565,10 +565,13 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
+ 			// truer of the two. The decision is made again with that one,
+ 			// so that what it says is lost is what the converter leaves out.
+ 			ft.media.Video[0].FrameRate = float64(facts.RateNum) / float64(facts.RateDen)
++			// The same goes for HDR (see lightOf).
++			ft.media.Video[0].Transfer, ft.media.Video[0].DoVi = lightOf(facts)
+ 			plan = planOf(ft.media, durationMs, caps, want, limits)
+ 		}
+ 		if err == nil && plan.Method == playback.Convert {
+-			grid, convert, err = convertSpec(facts, plan.Video)
++			can, _ := s.abilities()
++			grid, convert, err = convertSpec(facts, can, plan.Video)
+ 		}
+ 		if err != nil {
+ 			if r.Context().Err() != nil || s.notInTime(w, now, err) {
+-- 
+2.43.0
+

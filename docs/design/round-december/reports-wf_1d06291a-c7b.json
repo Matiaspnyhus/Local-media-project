@@ -1,0 +1,151 @@
+{
+ "check:converter:the-restless-viewer": {
+  "findings": [
+   {
+    "severity": "minor",
+    "where": "internal/hls/hls.go, next(): case going && a.n >= r.low && from < r.next+m.reach(s)",
+    "problem": "Three chunks in a row asked for at once are still not always made by one converter. If the last one reaches the program before the middle one, it restarts the converter at itself. The FIRST chunk, the one the viewer waits for, is then answered 503 'a newer request moved the converter elsewhere'. Commit 3e722e6 says one converter makes them all 'in whatever order they are looked at'. This is far better than before, and the page's player asks for one chunk at a time and asks again after a 503. A player that asks for several at once meets it. I cannot say whether the iPhone's does.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/check-viewer; python3 together.py after pinned \"Copy Film\" 40 (three chunks, 3 ms apart, 40 rounds per order). Printed: 'last before middle {503: 7, 200: 113} refused by place in the row: {0: 7}'. In order, backwards and middle first: 120 of 120 answered. The old version, same command with 'before': 34 to 71 of 120 refused in every order. Converted picture, 8.1.3: 1 of 24. Against the stand-in converter in random order, seeds 12, 13 and 14 of my test (check-viewer/after2/internal/hls/restless_test.go) failed with 'chunk 25 after 12.995474ms: a newer request moved the converter elsewhere'.",
+    "fix": "Count from the last chunk somebody already waits for with this run, not only from the last one made: from < m.awaitedUpTo(s, r)+m.reach(s). awaitedUpTo starts at r.next and rises to b.n+1 for every live request b with r.next <= b.n < r.next+reach. I tried it in check-viewer/after2/internal/hls/hls.go: the three failing seeds and one more then had 0 refused, and 12 of the author's quick tests still passed. It covers rows of three; longer rows in random order may still restart the converter."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/hls.go, early(): case at < r.first: return seg > r.first+1 (no test)",
+    "problem": "No test notices when a converter that was moved for a jump nobody waits for any more runs on instead of stopping after two chunks. That is the heart of point e. The code itself does it right; only the guard against losing it again is missing.",
+    "evidence": "I planted the fault 'case at < r.first: return false'. It passed the quick stand-in tests (python3 mut/mutate4.py: NOT NOTICED, 60s) and 12 more test patterns, TestARequestThatWasGivenUp and TestAConvertedRequestGivenUp among them (mutate5.py: NOT NOTICED, 114s). The real program is right (python3 moved.py path): 9 s after such a jump it has made 2 chunks there. The old version had made 10 (picture converted), 12 (sound converted) and 23 (repackaged).",
+    "fix": "Add TestAConverterMovedForNobodyMakesTwoChunksThere from check-viewer/after2/internal/hls/nobody_test.go. It passes on the branch in 0.2 s. With the fault it fails: 'the run from chunk 20 has made those up to 38 (held back: false)'."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/hls.go, wait(): if n < 0 && s.header != nil (no test)",
+    "problem": "No test notices when the header is no longer handed over from memory while nothing is running. A phone that wakes up and asks for the header would then start a converter at the beginning of the film for nothing. The code is right; the test is missing.",
+    "evidence": "I planted 'if n < 0 && s.header != nil && s.run != nil'. NOT NOTICED by the quick tests (102s), nor by TestPressing*, TestNothingIsLeft, TestJumpingAhead, TestJumpingToWhereTheSoundHasEnded, TestTwoViewers and TestAConvertedRequestGivenUp (123s).",
+    "fix": "Add TestTheHeaderNeedsNoConverterOnceItIsKnown from the same file. It passes on the branch in 1 s. With the fault it says 'started 2 times, want once: the header was there'."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/hls.go, pump() and next(): a run that ends before it has sent any of the chunk",
+    "problem": "If something on the PC ends the converter BEFORE it has sent anything, the request that started it is answered 500 at once. The text says 'The file may be damaged here, or the disk it is on is not connected', which is not what happened. The one more try 'also for the very request that started it' (commit 3fb1db4) is made only once a chunk had begun. Nothing is lost: asking again works, and the page's player does that by itself. The old version also answered 500.",
+    "evidence": "python3 again.py after (kill -9 on the converter 0.12 s after each jump): 'ended before it sent anything: first answer {500: 12} asked again: {200: 12}'. The program's log says only 'the converter stopped: signal: killed'.",
+    "fix": "Where the system says ffmpeg was ended from outside (a signal, or status 255) and nothing was sent, treat it like errBrokeOff: one more try for the same request. Not for other exit statuses, or a file that cannot be converted would be tried twice."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/silent_test.go: TestAViewerIsToldWhenNothingCame, TestNobodyWaitsForADiskThatDoesNotAnswer",
+    "problem": "Three of the planted faults were noticed only because a test waited until the whole test program reached its time limit. In the ordinary run that would show as half an hour of nothing rather than a failed test that says what is wrong.",
+    "evidence": "mut/out/*.txt with a limit of 150 s: 'panic: test timed out after 2m30s ... running tests: TestAViewerIsToldWhenNothingCame (2m10s)' for 'whoever asks again is never told at once'; the same test (1m58s) for 'time held back counts as silence'; TestNobodyWaitsForADiskThatDoesNotAnswer (1m53s) for 'ending a converter waits for ever'.",
+    "fix": "Give the bare waits in these two tests (such as <-header, <-chunk, <-next) a limit of their own that names what did not come."
+   }
+  ],
+  "held": "No 'must' and no 'should' found. All of this is 259874c against a80962d, run from copies in /tmp/claude-0/s/468649698126/scratchpad/check-viewer (results in res/). The machine was very busy (load 50 to 118), so small time differences mean nothing.\n\nMEASURED over HTTP. 6.1.1 was run twice (once only for the new version with converted sound and with a converted picture), 8.1.3 once. Times in seconds, new / old:\n- First chunk, 6.1.1: repackaged 0.42, 0.55 / 0.61, 0.42; sound converted 1.58 / 0.84, 1.37; picture converted 2.53 / 1.71, 2.17. 8.1.3: 0.11 / 0.14; 1.08 / 1.43; 1.47 / 1.73.\n- A jump (middle value of 6 or 8), 8.1.3: 0.09 / 0.14; 1.10 / 1.42; 1.74 / 2.10. With 6.1.1 there was no difference beyond the noise.\n- Back to where the viewer was after a given-up jump: 0.00 to 0.01 in five runs of six / 0.20 to 2.53. The sixth took 1.63, most likely because that chunk was still being made when the jump came.\n- How far ahead: at most 300 s of film on the disk in both (repackaged, watched in real time). Share of the file read: 0.64 / 0.65.\n- Disk while playing on: 23 chunks / 22 (one film 8.4 MB / 8.1 MB).\n- After a given-up jump that had already moved the converter: 2 chunks made there / 10, 12 and 23. The old chunks are still there: the next four came in 0.00 to 0.02 / 0.42 to 4.86.\n- Memory of a held-back converter, full-HD film: 317 MB (6.1.1) and 308 MB (8.1.3) in both versions.\n\nTHE SAME CHUNKS. A repackaged film played through is byte for byte the same before and after (43 of 43 chunks, both converters). With a converted picture or converted sound, played through, the picture and sound data are the same before and after (23 of 23 each, 8.1.3). Jumped into, every chunk has the same pictures at the same times. The bytes differ there exactly as often as they did before, because each run's sound frames begin elsewhere. The header was always the same.\n\nTHE REAL PAGE (Chromium): 6 jumps, 4 bursts of 14 quick jumps, away and straight back, three changes of sound, closed and opened again three times. All three films with 6.1.1, and with 8.1.3 also 80 s without a connection, then on and a jump. Everything played on, no message, no refused chunk (the old version had one 503). The project's own e2e/run.mjs: all 24 steps passed (6.1.1).\n\nSTORMS: four viewers at once with jumps, given-up requests, header and three chunks together, closing and signing out. 60 s with 6.1.1, 45 s with 8.1.3 and 25 s beside the old version. No damaged chunk, no wrong picture, no error a waiting viewer would see except the 503 in finding 1. After sign-out or closing every address answered 403. The program ended in under half a second and left no converter and no file.\n\nPLAY AS THE CONVERTER IS ABOUT TO BE STOPPED: about a dozen films per version, asked again 74.2 to 84 s after the last request. All answered with the right chunks. The header came from memory in under 0.7 s, where the old version took up to 6.6 s.\n\nHALF CHUNKS: the real converter was ended in the middle 28 times per version. New: never a half chunk. Old: 3 (for example 48 pictures of 144).\n\nRANDOM VIEWER against a stand-in that also dies in the middle of a chunk: 865, 648 and, under the race detector, 477 requests answered. Always the right chunk, at most 16 on the disk, nothing left over.\n\nPLANTED FAULTS: 27, one at a time. 21 were noticed: all four in the pace, all four about half chunks, four of six about the viewer's place, one of three about the header, and eight of ten about endings, silence and idling (three of those only by hanging, finding 5). Two of the six not noticed are real gaps (findings 2 and 3). Three make next to no difference, as I read the code. One, a folder left by a converter that cannot be ended, cannot be seen on Linux.",
+  "not_checked": [
+   "Safari's engine, an iPhone, Windows and Mac: only Chromium on Linux was used. How the iPhone's own player asks for chunks (several at once or not) is unknown, and it decides how much finding 1 matters.",
+   "A real hour of sleep: it was stood in for by 80 seconds without a connection in the page and up to 84 seconds without a request over HTTP. The converter is stopped after 75 seconds, and in the code I read nothing further happens to an open film before 12 hours. A PC that itself goes to sleep was not tried.",
+   "Films whose sound ends or pauses before the picture (point f): left out as instructed.",
+   "Large real films: the test films were 10 and 8.5 minutes at 320x180, short ones of 4 to 20 seconds, and one full-HD film of up to 100 seconds used only for memory. No 4K, no HEVC, no slow or network disk.",
+   "Fine differences in speed: the machine was overloaded all evening, so only large differences are to be trusted. The old version was not put through a storm with 8.1.3.",
+   "The planted faults were tried with 6.1.1 and with the quick tests plus chosen others, not with the whole package. Those reported as not noticed could in principle be caught by a test I did not run (for example the 'hammered' and 'storm' tests).",
+   "The whole test run of internal/hls or internal/server on the unchanged branch: I ran most of the hls tests once (all passed, 2 min 27 s) and none of the server's. The race detector ran only on my own random test.",
+   "The behaviour with a silent converter or a full disk in the real program: left to the other check.",
+   "My copies are still there for the lead: check-viewer/after and check-viewer/before are git worktrees of the main repository, and after2 is a plain copy with my two proposed tests, the random test and the small repair. About 285 MB in all; none of my programs was running when I last looked."
+  ]
+ },
+ "check:converter:the-bad-converter": {
+  "findings": [
+   {
+    "severity": "must",
+    "where": "internal/hls/hls.go:323 (run.complete) and :996 (pump, r.ended)",
+    "problem": "The disk goes away in the middle of a film: a USB plug is pulled, a network drive drops, or the laptop slept and the drive is not back yet. Both real converters then write \"Error during demuxing\", close their output properly and end with exit status 0. The program takes that for a job done. It hands over the half chunk as whole and declares the film over: every later chunk is \"past the end\", answered with 404. Nobody is told why and the log stays empty. It stays that way when the disk is back, until the film is opened again or nobody asks for 75 seconds. The code before the change also handed over the half and said \"past the end\" for the next chunks, but point c asks for this to be gone.",
+    "evidence": "trials/zz_misbehave_test.go.txt, TestZZDiskGoesAway, with shim.c making the film's reads fail with EIO. All trials are in /tmp/claude-0/s/468649698126/scratchpad/chk-misbehave/trials. With 6.1.1: \"chunk 3: handed over with 59 pictures of 144\", \"chunk 4 after 0s: past the end\", \"the disk is back\", \"chunk 4 again: past the end\", \"starts 1; the log: \"\"\". With 8.1.3: 69 of 144 untouched, 44 of 72 converted. All 12 cases fail (mkv, ts, mp4; untouched and converted; both converters). Directly on the command line, mkv and ts, both versions: \"exit 0 ... Error during demuxing: Input/output error\", with ffmpeg's proper trailer.",
+    "fix": "Do not believe exit status 0 when the error output has \"Error during demuxing\". Both versions say that for a failed read, and not for a file that is merely cut off. Treat it as broken off: drop the open chunk, start once more, and do not set r.ended. Tried in trials/trial-repair.diff (mkv, both converters): the viewer gets the existing sentence \"The PC could not prepare ... the disk it is on is not connected\" after 0.1 to 1 second, and the film goes on when the disk is back."
+   },
+   {
+    "severity": "must",
+    "where": "internal/hls/hls.go:794 (session next: r.ended && a.n >= r.next), new with commit 3e722e6",
+    "problem": "A film with a bad spot on the disk could be watched on by skipping past it; now it cannot. Once a run has ended early, every place after it is refused, however far ahead the viewer jumps. Before this change a jump beyond reach started the converter there. The new order of the cases asks \"has it ended?\" first.",
+    "evidence": "trials/zz_badspot_test.go.txt, TestZZBadSpot (1% of the file unreadable, 30% into it), the same test on both commits with 6.1.1. At a80962d: \"watching: chunk 6 of 20: past the end\", then \"skipped ahead: chunk 9 of 20: 144 pictures\"; converted, chunk 15 of 40: 72 pictures. At 259874c: chunks 9, 12 and 16 of 20 \"past the end\"; converted, chunks 15, 18 and 22 of 40 \"past the end\". The same with 8.1.3.",
+    "fix": "Refuse at once only what lies within reach of where the run ended, and start the converter for anything further, as before. The repair of the first finding alone also cures this case (tried: chunk 8 of 20 and chunk 14 of 40 then play)."
+   },
+   {
+    "severity": "must",
+    "where": "internal/hls/hls.go:770 (dry, and s.quietFrom below it)",
+    "problem": "The disk fails for less than a second just as a viewer jumps. The converter ends with status 0 having sent nothing, and the program takes that for \"the sound has ended here\". It starts again without the sound and remembers the place: from there to the end the film plays silently for as long as it is open, also after jumping back and forth. Nothing is said or logged. It was the same before the change (checked at a80962d, untouched picture). It touches point f, which is still being built, so the author should have it now.",
+    "evidence": "trials/zz_moment_test.go.txt, TestZZMomentAtAJump, both converters: \"a jump to the middle: chunk 10: 144 pictures, \"\" pieces of sound\", the same for chunks 11, 12, 13 and 17, \"back at the start: chunk 1 ... 258 pieces of sound\", \"and forward again: chunk 11 ... \"\" pieces of sound\", \"sound is left out from chunk 10 on; log \"\"\". Converted pictures do the same from chunk 20 on.",
+    "fix": "Never conclude that the sound has ended from a run whose error output says it could not read on. With trials/trial-repair.diff and 8.1.3 the jump is answered with the sentence about the disk, and every chunk after it has its sound (258 or 259 pieces)."
+   },
+   {
+    "severity": "must",
+    "where": "internal/hls/hls.go:1231 (slice: a converted chunk is finished as soon as one fragment's data is there)",
+    "problem": "A chunk of a converted picture is called whole once one complete fragment has arrived. But a converter that ends early in good order (it was asked to end, or it could not read on) still closes its last fragment properly, only shorter. That short piece is handed over and the rest of the chunk is lost to the viewer. The second start does not help, because the chunk has been given already. The author's test \"asked to end\" only covers the film's last chunk. The first finding's repair does not cure this alone. It was the same before the change (32 pictures of 72).",
+    "evidence": "trials/zz_misbehave_test.go.txt, TestZZSignals. 8.1.3: SIGTERM \"chunk 3: handed over with 65 pictures of 72\", SIGINT 69 of 72; log \"the converter stopped: exit status 255\". 6.1.1: 58 of 72 and 25 of 72. With a read error: 44, 43 and 48 of 72. Untouched pictures and SIGKILL are right.",
+    "fix": "Finish a converted chunk early only if the fragment's own pictures reach the next cut. Otherwise wait for the next fragment, or for an end that complete() accepts. Tried in trials/trial-repair.diff (fragmentLength): with 8.1.3 after SIGTERM no short chunk is handed over, and with a read error the chunk is refused with both converters. It costs no waiting in the ordinary case."
+   },
+   {
+    "severity": "should",
+    "where": "internal/hls/hls.go:961 (launch: its folder cannot be made) and :1333-1348 (halt: s.kept), new with commit 3e722e6",
+    "problem": "The PC's disk has been filled by something else and a viewer jumps. What they had been watching is now kept until the new place has given something, so the program itself holds the room it needs. The jump is answered \"its disk is full\". Where the first chunk cannot be written, the second try works. Where not even a folder can be made, it is refused every time until nobody has asked for 75 seconds, because s.run is nil and nothing gives up s.kept. Before the change the old chunks went first and the jump worked at once.",
+    "evidence": "trials/zz_badspot_test.go.txt, TestZZFullJump, both commits with 6.1.1. At a80962d: \"a jump to 17, try 1: 611621 bytes\" in both cases. At 259874c: \"try 1: chunk 17 could not be written: no space left on device\", \"try 2: 611621 bytes\"; and with no folder possible, tries 1 to 7 all \"its folder could not be written\". TestZZFullAtAJump: \"the program itself still holds 5543427 bytes\".",
+    "fix": "When a new run's folder or chunk cannot be written for want of room while s.kept is there, remove what is kept and try once more before anybody is told."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/watch.go:124 (r.second)",
+    "problem": "A run started after a silence counts as \"the one more try\" for as long as it lives. When it has played well since and the disk falls asleep again, it is given 15 seconds instead of the 30 that a sleeping disk may take. The viewer is then told after 30 seconds instead of 45.",
+    "evidence": "trials/zz_sound_test.go.txt, TestZZSecondSilence (stand-in, clock moved by hand): \"silent again more than a minute later: ended after about 15 seconds; the first time it was given 30\".",
+    "fix": "Halve the time only while r.next == r.first, that is, until the second try has made a chunk."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/watch.go:127-131 (nothingCameOfIt)",
+    "problem": "A converter that keeps the processor busy and gets nowhere is given 60 seconds, and the second one 30. The page's player gives up after 50, so its viewer never gets this explanation.",
+    "evidence": "trials/zz_leak_test.go.txt, TestZZBusyForNothing, with Silence set to a fifth: \"told after 18.278s, which is 1m31s with the real times\".",
+    "fix": "Skip the second try for this kind, or make both together stay under 50 seconds."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/hls.go:303 (Manager.over)",
+    "problem": "The log is meant to say when a converter is left behind because not even the system can end it. For a hung ffmpeg it never does: the reader is closed and leave() gives up after about 2 seconds, so r.exited is closed before over() would write its line. Only a hung writer of our own is logged.",
+    "evidence": "trials/zz_disk_test.go.txt, TestZZCannotBeEnded, with the kill left out in my copy to imitate such a program: \"live 3\", \"closed after 2.084s\", and neither log text has \"is still there\".",
+    "fix": "Write the line in over(), or in pump, whenever leave() returned nil."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/trouble.go:158 (inMemory), and the chunk's number in notWritten",
+    "problem": "\"The log says it once\" does not hold on Windows, which is the owner's system. There ffmpeg writes its addresses without 0x ([h264_nvenc @ 000001f2a3b4c5d6], as docs/design/M4-hardware.md:512 and internal/hwprobe/clean_test.go:21 have it), so each repeat looks new. On a nearly full disk of any system there is also one line for every restart, because the text holds the chunk's number.",
+    "evidence": "trials/zz_once_test.go.txt: \"linux: the same trouble three times gives 1 lines in the log\", \"windows: ... 3 lines\". TestZZLittleRoom with 900 KB of room: a two-minute film played in full with 20 starts and a line \"chunk N could not be written\" for each restart.",
+    "fix": "Take out \" @ \" followed by hexadecimal digits with or without 0x, and compare the reason without the chunk's number."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/watch.go:89 with internal/hls/usage_other.go (Mac)",
+    "problem": "On a Mac the system's ps is started up to ten times a second for as long as the converter's output is being waited for, even when no viewer waits. For a converted picture that is most of the film.",
+    "evidence": "trials/zz_mac_test.go.txt, usage_other.go built here in place of the Linux one: \"in ten seconds in which nobody waited for anything, ps was started 50 times\", \"one answer takes 43.785688ms here\" (busy machine).",
+    "fix": "Ask only when awaited() is true and there has been no other sign of life for a few seconds."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/watch.go (silence) and trouble.go (nothingCame)",
+    "problem": "When it is the disk for the chunks that does not answer, the viewer is told to look after the disk the film is on. The program could tell the difference: it is not waiting for the converter then (r.waits is false).",
+    "evidence": "trials/zz_leak_test.go.txt, TestZZChunkDiskStuck: \"Nothing is coming from the disk that \\\"film\\\" is on\", though the stand-in had sent everything and only the writing was stuck.",
+    "fix": "If r.waits is false when the time is up, use the sentence about what could not be saved on the PC's disk."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/broken_test.go:149-150, and TestAStandInDoesNotOutliveTheTestProgram",
+    "problem": "The package fails under the race detector because of one of its own tests: the stand-in's goroutine reads m while the test is still writing it. Another test leaves a folder in the temporary directory each time it runs, because the inner test program is killed before it clears up.",
+    "evidence": "go test -race -p 2 ./internal/hls (950 s): \"WARNING: DATA RACE ... broken_test.go:150 ... Previous write ... broken_test.go:149\", \"FAIL: TestAViewerIsToldThatAChunkCouldNotBeWritten\". The same when that test was run again alone. It was the only race reported. After that run TMPDIR held TestAStandInDoesNotOutliveTheTestProgram3902210111.",
+    "fix": "Hand m to the stand-in through a channel after stage has returned. Give the inner program a folder that belongs to the outer test."
+   }
+  ],
+  "held": "All of this was tried at 259874c, with stand-ins and, where it says so, with both real converters (6.1.1 and 8.1.3).\n\n- A disk that hangs (both converters, both kinds of picture, Silence set to 6 s): the viewer was told after 9.3 to 10.2 s, in plain words and without a folder. The log had one line for each of the two tries. Whoever asked again got the same answer at once. Elsewhere in the film it played on, and closing took 25 to 171 ms with no process, goroutine or folder left.\n- The real converter killed outright or frozen in mid-film (SIGKILL and SIGSTOP, with 8.1.3): started once more, and every chunk was whole. Asked to end while passing on an untouched picture, both converters did the same.\n- A converter that cannot be ended (imitated): a jump took 3.9 s and closing the program 2.1 s.\n- A slow disk (250 ms and 2 s for each read; 400 ms with ffmpeg started through a shell script), with 8.1.3: never mistaken for silence, always one start.\n- Very little room for chunks (900 KB and 3 MB), with 8.1.3: every chunk of the film came, with no refusal. A chunk disk that became read-only: the viewer was told, and the film went on once it could be written to again.\n- 80 starts of stand-ins that died in four ways: no pipe left open, two goroutines of the package's own, memory level at about 1.4 MB.\n- Reading watch.go, process.go and the start and end of a run turned up no other way to hang or deadlock. The race detector over the whole package found nothing outside the tests. go vet is clean for linux, windows and darwin.",
+  "not_checked": [
+   "The Windows and Mac parts have not been run, only read and compiled. One doubt on Windows: Microsoft's page for GetProcessMemoryInfo also asks for PROCESS_VM_READ, which usage_windows.go does not request. In practice it works without. If it were refused, used() would fail as a whole, and a silent converter would get 60 and 30 seconds instead of 30 and 15. TestWhatAProgramUses in the Windows job will show it. It would be safer not to let a refused memory question fail the whole answer.",
+   "No real sleeping, unplugged or uncancellable disk was used. Failing and hanging reads were imitated with a small library (shim.c), and a program that cannot be ended by leaving out the kill in my copy. The real 30 and 15 seconds were only passed with a clock moved by hand or with shorter times. That Windows drives fail in the same way (read error, then exit status 0) is my conclusion from how ffmpeg works, not something seen.",
+   "What a viewer sees on the page: web/src/Watch.tsx shows its own fixed sentence for every fatal error, so the new sentences reach only the answer of the server and the log until the page's half is done. No browser was used.",
+   "Point f (films whose sound pauses or ends before the picture), as instructed, including the memory ffmpeg uses there.",
+   "The trial repair is only a proof that the cures work. The package's own related tests ran against it with 8.1.3 for 7 minutes on the busy machine, without a failure, and were then cut off in TestEveryChunkBeginsWhereTheListSays. It was tried with mkv films only, the sound trial only with 8.1.3, and the signal trial did not finish with 6.1.1.",
+   "Jumps that are given up, the pace, and several viewers at once (points a and e) were only read; the other checker has the viewer's side.",
+   "My two worktrees have been removed. The trials, the shim and the trial repair are kept in /tmp/claude-0/s/468649698126/scratchpad/chk-misbehave/trials, the outputs in /tmp/claude-0/s/468649698126/scratchpad/chk-misbehave/out."
+  ]
+ }
+}

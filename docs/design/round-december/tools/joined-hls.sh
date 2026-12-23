@@ -1,0 +1,3 @@
+cd /tmp/claude-0/s/468649698126/scratchpad/stack; export TMPDIR=/tmp/claude-0/s/468649698126/scratchpad/landing-tmp LM_REQUIRE_FFMPEG=1 LOCALMEDIA_FFMPEG=/tmp/claude-0/s/468649698126/scratchpad/pinned-ffmpeg/ffmpeg LOCALMEDIA_FFPROBE=/tmp/claude-0/s/468649698126/scratchpad/pinned-ffmpeg/ffprobe
+nice -n 5 go test -v -timeout 60m ./internal/hls > /tmp/claude-0/s/468649698126/scratchpad/landing-logs/joined/hls-new.txt 2>&1; echo "ended $?"
+grep -E "^(--- FAIL|FAIL|ok|panic)|^    --- FAIL" /tmp/claude-0/s/468649698126/scratchpad/landing-logs/joined/hls-new.txt | head -20; grep -c "^--- PASS" /tmp/claude-0/s/468649698126/scratchpad/landing-logs/joined/hls-new.txt

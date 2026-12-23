@@ -1,0 +1,79 @@
+--- a/web/src/Watch.tsx
++++ b/web/src/Watch.tsx
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useRef, useState } from 'react'
++import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+ import { api, type ApiError, type Item, type PlayInfo } from './api'
+ import { builtInChunks } from './caps'
+ import { Cover } from './covers'
+@@ -50,6 +50,7 @@
+   const [subKey, setSubKey] = useState('') // which subtitles are on; '' for none
+   const videoRef = useRef<HTMLVideoElement | null>(null)
+   const lastSent = useRef(0)
++  const lastPlace = useRef(-1) // the place last told to the PC, in seconds
+   const reported = useRef<Record<string, boolean>>({})
+   const carryOn = useRef<number | null>(null) // where to pick up after switching sound, in seconds
+   const first = useRef(true)
+@@ -108,15 +109,18 @@
+     (force: boolean) => {
+       const v = videoRef.current
+       if (!v || !isFinite(v.duration) || v.duration <= 0) return
++      if (v.played.length === 0) return // it has not begun: its clock says nothing yet
++      if (Math.abs(v.currentTime - lastPlace.current) < 1) return // nothing new to tell
+       const now = Date.now()
+       if (!force && now - lastSent.current < 10000) return
+       lastSent.current = now
++      lastPlace.current = v.currentTime
+       api.progress(id, Math.floor(v.currentTime * 1000), Math.floor(v.duration * 1000)).catch(() => undefined)
+     },
+     [id],
+   )
+ 
+-  useEffect(() => {
++  useLayoutEffect(() => {
+     const onHide = () => save(true)
+     window.addEventListener('pagehide', onHide)
+     document.addEventListener('visibilitychange', onHide)
+--- a/internal/server/routes.go
++++ b/internal/server/routes.go
+@@ -232,10 +232,15 @@
+ 	played := 0
+ 	if in.DurationMs > 0 && in.PositionMs*100 >= in.DurationMs*92 {
+ 		played = 1
++	} else if in.PositionMs < 60_000 && in.PositionMs*20 < in.DurationMs {
++		// A look at a film is not watching it: nothing is noted before a
++		// minute has gone (or a twentieth, for a short one).
++		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
++		return
+ 	}
+ 	_, err := s.db.Exec(`INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES(?,?,?,?,?,?)
+ 		ON CONFLICT(user_id,item_id) DO UPDATE SET position_ms=excluded.position_ms, duration_ms=excluded.duration_ms,
+-		played=excluded.played, updated_at=excluded.updated_at`, u.ID, itemID, in.PositionMs, in.DurationMs, played, time.Now().Unix())
++		played=max(progress.played, excluded.played), updated_at=excluded.updated_at`, u.ID, itemID, in.PositionMs, in.DurationMs, played, time.Now().Unix())
+ 	if err != nil {
+ 		writeErr(w, http.StatusInternalServerError, "Could not save progress.")
+ 		return
+--- a/internal/server/routes_library.go
++++ b/internal/server/routes_library.go
+@@ -527,7 +527,7 @@
+ // and how big the library is.
+ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+ 	u := currentUser(r)
+-	cont, err := s.loadItems(u, `p.position_ms > 0 AND p.played = 0`, `p.updated_at DESC`)
++	cont, err := s.loadItems(u, `p.position_ms > 0 AND (p.duration_ms <= 0 OR p.position_ms*100 < p.duration_ms*92)`, `p.updated_at DESC`)
+ 	if err != nil {
+ 		writeErr(w, http.StatusInternalServerError, "Could not read the library.")
+ 		return
+--- a/internal/server/routes_play.go
++++ b/internal/server/routes_play.go
+@@ -433,8 +433,8 @@
+ 	var pos, dur int64
+ 	var played int
+ 	s.db.QueryRow(`SELECT position_ms, duration_ms, played FROM progress WHERE user_id=? AND item_id=?`, u.ID, itemID).Scan(&pos, &dur, &played)
+-	if played != 0 {
+-		pos = 0
++	if dur > 0 && pos*100 >= dur*92 {
++		pos = 0 // seen to the end: start again
+ 	}
+ 	if views, _ := s.loadItems(u, `i.id = ?`, "", itemID); len(views) == 1 {
+ 		title = views[0].Display()

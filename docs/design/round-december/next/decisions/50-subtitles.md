@@ -1,0 +1,15 @@
+## 2026-12-23: Taking subtitles out of a film
+
+`internal/subs` is finished as far as the file goes: nothing calls it yet. Its package comment is the description to build on (folder, errors, the exact words for putting a track into the picture); `burn_test.go` runs those words on both converters.
+
+- **ffmpeg only copies.** The package judges each copied track and writes the files itself, so both converters give the same result.
+- **One bad track costs only itself**, and one bad caption only that caption (`Track.Lost`). **A film that lacks its end gives what there is, and says so** (`EndMissing`). It was refused at first, but then a download that will never be whole would never have subtitles. It is still refused (`ErrNotReadThrough`, worth another try later) when the drive fails, when the file changes while it is read, or when nothing can be made of it yet.
+- **Three marks say that something is wrong with the film's file itself**: `EndMissing`, `MissingMs` (how much is missing in the middle; only when the converter complained, never in an MP4, never more than an hour at a stretch) and `FileDamaged` (the converter complained, so captions may be missing). A film in good order has none of them, also with long pauses in its sound.
+- **A film's length goes by its pictures and sounds**, not by one stray caption at the end.
+- **Limits**: 100 tracks; 300 fonts, 200 MB each and 600 MB together; what is left out is counted.
+- **It never waits for ever**: it gives up after 3 minutes in which nothing moves (10 on a Mac), and after 1 minute when ffprobe or the drive does not answer.
+- **Plain words from a styled track** follow what can be seen on the screen, as both converters draw it: hidden words are not shown, words revealed later appear later, drawings are left out, song syllables are marked as such.
+
+What cannot be known or is not right yet: a hole in the middle of a DVD's file is never noticed, and one in a TV recording only sometimes; a film of the kind `.mpg` or `.vob` whose first caption comes later than about five seconds shows no subtitles (it needs a longer look in three places at once, see `internal/probe`); a recording (`.ts`, `.m2ts`, `.vob`) that was cut short looks like a shorter film; words hidden by `\clip` or turned edge-on still appear in the plain version; text in an old encoding other than Western European keeps its lines but shows wrong letters, as in the server today; a picture caption that has been up for more than two minutes is missing after a jump until the next one comes. Only films made for the tests were used, no real discs or fan-made scripts.
+
+For whoever connects it: ask `Load` first, and `Extract` only when it says nothing is there; one folder per film, named by the file's size and date, and not before the file has stopped changing; something has to remove old folders (fonts alone can take 600 MB); a picture track without one caption is not to be put into the picture, because ffmpeg then refuses the whole film; all times are on the film's own clock (`StartMs`). A script beside a film has to go through `Script` before it is drawn into the picture.

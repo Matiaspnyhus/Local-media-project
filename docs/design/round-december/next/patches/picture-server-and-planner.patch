@@ -1,0 +1,266 @@
+diff -ru a/internal/playback/convert.go b/internal/playback/convert.go
+--- a/internal/playback/convert.go	2026-12-23 14:23:37.957587317 +0000
++++ b/internal/playback/convert.go	2026-12-23 14:23:30.815714532 +0000
+@@ -3,6 +3,8 @@
+ import (
+ 	"math"
+ 	"strconv"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
+ )
+ 
+ // This file holds what converting the picture adds to the decision: what
+@@ -724,12 +726,10 @@
+ // number of them, and some files say 1088 where they mean 1080. Shaving
+ // those lines off would cost the whole picture its sharpness for nothing.
+ func fits(width, height, lines int) bool {
+-	width, height, _ = lying(width, height)
+-	tall := lines
+-	if lines == 1080 {
+-		tall = 1088
++	if width <= 0 { // not read
++		return height <= lines
+ 	}
+-	return height <= tall && width <= wide(lines)
++	return hls.Fits(width, height, 1, 1, lines)
+ }
+ 
+ // fit is the size a picture has once it is made to fit the frame that is
+@@ -740,20 +740,10 @@
+ 	if height <= 0 {
+ 		return 0, lines
+ 	}
+-	w, h, upright := lying(width, height)
+-	switch {
+-	case fits(w, h, lines):
+-		w, h = w&^1, h&^1
+-	case w*9 <= h*16:
+-		// No wider than the frame's shape: the height decides.
+-		w, h = (w*lines/h)&^1, lines
+-	default:
+-		w, h = wide(lines), (h*wide(lines)/w)&^1
+-	}
+-	if upright {
+-		return h, w
++	if width <= 0 { // not read
++		return 0, min(height, lines)
+ 	}
+-	return w, h
++	return hls.Fit(width, height, 1, 1, lines)
+ }
+ 
+ // sizeOf sorts a picture by the smallest frame it fits; "" for unknown.
+diff -ru a/internal/playback/convert_test.go b/internal/playback/convert_test.go
+--- a/internal/playback/convert_test.go	2026-12-23 14:23:37.959892460 +0000
++++ b/internal/playback/convert_test.go	2026-12-23 14:23:30.821964181 +0000
+@@ -724,7 +724,7 @@
+ 		{"1080p HLG", 1920, 1080, HLG, 3, 720},
+ 		{"4K", 3840, 2160, SDR, 3, 720},
+ 		{"4K HDR", 3840, 2160, PQ, 3, 720},
+-		{"a wide 4K film", 3840, 1600, PQ, 3, 532},
++		{"a wide 4K film", 3840, 1600, PQ, 3, 534},
+ 		{"a phone video held upright: 1080p, not 4K, and not shrunk", 1080, 1920, SDR, 1, 1920},
+ 		{"a 4K phone video held upright", 2160, 3840, SDR, 3, 1280},
+ 	} {
+@@ -778,17 +778,18 @@
+ 		{1280, 720, 1080, 1280, 720}, // never enlarged
+ 		{3840, 2160, 1080, 1920, 1080},
+ 		{3840, 2160, 720, 1280, 720},
+-		{3840, 2160, 480, 852, 480},
++		{3840, 2160, 480, 854, 480},
+ 		{3840, 1600, 1080, 1920, 800}, // wider than 16:9: the width decides
+ 		{1920, 800, 1080, 1920, 800},
+-		{1920, 800, 720, 1280, 532},
++		{1920, 800, 720, 1280, 534},
+ 		{1920, 700, 720, 1280, 466},    // few enough lines, still too wide
+ 		{1440, 1080, 720, 960, 720},    // narrower: the height decides
+ 		{1920, 1088, 1080, 1920, 1088}, // 1080p, as some files store it: left alone
+ 		{1440, 1088, 1080, 1440, 1088},
+ 		{1920, 1088, 720, 1270, 720},
+-		{1920, 1090, 1080, 1902, 1080},
+-		{1922, 1088, 1080, 1906, 1080}, // wider than the frame: made smaller after all
++		{1920, 1090, 1080, 1920, 1090}, // and so is one a few lines larger (see hls.Fit)
++		{1922, 1088, 1080, 1922, 1088},
++		{1920, 1096, 1080, 1892, 1080}, // but not one of more than a few
+ 		{854, 480, 480, 854, 480},
+ 		{0, 2160, 1080, 0, 1080}, // width not read
+ 		{0, 480, 1080, 0, 480},
+@@ -860,7 +861,8 @@
+ 	}{
+ 		{"1080p as some files store it", 1920, 1088, 1088, ""},
+ 		{"the same held upright", 1088, 1920, 1920, ""},
+-		{"two lines more: too many for 1080p", 1920, 1090, 720, "1920x1090 picture shown as 720p."},
++		{"two lines more", 1920, 1090, 1090, ""},
++		{"eight lines more: too many for 1080p", 1920, 1096, 720, "1920x1096 picture shown as 720p."},
+ 		{"4K", 3840, 2160, 720, "4K picture shown as 720p."},
+ 	} {
+ 		if p, said := sentence(c.width, c.height, able); p.Method != Convert || p.Video.Height != c.lines || said != c.said {
+@@ -868,7 +870,8 @@
+ 		}
+ 	}
+ 	for width := 0; width <= 4096; width += 64 {
+-		for height := 8; height <= 2400; height += 8 {
++		// (Of a strip of fewer lines than this, the width alone can get smaller.)
++		for height := 40; height <= 2400; height += 8 {
+ 			// Every rung in turn: the one a step after trouble asks for.
+ 			for lower := 1; lower <= NumRungs; lower++ {
+ 				l := fast
+diff -ru a/internal/server/convert.go b/internal/server/convert.go
+--- a/internal/server/convert.go	2026-12-23 14:23:37.943645553 +0000
++++ b/internal/server/convert.go	2026-12-23 14:23:30.798109567 +0000
+@@ -231,6 +231,7 @@
+ // converted here.
+ func withConverter(l playback.Limits, can hls.Abilities, state playback.ConverterState) playback.Limits {
+ 	l.Convert, l.Converter = can.CanConvert(), state
++	l.ToneMap, l.DoViTone = can.ToneMaps(), can.ToneMapsDolbyVision()
+ 	return l
+ }
+ 
+@@ -349,20 +350,6 @@
+ 	close(look.done)
+ }
+ 
+-// sizeFor is how large a film's picture is made at a setting whose frame is
+-// lines high. A picture that is no larger than that frame by the decision's
+-// own rule keeps its size, since that is what the viewer has been told:
+-// 1920x1088, say, which is how some files store 1080p, and which fitted by
+-// its height came out as 1906x1080. Only a larger picture has to be fitted,
+-// and how that is done is the converter's to say.
+-func sizeFor(f hls.PictureFacts, lines int) (w, h int) {
+-	// First as large as it is shown: the right way up, with square pixels.
+-	if w, h = f.Size(1 << 20); playback.Fits(w, h, lines) {
+-		return w, h
+-	}
+-	return f.Size(lines)
+-}
+-
+ // shownAs is how large the picture is that a device gets when this one is
+ // converted as v says: the lines of the smallest frame that holds it, which
+ // is what people call its size (480p, 720p, 1080p), and its pixels. Both are
+@@ -387,39 +374,19 @@
+ // convertSpec works out how one film's picture is converted for one play:
+ // where it is cut, and the size and quality of the rung the decision
+ // picked.
+-func convertSpec(f hls.PictureFacts, v playback.Video) (hls.Grid, *hls.Convert, error) {
++func convertSpec(f hls.PictureFacts, can hls.Abilities, v playback.Video) (hls.Grid, *hls.Convert, error) {
+ 	if v.Rung < 1 || v.Rung > playback.NumRungs {
+ 		return hls.Grid{}, nil, fmt.Errorf("the decision names setting %d, and there are %d", v.Rung, playback.NumRungs)
+ 	}
+ 	rung := playback.Ladder()[v.Rung-1]
+-	if rung.HalveFast && f.RateNum > 30*f.RateDen {
+-		// Every second picture is left out: the converted picture runs at
+-		// half the film's rate, and is cut by that rate's clock.
+-		if f.RateNum%2 == 0 {
+-			f.RateNum /= 2 // 50 becomes 25, 60000/1001 becomes 30000/1001
+-		} else {
+-			f.RateDen *= 2
+-		}
+-	}
+-	g, c := f.Lattice()
+-	if !g.Valid() {
+-		return hls.Grid{}, nil, errors.New("the film does not say enough about its picture's timing to be cut into chunks")
+-	}
+-	c.W, c.H = sizeFor(f, rung.Height)
+-	if c.W < 2 || c.H < 2 {
+-		return hls.Grid{}, nil, fmt.Errorf("the film gives its picture's size as %d by %d", f.Width, f.Height)
+-	}
+-	switch rung.Preset {
+-	case "veryfast":
+-		c.Preset = hls.VeryFast
+-	case "superfast":
+-		c.Preset = hls.SuperFast
+-	case "ultrafast":
+-		c.Preset = hls.UltraFast
+-	default:
+-		return hls.Grid{}, nil, fmt.Errorf("the decision names an effort %q that the converter does not know", rung.Preset)
++	preset, err := hls.ParsePreset(rung.Preset)
++	if err != nil {
++		return hls.Grid{}, nil, err
++	}
++	g, c, err := hls.Prepare(f, can, hls.Setting{Lines: rung.Height, Preset: preset, MaxRateK: rung.MaxRate / 1000, HalveFast: rung.HalveFast})
++	if err != nil {
++		return hls.Grid{}, nil, err
+ 	}
+-	c.MaxRateK = rung.MaxRate / 1000
+ 	return g, &c, nil
+ }
+ 
+diff -ru a/internal/server/convert_test.go b/internal/server/convert_test.go
+--- a/internal/server/convert_test.go	2026-12-23 14:23:37.954854731 +0000
++++ b/internal/server/convert_test.go	2026-12-23 14:23:30.809771901 +0000
+@@ -464,7 +464,7 @@
+ 		if tc.facts != nil {
+ 			f = tc.facts(f)
+ 		}
+-		g, c, err := convertSpec(f, playback.Video{Rung: tc.rung})
++		g, c, err := convertSpec(f, ableConverter, playback.Video{Rung: tc.rung})
+ 		if err != nil {
+ 			t.Errorf("%s: %v", tc.name, err)
+ 			continue
+@@ -484,7 +484,7 @@
+ 		"no size":              {hls.PictureFacts{EndMs: 60000, RateNum: 25, RateDen: 1}, 1},
+ 		"no length and no end": {hls.PictureFacts{RateNum: 25, RateDen: 1, Width: 1920, Height: 1080, SarNum: 1, SarDen: 1}, 1},
+ 	} {
+-		if _, c, err := convertSpec(bad.f, playback.Video{Rung: bad.rung}); err == nil || c != nil {
++		if _, c, err := convertSpec(bad.f, ableConverter, playback.Video{Rung: bad.rung}); err == nil || c != nil {
+ 			t.Errorf("%s: accepted", name)
+ 		}
+ 	}
+@@ -958,13 +958,13 @@
+ 	for _, tc := range []struct {
+ 		name           string
+ 		picture, about string
+-		smooth         bool
++		smooth, waits  bool
+ 	}{
+-		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false},
+-		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true},
+-		// Turning HDR into normal colour is not built yet. Once it is, this
+-		// film waits like any other 4K film the device warned about.
+-		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false},
++		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false, false},
++		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true, false},
++		// This one waits like any other 4K film the device warned about: most
++		// converters can turn HDR into normal colour.
++		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false, true},
+ 	} {
+ 		v := oneCopy(t, "mp4", tc.picture, tc.about)
+ 		pretendPictures(t, v.env)
+@@ -973,7 +973,17 @@
+ 		if it := listed(t, v.env, v.c, v.film); it.Playable != "yes" || it.Method != "direct" {
+ 			t.Errorf("%s: the list, while ffmpeg has not answered: %s/%s %q", tc.name, it.Playable, it.Method, it.Reasons)
+ 		}
+-		w, waited := v.playedWhileAsked(t, v.c, v.film, 30*time.Second, answer)
++		long := 30 * time.Second
++		if tc.waits {
++			long = 300 * time.Millisecond
++		}
++		w, waited := v.playedWhileAsked(t, v.c, v.film, long, answer)
++		if tc.waits {
++			if !waited {
++				t.Errorf("%s: Play did not wait for ffmpeg's answer: %s", tc.name, w.Body)
++			}
++			continue
++		}
+ 		var p convertedAnswer
+ 		decode(t, w, &p)
+ 		if waited || p.Plan.Playable != "yes" || p.Plan.Method != "direct" {
+diff -ru a/internal/server/routes_play.go b/internal/server/routes_play.go
+--- a/internal/server/routes_play.go	2026-12-23 14:23:37.947645553 +0000
++++ b/internal/server/routes_play.go	2026-12-23 14:23:30.803358231 +0000
+@@ -510,10 +510,14 @@
+ 			// truer of the two. The decision is made again with that one,
+ 			// so that what it says is lost is what the converter leaves out.
+ 			ft.media.Video[0].FrameRate = float64(facts.RateNum) / float64(facts.RateDen)
++			// The same goes for HDR, which some films state only where the
++			// library does not look.
++			ft.media.Video[0].Transfer, ft.media.Video[0].DoVi = transferOf(facts.Transfer), facts.DoVi
+ 			plan = planOf(ft.media, durationMs, caps, want, limits)
+ 		}
+ 		if err == nil && plan.Method == playback.Convert {
+-			grid, convert, err = convertSpec(facts, plan.Video)
++			can, _ := s.abilities()
++			grid, convert, err = convertSpec(facts, can, plan.Video)
+ 		}
+ 		if err != nil {
+ 			if r.Context().Err() != nil {

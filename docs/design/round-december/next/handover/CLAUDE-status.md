@@ -1,0 +1,7 @@
+Status (2026-12-23, evening): **the work was stopped on purpose, at the owner's wish. Begin nothing new until they say to go on.** What is done, what is saved and what comes next stands in `PLAN.md` under "Where the work stands"; why things are as they are stands in the entries of `docs/decisions.md` of 23 December 2026.
+
+- *Published*: v0.3.0 (2026-11-12) and v0.3.1 (2026-11-13), which are M0 to M3: the library, installer and updates, repackaging and sound conversion while watching. The owner has checked M0 on their PC and nothing after it (`docs/checklists/M1.md`, `M3.md` are waiting). `LM_LIVE_UPDATE=1 go test ./internal/update -run TestLive` fetches the published version the way an installed copy does.
+- *In this branch, not published*: @@PIECES@@ The branch carries `packaging/NOT-FOR-RELEASE.txt`, which makes the release step refuse it; "Where the work stands" lists what has to be there before the next version (v0.4.0).
+- *Promised to the owner*: no version is published without asking them first.
+- *If usage runs low*: stop the helpers and save everything to the working branch first. It ran out twice in November. How a piece saved in the history is put in: `git cherry-pick <where it began>..<parent>`, never `git merge` (see `PLAN.md`).
+- Known and not repaired: `docs/decisions.md`, "M3 — what an independent review changed" and the entries of 23 December; two M1 items not done (Huma/sqlc; the check in a real Chromium 87, for which a browser of 2020 would have to be downloaded: ask the owner first).

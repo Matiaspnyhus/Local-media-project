@@ -1,0 +1,198 @@
+{
+ "check:library:drives-and-doors": "held back until it is repaired (it describes a weakness)",
+ "check:library:living-with-it": {
+  "findings": [
+   {
+    "severity": "must",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/drives.go line 80 (locate); also libraries.go, MoveTo and apart",
+    "problem": "Windows, two USB drives with a library folder each. If a drive gets the letter that the other library folder is written down under, no film on it can be played, although it is plugged in, and this does not mend itself. It happens when the two drives exchange letters. It also happens when only one is plugged in: a stick has taken E:, so the films drive becomes F:, which is the usual letter of the drive in the drawer. The path must be unique, so the change of path fails and the folder is called 'gone'. People then read that 'that drive is probably not connected', which is untrue. The owner cannot repair it with 'this folder has moved' either: the answer is 'that folder is already in the library'. Without the serial-number logic the same exchange works: on Linux I swapped two folders and every film and mark was kept.",
+    "evidence": "Shown with pretend drives on Linux, in the way the author's own TestADriveWithAnotherLetter does it. It was not run on Windows.\nCommand: cd /tmp/claude-0/s/468649698126/scratchpad/live-library/src && go test -count=1 -run 'TestTwoDrivesThatChangedLetters|TestADriveThatGetsTheLetter' -v ./internal/library\nBoth tests fail on the branch's code. It printed: 'next evening, both drives connected, letters changed: ... away: \"gone\" The folder is not there. If it is on a drive that can be unplugged, that drive is probably not connected.' All four films were NOT REACHABLE after 6 looks and 5 rounds of the quick question. 'the owner says that the folder of E/Films has moved to F/Films: ... answer: that folder is already in the library'. The case with one drive in the drawer gave the same.",
+    "fix": "When another library folder is written down for the new place, but its own drive (by serial number) is not the one there, let the two exchange their paths in one transaction. The other one is looked for by its own serial number anyway. I tried this in my copy: /tmp/claude-0/s/468649698126/scratchpad/live-library/letters-repair.patch (29 lines). With it both tests and the author's TestADriveWithAnotherLetter pass. I ran nothing else on it. The tests are in /tmp/claude-0/s/468649698126/scratchpad/live-library/zz_swap_test.go.txt."
+   },
+   {
+    "severity": "must",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/db/copies.go line 276 (mend)",
+    "problem": "If any page of the database is damaged at a start, everything watched since the newest copy is thrown away, even when the damaged file can still give all of it. The copy can be weeks old: an update installed by hand finds only the copy made at the last update. v0.3.1 on the same damaged file still shows everything. So a household with a harmless damage nobody had noticed loses weeks of marks on the day of the update. Later the loss is up to a day. Oddly, with no copy at all nothing is lost. This follows the letter of decision h) and is rare, but it is exactly what this piece is meant to prevent.",
+    "evidence": "Script /tmp/claude-0/s/468649698126/scratchpad/live-library/t17b.py, output in logs/t17b.log. One page of a sorting index was damaged, and an old copy dated 13 November was present.\n- 'v0.3.1 on it: gran sees Good Show 6 of 8 watched'.\n- 'the new version on it: gran sees Good Show 0 of 8 watched', plus 16 more LOST lines for both people.\n- 'still readable in the file put aside: 17 marks, 13 of them watched; in use now: 1'.\nIn logs/t6.log one damaged page in the middle, with today's copy present, loses gran's place in Three Voices. The same damage with 'no copy at all' gives 'marks: all as they were'.",
+    "fix": "After putting the copy in place, read what the damaged file still gives of progress (and users and kept_marks), and join it into the copy with the existing rule Mark.With. Match by user and item id, or by the file's path where the item is not in the copy. In all three damages I tried, every mark could be read this way. VACUUM INTO of the damaged file does not help: it fails with 'database disk image is malformed'. The notice can then say that only what could not be read is missing."
+   },
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/drives.go (locate and holdsSome)",
+    "problem": "Windows, a new and larger drive. The films are copied to it and tidied into folders on the way, the drive gets the old letter, and the old drive goes into the drawer. E:\\Films is there with every film in it, but the program says 'The folder is not there' and nothing can be played. The way out is to say that the folder 'has moved' and to choose the very same folder. Nobody would think of that. The check looks for a few known files only under their old paths.",
+    "evidence": "Pretend drives, not Windows. Command: cd /tmp/claude-0/s/468649698126/scratchpad/live-library/src && go test -count=1 -run TestANewDriveWithTheFilmsTidied -v ./internal/library\nIt printed: 'E:\\Films is there with all films, on the new drive. The program: away \"gone\" The folder is not there. ...' and then 'the owner says that it has moved, and chooses the same folder: Known:2 Found:2; away now \"\"'.",
+    "fix": "If another drive has the letter and the old paths are not found, compare names and sizes anywhere in the folder, as MoveTo does, and accept it if most are there. If not, say what is true: another drive has this letter now, and the films are not on it."
+   },
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/libraries.go line 264 (within, called by Add and MoveTo through apart)",
+    "problem": "One library drive never answers (a dead network drive, for example), and the owner adds another folder on a good drive. That is just what somebody would do then. The request never gets an answer. While it waits, looking for new films stands still for every folder, and the program can no longer be closed. The question whether one folder is inside another asks the dead drive directly, without the time limit used elsewhere, and holds the lock that every look needs. Signing in and saving places go on working.",
+    "evidence": "A drive that hangs was imitated with strace, delaying every question to the first folder.\n- t16.py, logs/t16.log: 'the owner adds a third folder, which is on a good drive: 95.1 s TimeoutError' and 'meanwhile a look for new films is asked for: 80.1 s TimeoutError'. In logs/t13.log the same took over 150 s.\n- logs/t24.log: 'told to end: STILL RUNNING after 60.1 s', when a folder had been added 25 s before.\n- logs/t22a.log, without adding a folder: 'ended after 0.2 s'.",
+    "fix": "Ask the drives in within() through patiently, with its limit. For a folder that is already known to be away, compare only the paths. Do this checking before taking the lock."
+   },
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/db/copies.go line 452 (Cause) and db.go plainly",
+    "problem": "When the disk is completely full, Local Media does not start and says: 'the disk that Local Media keeps its own files on reports a fault.' That is untrue and frightening: the disk is only full, and people are not told to make room. The right sentence exists but appears only while a little room is left. It happens at the first start after the update and at every ordinary start.",
+    "evidence": "t5b.py, run with 'unshare -m' on a real ext4 disk with 0 KB free, printed both times: 'Local Media could not start: the disk that Local Media keeps its own files on reports a fault. ... (disk I/O error (4874))'. In logs/t5.log, with 100 KB and 300 KB free, it says correctly '... is full. Make some room on it, then start Local Media again.'",
+    "fix": "Treat code 4874 (SQLITE_IOERR_SHMSIZE: there was no room for the small file beside the database) as Full in Cause. By SQLite's code Windows should give the same number; I could not run that."
+   },
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/libraries.go (Add, and MoveTo line 351); internal/server/looks.go line 251 (lookAt); internal/server/routes_folders.go line 241 (handleScan)",
+    "problem": "When the disk fills up while the program runs, the owner is told untrue things or nothing.\n- Adding a new folder: 'That folder is already in the library.' It is not.\n- Looking for new films: ok, 0 films found, although nothing was looked through and a new film is there.\n- 'This folder has moved': 'Database or disk is full (13).'\n- The first screen says nothing about the full disk until somebody's place or mark has failed to save.\n- A film that was moved keeps answering 'Local Media is looking for it now. Try again in a moment.'\n- Signing in on a new device: only 'Could not sign in.'\nThe look that answers ok was the same in v0.3.1.",
+    "evidence": "t5b.py (ext4, 0 KB free) printed:\n- 'owner looks for new films (there is one): (200, ok True, scan added 0, total 0)'.\n- 'owner adds a new folder: (400, That folder is already in the library.)', while the list of folders held only the old one.\n- 'first screen of the owner says: []'.\n- 'moved: (400, Database or disk is full (13).)'.\n- 'signs in on a new device: (500, Could not sign in.)'.\nThe log knew it: 'could not look for new films: database or disk is full (13)'.",
+    "fix": "Say 'already in the library' only for the error of a path that exists twice. Send every other failure of Add, MoveTo, a look and signing in through the sentences in cannotSave. Let handleScan answer with an error when a folder could not be looked through. Let a failed look count for the owner's notice as well."
+   },
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/store.go line 645 (placeNew)",
+    "problem": "A better copy of a watched film is put on a second drive, and the old copy is deleted to make room. The film then shows as not watched for everybody, and it is gone from Continue watching. While both copies are there, the film stands in the list twice, once watched and once not. The same exchange inside one library folder keeps everything. v0.3.1 behaves the same, but its page offered no way to add a second folder. The planned 'Your folders' card will bring households to it.",
+    "evidence": "t23.py printed:\n- 'before: phone at 30s/100s in Continue watching; gran WATCHED'.\n- 'both there: phone [at 0s/100s, at 30s/100s], gran [at 0s/100s, at 0s/100s WATCHED]'.\n- 'the old one deleted: phone at 0s/100s, Continue watching []; gran at 0s/100s'.\nThe comparison within one folder gave: 'the old one deleted: phone at 30s/100s ... gran WATCHED'. t23old.py shows the same loss with v0.3.1.",
+    "fix": "When a new file becomes a new film or episode, and another library folder has one with the same title and year (or show, season and episode), give the new one what everybody has watched of that one, with carry. That does not need the grouping piece."
+   },
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library: shows belong to one library folder (internal/library/tree.go; nextUp in internal/server/routes_library.go)",
+    "problem": "Season 1 is on one drive and season 2 on another, because the first is full. The show then stands in the list twice, and after the last episode of season 1 Next up is empty although season 2 is there. Nothing watched is lost. v0.3.1 did the same. It probably belongs to the grouping piece, but it should be known before the 'Your folders' card is offered.",
+    "evidence": "t15.py, logs/t15.log: 'gran has watched all of season 1: shows: Good Show [6 of 6 watched, 0 of 2 watched] next up: []'. With both seasons in one folder: 'Good Show [6 of 8 watched] next up: [Good Show S2E1 Episode 1]'. t26.py shows the same with v0.3.1.",
+    "fix": "In the lists and in Next up, treat shows with the same title and year as one, whichever library folder they are in. Until then, say so on the card for adding a folder."
+   },
+   {
+    "severity": "minor",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/store.go (restore, kept_marks)",
+    "problem": "A folder is taken out of the library. While it is out, a watched film in it is replaced by a better copy with another file name, and then the folder is put back. The film is no longer watched, and its place is gone. The same exchange while the folder is in the library keeps the marks, because there the title is compared as well. Kept marks are found only by content or by the exact path.",
+    "evidence": "t9.py, end of logs/t9.log, '-- put back': 'movies: The Long Winter (1998): at 30s/101s -> at 0s/99s' for the owner, and 'at 0s/101s WATCHED -> at 0s/99s' for gran. Blue Harbour and an episode, replaced under the same file names, kept their marks.",
+    "fix": "Store the title and year (or show, season and episode) with each kept mark, and use them when neither content nor path is found."
+   },
+   {
+    "severity": "minor",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/libraries.go (Remove; table track_memory)",
+    "problem": "Taking a folder out and putting it back forgets which sound and subtitles each person chose for a film or show. The film then starts in another language.",
+    "evidence": "t27.py printed: 'chosen sound of Three Voices, choices remembered: German, 1', then 'after the folder was taken out and put back: English, 0'.",
+    "fix": "Keep these choices beside the kept marks and give them back in the same way. Or say in the question before taking a folder out that they are forgotten."
+   },
+   {
+    "severity": "minor",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/server: checking who is signed in, and handleLogin in routes.go",
+    "problem": "If the part of the database that holds the sign-ins is damaged while the program runs, everybody reads 'Please sign in.', and signing in answers 'Could not sign in.' Nobody learns that closing and starting Local Media would repair it. The owner's notice cannot be reached without being signed in. After a restart it was well again in my test.",
+    "evidence": "t25.py, the page of the table 'sessions' overwritten: 'first screen: 401 Please sign in.' and 'signs in: (500, Could not sign in.)'. logs/t6.log '== damaged while it runs' shows the same, and that a restart puts the copy in use and tells the owner.",
+    "fix": "When reading the sign-ins fails for a reason other than 'no such sign-in', answer with the sentence for that cause, and for damage add 'Close Local Media and start it again.'"
+   },
+   {
+    "severity": "minor",
+    "where": "/home/user/Local-media-project/.claude/worktrees/library/internal/library/look.go (filled counts only files that are not missing)",
+    "problem": "v0.3.1 looked once while the drive was unplugged and only an empty folder was left in its place. If the update is installed after that, no film is listed and nothing says why. After plugging in, nothing came back within 40 seconds: the folder is not known to be away, so it waits for the ordinary look every 15 minutes. All marks are kept. This concerns Linux. When the folder is gone altogether, as on Windows, the reason is shown and it was back after 15 seconds.",
+    "evidence": "t11.py, logs/t11.log: 'folder empty ... new version, still unplugged: [] 0 films; away: []' and 'back by itself after 40 s', which is where my waiting ended; only a look I asked for brought the films back, marks as before. For 'folder gone' it said away with its reason, and back after 15 s.",
+    "fix": "Count a completely empty folder as away also when all files the library knows in it are already marked missing."
+   }
+  ],
+  "held": "I ran the real program over HTTP on what v0.3.0 and v0.3.1 leave behind, with two people. After most steps I compared Continue watching, Next up, films, shows, episodes and every mark by the content of its file. The author's report agrees with what I saw, apart from the findings.\n\nThese I could not break:\n- **Upgrade:** All sign-ins, marks and places survive, also after a SIGKILL of v0.3.1. They also survive when many films were renamed and two had exchanged names while the program was off, with and without fingerprints.\n- **Hard kills, nothing lost:** 60 runs killed in the first start after the update, 40 in the middle of a look after a big rearrangement, 24 while a folder was taken out or told it had moved, and 25 while two people watched. Everything answered with 'ok' was there afterwards.\n- **Drive unplugged:** Films stay in the lists, marked as away, and everything watched stays. Marks can be changed meanwhile. The drive is back by itself after 13 to 15 s, also when the PC was started or restarted without it. Pulled out at random moments during 80 looks, no film was taken for deleted.\n- **Below the top:** A folder or file that may not be read (run as an ordinary user) leaves everything as it was. A readable folder is back after 29 s.\n- **Moves:** Film, season and show folders renamed, episodes renumbered, two films with exchanged names, another date, copies made and deleted, better copies in one library folder (also when the old one was deleted long before), a film deleted and brought back, films moved between two folders during 40 rounds of looks.\n- **Folders:** Taken out and put back many times with marks changed in between, also under another name, or while away. 'Has moved' to right, wrong, empty and partly filled places. Folders inside or around another, links and files are refused in plain words.\n- **Watching:** Watching a film again never takes 'watched' away. A page left open does no harm. Season and show marks work, and the other person is never touched. A film copied to two drives plays from the one that is there.\n- **Damaged, cut, emptied or missing database:** The program starts, says from when the copy is, and keeps the old file. With the beginning destroyed and no copy, it refuses to start and says why.\n- **Full disk while watching:** The owner is told, and the message goes by itself after 14 s. Marks from before stay.\n- **A drive that hangs:** Signing in and saving took at most 0.3 s. Play answers after 15 s in plain words.\n- **Also:** 22 odd file names did not stop the program. The page as it is shows the server's sentence for a film on an unplugged drive. A film that was moved plays 15 s after Play is pressed.\n\nMy copy, scripts and logs are in /tmp/claude-0/s/468649698126/scratchpad/live-library (scripts t1.py to t27.py, outputs in logs). A script can be run again once its folder under runs is moved away. t5, t5b, t7 and t21 need 'unshare -m' before 'python3'. The branch and its folder were not changed. My copy in live-library/src is registered as a git worktree and can be removed when it is no longer needed.",
+  "not_checked": [
+   "Windows and macOS. The two findings about drive letters come from pretend drives on Linux, in the way the author's own test does it. Real drives, real serial numbers and Windows' error numbers were not tried.",
+   "A real power cut. I only killed the program, and what the system had not yet written to the disk was never lost in my runs.",
+   "Going back to the earlier version with the program's own undo, and an update that the program installs by itself.",
+   "Relay beside the running program. I only read its test's description in the report.",
+   "A large library and its speed. My library had 30 to 53 files.",
+   "The page in a browser, beyond the first screen and pressing one film on an unplugged drive. The new states have no page yet.",
+   "The list of files that cannot be read and the 'try again' button, info files and pictures beside the films, looking titles up, and an inspector that is blocked by a virus scanner.",
+   "Whether the tried repair for exchanged letters does any harm elsewhere. I ran only three tests with it.",
+   "A real network drive that dies. I imitated one by delaying every question to one folder and one film."
+  ]
+ },
+ "check:library:what-is-stored": {
+  "findings": [
+   {
+    "severity": "must",
+    "where": "internal/library/inspect.go, Inspect (probe.Run at j.path(), then storeProbe with the size and date the database had when the job list was made)",
+    "problem": "What was read from one film is stored for another, and stays for good. If files exchange names or episodes are renumbered while they wait to be inspected (first day, large library, slow drive: minutes to hours), ffprobe reads whatever now has that path, and the result (length, picture, sound tracks) is stored for the file that had it before. The next look recognises the moved file, sees nothing changed and never inspects it again. An episode is then offered too short: its last part cannot be reached. It needs unlucky timing, but nothing repairs it afterwards. New with this branch: v0.3.1 puts itself right in the same story.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkRenumberedWhileInspected -v ./internal/library -> FAIL: 'Films/Show S01E03.mp4 is said to be probed=1 2000ms, and is 5000 ms long', 'S01E04 ... 5000ms, and is 8000 ms long', still so after three more looks and inspections. The same test in .../chk-store/old (v0.3.1) passes with 2000/5000/8000. Through the server: go test -count=1 -run TestChkPlayAfterRenumbering -v ./internal/server -> 'episode 3 is 40 s long; Play says 20023 ms ... the player is offered 20.0 s', 'episode 4 is 60 s long; Play says 40023 ms ... offered 40.0 s'.",
+    "fix": "After ffprobe (and before storing success or failure) look at the file again: if its size or date is not the job's, store nothing and leave it to the next look. Storing with WHERE id=? AND size=? AND mtime=? as well would be safer. Tried in my copy (inspect.go part of /tmp/claude-0/s/468649698126/scratchpad/chk-store/trial-repairs.diff, import order still to be sorted by gofmt): the story passes, and so do the author's library tests."
+   },
+   {
+    "severity": "must",
+    "where": "internal/library/look.go, match(): the last step, 'files that have no fingerprint to compare'",
+    "problem": "A watched mark is lost for good. Rare, but it is a loss: an episode is watched before its fingerprint has been taken (first day), then moved to the library folder that is looked at first and given another number on the way. It counts as a new episode; the mark stays with the missing one and does not come back once the fingerprints are taken. The step that goes by size and date does not ask whether the file in the other folder is still there, though the two steps before it do. (v0.3.1 did not recognise any film moved between folders, so this is a gap in the new protection, not a step back.)",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkWatchedBeforeTheFingerprintThenMovedToTheFirst -v ./internal/library -> 'More/Show S01E05.mkv -> Films/Show S01E04.mkv added=1 moved=0 missing=1; ann: \"\"' after three rounds of fingerprints and looks; the five other moves keep 'watched'. Also found by random seasons: LM_HEAL=1 LM_MARKS_ONLY=1 LM_SEEDS=400 LM_FIRST_SEED=2000 .../lib10.test -test.run TestChkSeasons -> seeds 2149, 2153, 2399 lose a mark (and seed 91).",
+    "fix": "Before the size-and-date step, call l.ask() for the entries without a fingerprint that have the same size and date as a file not yet recognised. Tried (look.go part of trial-repairs.diff): all six moves keep the mark, seeds 91, 2149, 2153 and 2399 pass, 277 further random seasons lost nothing, and the author's library tests pass."
+   },
+   {
+    "severity": "should",
+    "where": "internal/library/store.go, call -> merge -> carry (the files are handled in path order)",
+    "problem": "Marks spread over a whole season. A season is there in two qualities and only the better copies get the next number (or any row of files moves onto names that other files keep). Each merge reads marks that the merge before it has just written, so 'watched' and 'stopped in the middle' run on from episode to episode. Somebody who watched only episode 1 has then watched all of them: nothing is next, and Continue watching is full of episodes never begun. New with this branch.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkCascade -v ./internal/library -> before: ann watched E1 only, ben 'at 50' in E2 only; after the look: 'E2 720p ann:\"watched\" ben:\"at 50\"', 'E3 720p ann:\"watched\" ben:\"at 50\"' and so on to E9. The same story in .../chk-store/old (v0.3.1): only 'Show S01E01 720p.mkv watched: 1', all others 0.",
+    "fix": "Read the marks of every item whose files move before the first change is made, and carry from that copy. I did not try a repair for this one."
+   },
+   {
+    "severity": "should",
+    "where": "internal/library/store.go, call(): the branch 'Only its folder is another, or the title is written differently'",
+    "problem": "Two drives put together list everything twice, for good. The same films or episodes are in two library folders in two qualities; the files of one folder are moved into the other. Instead of one entry with two versions there are two entries with the same name, one watched and one not, and more looks do not help. The author's own check calls it a fault ('episodes listed twice'). Files not known before are grouped correctly. New with this branch: v0.3.1 groups them.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run 'TestChkTwoDrivesPutTogether|TestChkNextUpAfterTwoDrives' -v ./internal/library -> FAIL: 'Film (2001); Film (2001); ... Show 1x1; Show 1x1; Show 1x2; Show 1x2', '1 films listed twice', '2 episodes listed twice'. In .../chk-store/old: go test -run TestChkTwoDrivesPutTogether -v ./internal/library -> 'put together: Episode 1 1x1 [2]; Film [2]; rest [1]'.",
+    "fix": "When the library folder is another, ask t.find(name) first and merge if an item of that name is there. Tried (store.go part of trial-repairs.diff): 'Film (2001) [2]; Show 1x1 [2]; Show 1x2 [2]' with the marks kept, and the author's library tests pass."
+   },
+   {
+    "severity": "should",
+    "where": "internal/library/store.go, placeMoved(): the default case 'A better copy has taken the place of the old one'",
+    "problem": "A film disappears behind another film. A deleted file's entry stays with its item. If that item has since taken another name (the replacement copy turned out to be another film and was renamed), and a known file then gets the old path, it is made a version of the renamed item. 'Alpha (2001).mkv' is then not on the shelf, and 'Beta (2005)' has two versions, one of which is Alpha; marks are shared. It stays that way. The same story in v0.3.1 ends the same way, so it is not new, but this is the code that was rewritten. Second effect: if a newly fetched file gets the old path, Alpha is listed properly but shown as watched because Beta was.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkKnownFileGetsAnOldName -v ./internal/library -> 'the shelf is Beta (2005) [2]; Rest (1999), want Alpha (2001); Beta (2005); Rest (1999)', 'ann: Alpha watched | Beta watched', with and without fingerprints. Random season 184 does the same to an episode ('Show 1x4 [2]', no 1x1). v0.3.1 (.../old, same test name): 'Beta (2005) [Alpha (2001).mkv + Beta (2005).mkv]'. Second effect: -run TestChkOldNameComesBackAfterTheItemWasRenamed -> 'ann Films/Alpha (2001).mkv: \"watched\", want \"\"'.",
+    "fix": "In placeMoved, if the name of the old file's item is no longer what the path says, forget the old file's entry and go on to placeBack. Tried (store.go part of trial-repairs.diff): the first story passes, and so do the author's library tests. The second effect is not covered by it: the same question has to be asked where a changed or returned file is placed."
+   },
+   {
+    "severity": "should",
+    "where": "internal/metadata, Enrich (not changed by this branch; the same in v0.3.1)",
+    "problem": "A film renamed while titles are being looked up online gets the title of the film it is not, for good. The answer is stored by item without asking whether the item still has the name that was searched for. It is then marked as looked up and is never asked about again. The list is made at the start of the round, so with many films there are minutes in which this can happen, and correcting a wrong name is just what an owner does then. It need not hold up this branch.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkRenamedWhileLookedUp -v ./internal/metadata -> 'the file Quiet Harbour (2011).mkv is listed as \"The Matrix\" (1999), looked up: 1', after three rounds. The same output in .../chk-store/old. (Recorded answers from testdata; nothing left the machine.)",
+    "fix": "Store the answer only if the item still has the name (match_key) and year it was searched with; otherwise leave it for the next round."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/library/marks.go, sameGone ('AND i.presence=0')",
+    "problem": "A mark that was taken back returns. A watched episode is moved to another drive while its old drive is unplugged, the viewer says 'not watched', and when the old drive is back it is watched again, because entries on an absent drive (presence 2) are left out when a mark is taken back.",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkStories -v ./internal/library, story 'the same with an episode' -> 'ann More/Show S01E02.mkv: \"watched\", want \"\"'. Also random life 2128 with LM_UNWATCH=1; 500 further ones passed.",
+    "fix": "i.presence<>1 instead of i.presence=0."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/library/store.go: placeMoved (the 'beginnings of this one' case comes before 'renumbered'), call -> merge with an item that has only a missing file, and the first loop of placeAll",
+    "problem": "Something nobody has watched is shown as watched, because it gets the name of something watched that was deleted or moved: (a) episode 3 is deleted and episode 2, known for longer, gets its number; (b) episode 1 is deleted and the next ones move up under another spelling; (c) a second disc is ripped to the same title_t00.mkv after the first was renamed. The rule that a renumbered episode takes no marks holds only for the very same path and a newer item. (c) follows from the author's design ('a better copy put in its place').",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run 'TestChkOlderEpisode|TestChkKnownEpisodeMeets' -v ./internal/library -> 'ann Films/Show S01E03.mkv: \"watched\", want \"\"' and 'ann Films/Show/Season 1/Show 1x01.mkv: \"watched\", want \"\"'; (c): -run TestChkStories -> 'ann Films/rips/title_t00.mkv: \"watched\", want \"\"'.",
+    "fix": "Ask 'renumbered' first; carry no marks from an item whose only file is gone to a renumbered episode; for (c), let a new file inherit only where the name says which film it is (a year or an episode number)."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/library/local.go, line 268 ('it.source != \"nfo\"')",
+    "problem": "An info file beside a film is read once and never again. If the owner corrects the title or text in it, the film keeps the old one until the film's file itself is renamed. The same condition stands in v0.3.1 (local.go line 180; read there, not run).",
+    "evidence": "cd /tmp/claude-0/s/468649698126/scratchpad/chk-store/copy && go test -count=1 -run TestChkBeside -v ./internal/library -> 'info corrected: Uno|2001|first|...|nfo'; only after the film is renamed: 'Uno, corrected|2001|second text'. (The test only prints this, it does not fail on it.)",
+    "fix": "Remember the size and date of the info file and read it again when they change."
+   },
+   {
+    "severity": "minor",
+    "where": "tests of internal/library and internal/db",
+    "problem": "Nine of 29 faults planted one at a time are not noticed by the tests: marks of a replaced file not put aside; kept marks never crossed off; marks not carried from a copy on an absent drive; a film that comes back not told from its twin; old subtitle entries not removed; a mark taken back for films that are gone; chosen sound and subtitles not carried over; the check of a copy before it is used; the check of a copy after it is made. A tenth, the copy written straight to its final name instead of being renamed into place, is not noticed either. For the copies this only says that no test shows it, not that nothing else protects.",
+    "evidence": "/tmp/claude-0/s/468649698126/scratchpad/chk-store/mutate.log (made by mutate.py in the same folder, author's tests with default settings): lines 1, 2, 3, 4, 8, 20, 23, 26, 27, 29 say SURVIVED; 19 others say 'caught by ...'; 13 and 22 did not build and say nothing.",
+    "fix": "One small story for each. First a damaged newest copy that must be passed over, and a copy that comes out damaged and must not be kept."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/db, Backup (the copy made before an update)",
+    "problem": "If the program is ended while it makes the copy before the update, a half-written file is left under a name that looks like a good copy. The program checks copies before it uses them, so only somebody who picks a file by hand would meet it: v0.3.1 started on it lets nobody sign in. By reading, it is the same in v0.3.1.",
+    "evidence": "/tmp/claude-0/s/468649698126/scratchpad/chk-store/real.log, run 7 of 14 (real.py: the real programs, ended with SIGKILL at random moments): v0.3.1 on the first of the two copies answers sign-in with 401 and has no marks; the later copy is good.",
+    "fix": "Write it under a name for the time being, check it, then rename it, as is done for the daily copies."
+   }
+  ],
+  "held": "THE DATABASE STEP ON REAL OLD DATA. A database made by the real v0.3.1 program (1,500 invented files, 300 marks). 14 times the new program was killed twice at random moments in its first half second and then started normally: each time the database was sound, on step 7, all 300 marks were equal and sign-in worked.\n\nGOING BACK. v0.3.1 started on the last copy made before the update: 14 of 14 times sign-in worked and all marks were there; its own look then found 1,500 files, 0 new, 0 missing, and updating again kept everything. v0.3.1 started on the already updated database refuses with a clear sentence and leaves it unchanged.\n\nDAMAGE. With 12 random pages of the database overwritten, the new program put the day's copy in place with all marks, kept the damaged file and told the owner. A replacement left half done was finished at the next start with all marks.\n\nSTORIES THAT CAME OUT RIGHT, with and without fingerprints: two versions of a film renamed with their folder; a whole season in two qualities renumbered together; a film moved to and fro between folders; a folder taken out while its drive was away and put back under another path; a folder taken out before fingerprints and with new dates; a folder moved with other dates and one level deeper; one library folder inside another, as v0.3.1 allowed, and the inner one taken out; all files with another date; a film named like a show and back; subtitles added, renamed, moved and removed; a folder renamed; a poster removed.\n\nRANDOM LIVES. 300 more of the author's kind passed. About 800 with names that collide lost no mark. 628 with marks taken back gave only the one fault reported. 400 without fingerprints between looks were begun; the run ended early at life 5031, on a mark missing after an exchange of two files between folders. I did not follow that life to its end, and it may be the lost-mark finding above or a new cause. About 1,000 lives of a season renumbered again and again (my own test) gave the lost mark, the hidden episode and the extra marks reported above. In one plain story a mark was missing right after the look and was back at the look after the fingerprint was taken.\n\nA folder taken out in the middle of an inspection ends that round with an error, but nothing stored is harmed and the server starts a new round. A page left open while its film is merged into another, or its folder is taken out and put back, can no longer save its place (the server answers 404); marks already stored are kept.\n\nTRIAL REPAIRS. The four together (/tmp/claude-0/s/468649698126/scratchpad/chk-store/trial-repairs.diff) pass my stories for them and the author's tests in internal/library. They are sketches, tried only in my copy.\n\nThe branch and its folder were only read (still 27d8d00, nothing changed). What I left in the main repository is the registration of three worktrees under /tmp/claude-0/s/468649698126/scratchpad/chk-store: copy, mut and old. None of my processes is still running.",
+  "not_checked": [
+   "Windows and macOS: drive letters, renaming while another program has the database open, names that differ only in capitals. Everything ran on Linux.",
+   "A look, an inspection and the removal of a folder truly at the same moment under load. I tried single orders of events, forced with hooks, not free-running races.",
+   "Random life 5031 without fingerprints (/tmp/claude-0/s/468649698126/scratchpad/chk-store/noprints2.log): a watched film was unmarked after an exchange between two folders. Not traced to its cause, and not tried with the trial repair or with fingerprints taken afterwards. The lives after it in that run (up to 5399) were not run.",
+   "A repair for the marks that spread over a season: only described, not tried.",
+   "The trial repairs were run only against internal/library, not against the server, the page or the rest of the program.",
+   "Databases older than v0.3.1's: only the author's own test covers them; I did not make any with the older programs.",
+   "Being ended in the middle of the step at chosen points: the moments were random within the first half second, and I did not measure how many fell inside the step itself.",
+   "Planted faults 13 (marks not carried to the copy in another folder) and 22 (marks not given when the fingerprint comes later) did not build, so whether the tests would notice them is unknown.",
+   "A full disc during the step, during a copy or during the replacing of a damaged database.",
+   "Speed and memory with a large library, and the server's routes end to end apart from sign-in, home, look and Play.",
+   "Whether v0.3.1 also shows the two false 'watched' cases, the mark that returns, and the info file that is not read again: compared by reading for the info file only."
+  ]
+ }
+}

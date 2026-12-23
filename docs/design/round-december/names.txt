@@ -1,0 +1,398 @@
+# category ; path ; expected.  M|title|year   E|show|year|season|episode|end   (alternatives: " || ")   year empty = none expected, ? = do not care
+# --- A films with a year
+A ; Films/Inception (2010).mkv ; M|Inception|2010
+A ; Films/Inception (2010)/Inception (2010).mkv ; M|Inception|2010
+A ; Films/Inception [2010].mkv ; M|Inception|2010
+A ; Films/Inception 2010.mkv ; M|Inception|2010
+A ; Films/Inception, 2010.mp4 ; M|Inception|2010
+A ; Films/Inception - 2010.mkv ; M|Inception|2010
+A ; Films/Inception(2010).mkv ; M|Inception|2010
+A ; Films/2010 - Inception.mkv ; M|Inception|2010
+A ; Films/(2010) Inception.mkv ; M|Inception|2010
+A ; Films/1994 Forrest Gump.avi ; M|Forrest Gump|1994
+A ; Films/Forrest_Gump_(1994).avi ; M|Forrest Gump|1994
+A ; Films/Forrest.Gump.1994.mkv ; M|Forrest Gump|1994
+A ; Films/forrest gump 1994.mp4 ; M|Forrest Gump|1994
+A ; Films/The Matrix (1999)/The Matrix.mkv ; M|The Matrix|1999
+A ; Films/The Matrix (1999)/matrix.avi ; M|The Matrix|1999
+A ; Films/Matrix, The (1999).mkv ; M|The Matrix|1999
+A ; Films/Good, the Bad and the Ugly, The (1966).mkv ; M|The Good, the Bad and the Ugly|1966
+A ; Films/Alien (1979) Director's Cut.mkv ; M|Alien|1979
+A ; Films/Alien Director's Cut (1979).mkv ; M|Alien|1979
+A ; Films/Blade Runner (1982) [Final Cut].mkv ; M|Blade Runner|1982
+A ; Films/Mamma Mia! (2008).mkv ; M|Mamma Mia!|2008
+A ; Films/Moulin Rouge! (2001).mp4 ; M|Moulin Rouge!|2001
+A ; Films/What's Eating Gilbert Grape (1993).mkv ; M|What's Eating Gilbert Grape|1993
+A ; Films/WALL-E (2008).mkv ; M|WALL-E|2008
+A ; Films/WALL.E.2008.mkv ; M|WALL-E|2008
+A ; Films/M (1931).avi ; M|M|1931
+A ; Films/X (2022).mkv ; M|X|2022
+A ; Films/E.T. (1982).mkv ; M|E.T.|1982
+A ; Films/Mr. Bean's Holiday (2007).avi ; M|Mr. Bean's Holiday|2007
+A ; Films/Mr.Beans.Holiday.2007.avi ; M|Mr. Beans Holiday|2007
+A ; Films/Drive (2011) HD.mp4 ; M|Drive|2011
+A ; Films/The Intouchables (2011) (norsk tekst).mkv ; M|The Intouchables|2011
+A ; Films/Up (2009) - norsk tale.mkv ; M|Up|2009
+A ; Films/Dune Part One (2021).mkv ; M|Dune Part One|2021
+A ; Films/Dune Part Two (2024).mkv ; M|Dune Part Two|2024
+A ; Films/Frozen II (2019).mkv ; M|Frozen II|2019
+A ; Films/The Darjeeling Limited (2007)/The Darjeeling Limited (2007).mkv ; M|The Darjeeling Limited|2007
+A ; Films/Rifkin's Festival (2020).mkv ; M|Rifkin's Festival|2020
+A ; Films/Johnny English (2003).mkv ; M|Johnny English|2003
+A ; Films/Charlotte's Web (2006).mkv ; M|Charlotte's Web|2006
+A ; Films/Life of Brian (1979)/Monty Python's Life of Brian.avi ; M|Life of Brian|1979 || M|Monty Python's Life of Brian|1979
+A ; Films/(500) Days of Summer (2009).mkv ; M|(500) Days of Summer|2009
+A ; Films/Birdman or (The Unexpected Virtue of Ignorance) (2014).mkv ; M|Birdman or (The Unexpected Virtue of Ignorance)|2014 || M|Birdman|2014
+A ; Films/Star Wars - Episode IV - A New Hope (1977).mkv ; M|Star Wars - Episode IV - A New Hope|1977
+# --- B films without a year
+B ; Films/Inception.mkv ; M|Inception|
+B ; Films/Grease.avi ; M|Grease|
+B ; Films/the godfather.mkv ; M|the godfather|
+B ; Films/Charlotte's Web.mkv ; M|Charlotte's Web|
+B ; Films/Johnny English.avi ; M|Johnny English|
+B ; Films/Mr Holland's Opus.avi ; M|Mr Holland's Opus|
+B ; Films/The Darjeeling Limited.mkv ; M|The Darjeeling Limited|
+B ; Films/Saw 3D.mkv ; M|Saw 3D|
+B ; Films/The Good German.mkv ; M|The Good German|
+B ; Films/Love Actually.mkv ; M|Love Actually|
+B ; Films/Kill Bill Vol. 1.avi ; M|Kill Bill Vol. 1|
+B ; Films/Kill Bill vol 2.avi ; M|Kill Bill vol 2|
+B ; Films/Finding Nemo (HD).mp4 ; M|Finding Nemo|
+B ; Films/Finding Nemo HD.mp4 ; M|Finding Nemo|
+B ; Films/Shrek DVD.avi ; M|Shrek|
+B ; Films/Ice Age - Dawn of the Dinosaurs.mkv ; M|Ice Age - Dawn of the Dinosaurs|
+B ; Films/Pirates of the Caribbean - The Curse of the Black Pearl.avi ; M|Pirates of the Caribbean - The Curse of the Black Pearl|
+B ; Films/Pirates of the Caribbean 2.avi ; M|Pirates of the Caribbean 2|
+B ; Films/Rocky III.avi ; M|Rocky III|
+B ; Films/Toy Story 3.mkv ; M|Toy Story 3|
+B ; Films/Mission Impossible.mkv ; M|Mission Impossible|
+B ; Films/Notting Hill 720p.mp4 ; M|Notting Hill|
+B ; Films/Notting Hill [720p].mp4 ; M|Notting Hill|
+B ; Films/Notting Hill (1).mp4 ; M|Notting Hill|
+B ; Films/Notting Hill - Copy.mp4 ; M|Notting Hill|
+B ; Films/notting-hill.mp4 ; M|Notting Hill|
+B ; Films/the-big-short.mp4 ; M|The Big Short|
+B ; Films/AMELIE.avi ; M|Amelie|
+# --- C numbers in titles
+C ; Films/300.mkv ; M|300|
+C ; Films/300 (2006).mkv ; M|300|2006
+C ; Films/1917.mkv ; M|1917|
+C ; Films/1917 (2019).mkv ; M|1917|2019
+C ; Films/2012.avi ; M|2012|
+C ; Films/2012 (2009).avi ; M|2012|2009
+C ; Films/1984.avi ; M|1984|
+C ; Films/2001 A Space Odyssey.mkv ; M|2001 A Space Odyssey|
+C ; Films/2001 - A Space Odyssey (1968).mkv ; M|2001 A Space Odyssey|1968
+C ; Films/Blade Runner 2049.mkv ; M|Blade Runner 2049|
+C ; Films/Blade Runner 2049 (2017).mkv ; M|Blade Runner 2049|2017
+C ; Films/Wonder Woman 1984.mkv ; M|Wonder Woman 1984|
+C ; Films/Death Race 2000.avi ; M|Death Race 2000|
+C ; Films/Dracula 2000.avi ; M|Dracula 2000|
+C ; Films/Apollo 13.mkv ; M|Apollo 13|
+C ; Films/Ocean's 11.mkv ; M|Ocean's 11|
+C ; Films/Ocean's 8 (2018).mkv ; M|Ocean's 8|2018
+C ; Films/8 Mile.avi ; M|8 Mile|
+C ; Films/21 Jump Street.mkv ; M|21 Jump Street|
+C ; Films/101 Dalmatians.mkv ; M|101 Dalmatians|
+C ; Films/District 9.mkv ; M|District 9|
+C ; Films/Room 237.mkv ; M|Room 237|
+C ; Films/Room 237 720p BluRay.mkv ; M|Room 237|
+C ; Films/Fahrenheit 451 1080p.mkv ; M|Fahrenheit 451|
+C ; Films/Fahrenheit 9-11.avi ; M|Fahrenheit 9-11|
+C ; Films/The Taking of Pelham 123 720p.mkv ; M|The Taking of Pelham 123|
+C ; Films/10x10 (2018).mkv ; M|10x10|2018
+C ; Films/7500.mkv ; M|7500|
+C ; Films/U-571.avi ; M|U-571|
+C ; Films/K-19 The Widowmaker.avi ; M|K-19 The Widowmaker|
+C ; Films/127 Hours 1080p.mkv ; M|127 Hours|
+C ; Films/12 Monkeys 1080p BluRay.mkv ; M|12 Monkeys|
+C ; Films/Den 12. mann (2017).mkv ; M|Den 12. mann|2017
+C ; Films/Nr. 24 (2024).mkv ; M|Nr. 24|2024
+C ; Films/2 Fast 2 Furious.mkv ; M|2 Fast 2 Furious|
+C ; Films/The 6th Day.avi ; M|The 6th Day|
+C ; Films/Summer of 84.mkv ; M|Summer of 84|
+C ; Films/Se7en.mkv ; M|Se7en|
+# --- D several films in one folder
+D ; Films/Harry Potter/Harry Potter and the Goblet of Fire.mkv ; M|Harry Potter and the Goblet of Fire|
+D ; Films/Harry Potter/Harry Potter 1 - The Philosopher's Stone (2001).mkv ; M|Harry Potter 1 - The Philosopher's Stone|2001
+D ; Films/Harry Potter 1080p BluRay/Harry Potter and the Goblet of Fire.mkv ; M|Harry Potter and the Goblet of Fire|
+D ; Films/Filmer 2019/Frozen 2.mkv ; M|Frozen 2|
+D ; Films/DVD/Grease.avi ; M|Grease|
+D ; Films/4K/Dune.mkv ; M|Dune|
+D ; Films/BluRay/Avatar.mkv ; M|Avatar|
+D ; Films/HD/Gravity.mkv ; M|Gravity|
+D ; Films/2019/Joker.mkv ; M|Joker| || M|Joker|2019
+D ; Films/Nedlastet 2020/Extraction.mkv ; M|Extraction|
+D ; Films/Jul 2021/Elf.mkv ; M|Elf|
+D ; Films/Disney/Frozen.mkv ; M|Frozen|
+D ; Films/Disney Classics (1937-1967)/Bambi.avi ; M|Bambi|
+D ; Films/Star Wars (1977)/The Empire Strikes Back.mkv ; M|The Empire Strikes Back| || M|The Empire Strikes Back|1977
+D ; Films/Star Wars (1977)/Return of the Jedi (1983).mkv ; M|Return of the Jedi|1983
+D ; Films/The Lord of the Rings (2001-2003)/The Two Towers.mkv ; M|The Two Towers|
+D ; Films/Olsenbanden (1969-1998)/Olsenbanden for full musikk.avi ; M|Olsenbanden for full musikk|
+D ; Films/Toy Story 1-3/Toy Story 2.mkv ; M|Toy Story 2|
+D ; Films/Barnefilmer/Frost.mkv ; M|Frost|
+D ; Films/Horror 80s/The Fog (1980).avi ; M|The Fog|1980
+D ; Films/From Grandpa 2015/Casablanca.avi ; M|Casablanca|
+D ; Films/New folder/Heat.mkv ; M|Heat|
+D ; Films/Trilogies/Back to the Future/2 - Back to the Future Part II.mkv ; M|Back to the Future Part II| || M|2 - Back to the Future Part II|
+D ; Films/Bond/007 - Goldfinger.avi ; M|Goldfinger| || M|007 - Goldfinger|
+D ; Films/Bond/03 Goldfinger (1964).avi ; M|Goldfinger|1964 || M|03 Goldfinger|1964
+# --- E several parts of one film (the title and year must be the film's)
+E ; Films/Gone with the Wind (1939) CD1.avi ; M|Gone with the Wind|1939
+E ; Films/Gone with the Wind (1939) CD2.avi ; M|Gone with the Wind|1939
+E ; Films/Gone with the Wind CD1.avi ; M|Gone with the Wind|
+E ; Films/Gone with the Wind CD 2.avi ; M|Gone with the Wind|
+E ; Films/Gone.with.the.Wind.1939.DVDRip.XviD.CD1-GRP.avi ; M|Gone with the Wind|1939
+E ; Films/Titanic (1997) - part1.mkv ; M|Titanic|1997
+E ; Films/Titanic (1997) - pt2.mkv ; M|Titanic|1997
+E ; Films/Titanic (1997)/Titanic - part 1.mkv ; M|Titanic|1997
+E ; Films/Titanic part 1.avi ; M|Titanic|
+E ; Films/Titanic del 1.avi ; M|Titanic|
+E ; Films/Titanic disc 2.avi ; M|Titanic|
+E ; Films/Titanic 1 av 2.avi ; M|Titanic|
+E ; Films/Titanic 1of2.avi ; M|Titanic|
+E ; Films/Titanic (1997)/CD1/titanic.avi ; M|Titanic|1997
+E ; Films/Titanic (1997)/cd1.avi ; M|Titanic|1997
+E ; Films/Das Boot (1981) Teil 1.avi ; M|Das Boot|1981
+E ; Films/Kill Bill (2003)/Kill Bill Volume 1.mkv ; M|Kill Bill|2003 || M|Kill Bill Volume 1|2003
+# --- F shows, S01E01
+F ; TV/Friends/Friends S01E01.mkv ; E|Friends|?|1|1|
+F ; TV/Friends/Season 1/Friends S01E01 The One Where Monica Gets a Roommate.mkv ; E|Friends|?|1|1|
+F ; TV/friends.s01e01.avi ; E|Friends|?|1|1|
+F ; TV/Friends.S01E01.DVDRip.XviD-GRP.avi ; E|Friends|?|1|1|
+F ; TV/Friends S1E1.mkv ; E|Friends|?|1|1|
+F ; TV/Friends S1 E1.mkv ; E|Friends|?|1|1|
+F ; TV/Friends s01.e01.mkv ; E|Friends|?|1|1|
+F ; TV/Friends/S01E01.mkv ; E|Friends|?|1|1|
+F ; TV/Friends/S01E01 - Pilot.mkv ; E|Friends|?|1|1|
+F ; TV/Friends/S1/E1.mkv ; E|Friends|?|1|1|
+F ; TV/Friends (1994)/Season 01/Friends (1994) - S01E01 - Pilot.mkv ; E|Friends|1994|1|1|
+F ; TV/Friends {tvdb-79168}/Season 01/Friends - S01E01.mkv ; E|Friends|?|1|1|
+F ; TV/The Office (US)/Season 2/The Office (US) S02E01.mkv ; E|The Office|?|2|1| || E|The Office US|?|2|1|
+F ; TV/The.Office.US.S02E01.mkv ; E|The Office US|?|2|1| || E|The Office|?|2|1|
+F ; TV/24/Season 1/24 - S01E01.mkv ; E|24|?|1|1|
+F ; TV/1883/1883 S01E01.mkv ; E|1883|?|1|1|
+F ; TV/Chernobyl.S01E01.1.23.45.mkv ; E|Chernobyl|?|1|1|
+F ; TV/House M.D. S01E01.mkv ; E|House M.D.|?|1|1|
+F ; TV/M.A.S.H/Season 1/MASH S01E01.avi ; E|MASH|?|1|1|
+F ; TV/Game of Thrones/Season 1/got.s01e01.720p.mkv ; E|Game of Thrones|?|1|1|
+F ; TV/The Big Bang Theory/Season 1/tbbt.s01e01.avi ; E|The Big Bang Theory|?|1|1|
+F ; TV/The Simpsons/Season 07/The Simpsons - S07E21 - 22 Short Films About Springfield.mkv ; E|The Simpsons|?|7|21|
+F ; TV/24/Season 01/24 - S01E01 - 12-00 A.M. - 1-00 A.M.mkv ; E|24|?|1|1|
+F ; TV/Good Show/Season 1/Good Show S01E05 - 10 Little Things.mkv ; E|Good Show|?|1|5|
+F ; TV/Rick and Morty - S07E05 - Unmortricken WEBDL-1080p.mkv ; E|Rick and Morty|?|7|5|
+# --- G shows, 1x01 and spelled out
+G ; TV/Friends/Season 01/Friends - 1x01 - Pilot.avi ; E|Friends|?|1|1|
+G ; TV/Friends/Friends 1x01.avi ; E|Friends|?|1|1|
+G ; TV/Friends [1x01] Pilot.avi ; E|Friends|?|1|1|
+G ; TV/Friends/1x01.avi ; E|Friends|?|1|1|
+G ; TV/Friends/1x01 - Pilot.avi ; E|Friends|?|1|1|
+G ; TV/Top Gear/Season 12/Top Gear - 12x01 - 2008.11.02.avi ; E|Top Gear|?|12|1|
+G ; TV/Friends/Friends Season 1 Episode 1.mkv ; E|Friends|?|1|1|
+G ; TV/Friends/Season 1 Episode 1.mkv ; E|Friends|?|1|1|
+G ; TV/Friends/Friends 101 Pilot.avi ; E|Friends|?|1|1|
+G ; TV/Friends/Season 1/Friends 101.avi ; E|Friends|?|1|1|
+G ; TV/Friends/Season 1/101 - Pilot.avi ; E|Friends|?|1|1|
+G ; TV/Friends/Season 2/Friends 203 - The One.avi ; E|Friends|?|2|3|
+# --- H dates and recordings
+H ; TV/The Daily Show/The Daily Show 2019-07-04.mkv ; E|The Daily Show|?|?|?|
+H ; TV/The.Daily.Show.2019.07.04.Guest.Name.720p.WEB.x264-GRP.mkv ; E|The Daily Show|?|?|?|
+H ; TV/Dagsrevyen 2019.07.04.mp4 ; E|Dagsrevyen|?|?|? || M|Dagsrevyen 2019.07.04|
+H ; TV/Dagsrevyen 04.07.2019.mp4 ; E|Dagsrevyen|?|?|? || M|Dagsrevyen 04.07.2019| || M|Dagsrevyen 04.07|2019
+H ; TV/Dagsrevyen 20190704.mp4 ; E|Dagsrevyen|?|?|? || M|Dagsrevyen 20190704|
+H ; TV/Nytt på Nytt/Nytt på Nytt 2020-03-06.mkv ; E|Nytt på Nytt|?|?|? || M|Nytt på Nytt 2020-03-06|
+H ; Opptak/Tour de France 2021 etappe 5.ts ; M|Tour de France 2021 etappe 5| || M|Tour de France etappe 5|2021
+H ; Opptak/Eurovision 2022 semifinale 1.ts ; M|Eurovision 2022 semifinale 1| || M|Eurovision semifinale 1|2022
+H ; Opptak/VM 2022 Argentina - Frankrike.ts ; M|VM 2022 Argentina - Frankrike| || M|VM Argentina - Frankrike|2022
+# --- I numbered straight through
+I ; Anime/[Group] Frieren - 08 [1080p].mkv ; E|Frieren|?|1|8|
+I ; Anime/[Group] Frieren - 08 (1080p) [ABCD1234].mkv ; E|Frieren|?|1|8|
+I ; Anime/[Group] Jujutsu Kaisen S2 - 05 [1080p].mkv ; E|Jujutsu Kaisen|?|2|5|
+I ; Anime/[Group] Mushoku Tensei 2nd Season - 05 [1080p].mkv ; E|Mushoku Tensei|?|2|5|
+I ; Anime/[Group] One Piece - 1071 [1080p].mkv ; E|One Piece|?|1|1071|
+I ; Anime/Naruto/Naruto - 012.mkv ; E|Naruto|?|1|12|
+I ; Anime/Naruto/Naruto 012.mkv ; E|Naruto|?|1|12|
+I ; Anime/Naruto/012.mkv ; E|Naruto|?|1|12|
+I ; Anime/Naruto/Naruto Episode 12.mkv ; E|Naruto|?|1|12|
+I ; Anime/Naruto/Naruto Ep 12.mkv ; E|Naruto|?|1|12|
+I ; Anime/Naruto/Naruto E12.mkv ; E|Naruto|?|1|12|
+I ; Anime/[Group] Bocchi - 12v2 [720p].mkv ; E|Bocchi|?|1|12|
+I ; Anime/[Group]_Cowboy_Bebop_-_08_[1080p].mkv ; E|Cowboy Bebop|?|1|8|
+I ; Anime/Dragon Ball Z - 001 - The New Threat.mkv ; E|Dragon Ball Z|?|1|1|
+I ; Anime/Shingeki no Kyojin S3E12.mkv ; E|Shingeki no Kyojin|?|3|12|
+I ; TV/Band of Brothers/01 - Currahee.mkv ; E|Band of Brothers|?|1|1|
+I ; TV/Band of Brothers/Band of Brothers Part 1.avi ; E|Band of Brothers|?|1|1|
+I ; TV/Planet Earth/Planet Earth 01 From Pole to Pole.mkv ; E|Planet Earth|?|1|1|
+I ; TV/Chernobyl/Chernobyl Episode 1.mkv ; E|Chernobyl|?|1|1|
+# --- J specials
+J ; TV/Doctor Who/Specials/Doctor Who - S00E05 - Christmas.mkv ; E|Doctor Who|?|0|5|
+J ; TV/Doctor Who/Season 0/01 - Christmas.mkv ; E|Doctor Who|?|0|1|
+J ; TV/Doctor Who/Specials/The Christmas Invasion.mkv ; E|Doctor Who|?|0|?|
+J ; TV/Doctor Who/Specials/01 - The Christmas Invasion.mkv ; E|Doctor Who|?|0|1|
+J ; TV/Sherlock/Specials/Sherlock S00E01 The Abominable Bride.mkv ; E|Sherlock|?|0|1|
+J ; TV/Downton Abbey/Downton Abbey Christmas Special 2011.mkv ; M|Downton Abbey Christmas Special|2011 || E|Downton Abbey|?|0|?|
+J ; Anime/[Group] Bocchi - OVA [1080p].mkv ; E|Bocchi|?|0|?| || M|Bocchi - OVA|
+# --- K two episodes in one file
+K ; TV/Friends/Season 1/Friends S01E01-E02.mkv ; E|Friends|?|1|1|2
+K ; TV/Friends/Season 1/Friends S01E01E02.mkv ; E|Friends|?|1|1|2
+K ; TV/Friends/Season 1/Friends S01E01-02.mkv ; E|Friends|?|1|1|2
+K ; TV/Friends/Season 1/Friends S01E01-S01E02.mkv ; E|Friends|?|1|1|2
+K ; TV/Friends/Season 1/Friends S01E01+E02.mkv ; E|Friends|?|1|1|2
+K ; TV/Friends/Season 1/Friends S01E01 & E02.mkv ; E|Friends|?|1|1|2
+K ; TV/Friends/Season 1/Friends 1x23-24.avi ; E|Friends|?|1|23|24
+K ; TV/Friends/Season 1/Friends 1x23-1x24.avi ; E|Friends|?|1|23|24
+K ; TV/Friends/Season 1/01-02 Pilot.mkv ; E|Friends|?|1|1|2
+# --- L season folders
+L ; TV/Friends/Season 1/E01 Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1/Episode 1.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1/01.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1/01 Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1/1. Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1/Friends 01.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1/Friends - 01 - Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends Season 1/Friends Episode 01.mkv ; E|Friends|?|1|1|
+L ; TV/Friends Season 1/01.mkv ; E|Friends|?|1|1|
+L ; TV/Friends Complete/Season 1/01 Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season One/01.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1 (1994)/01.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Season 1 [1080p]/01 - Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends/Friends Season 1 1080p BluRay x265/01 - Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Friends.S01.1080p.BluRay.x265-GRP/Friends.S01E01.1080p.BluRay.x265-GRP.mkv ; E|Friends|?|1|1|
+L ; TV/Friends.S01.1080p.BluRay.x265-GRP/01 - Pilot.mkv ; E|Friends|?|1|1|
+L ; TV/Sherlock/Series 1/Sherlock - 1x01 - A Study in Pink.mkv ; E|Sherlock|?|1|1|
+L ; TV/Doctor Who/Series 1/01 - Rose.mkv ; E|Doctor Who|?|1|1|
+# --- M Scandinavian
+M ; Filmer/Olsenbanden tar gull (1972).avi ; M|Olsenbanden tar gull|1972
+M ; Filmer/Flåklypa Grand Prix (1975).mkv ; M|Flåklypa Grand Prix|1975
+M ; Filmer/Elling.avi ; M|Elling|
+M ; Filmer/Max Manus (2008) 1080p.mkv ; M|Max Manus|2008
+M ; Filmer/Kon-Tiki.mkv ; M|Kon-Tiki|
+M ; Filmer/Bølgen (2015) [norsk].mkv ; M|Bølgen|2015
+M ; Filmer/Løvenes Konge (1994) Norsk Tale.mkv ; M|Løvenes Konge|1994
+M ; Filmer/Løvenes Konge norsk tale.avi ; M|Løvenes Konge|
+M ; Filmer/Frost 2 (norsk tale).mkv ; M|Frost 2|
+M ; Filmer/Frost.NORWEGIAN.1080p.BluRay.x264-GRP.mkv ; M|Frost|
+M ; Filmer/Den unge Zlatan SWEDiSH 720p.mkv ; M|Den unge Zlatan|
+M ; Filmer/Druk.2020.DANiSH.1080p.BluRay.x264-GRP.mkv ; M|Druk|2020
+M ; Filmer/Pippi Långstrump på de sju haven.avi ; M|Pippi Långstrump på de sju haven|
+M ; Filmer/Far til fire - og ulveungerne (1958).avi ; M|Far til fire - og ulveungerne|1958
+M ; Filmer/Hodejegerne.2011.NORDiC.720p.mkv ; M|Hodejegerne|2011
+M ; Filmer/Blåfjell 2 - Jakten på det magiske horn.mkv ; M|Blåfjell 2 - Jakten på det magiske horn|
+M ; Serier/Skam/Sesong 1/Skam S01E01.mkv ; E|Skam|?|1|1|
+M ; Serier/Skam/Sesong 1/S01E01.mkv ; E|Skam|?|1|1|
+M ; Serier/Skam/Sesong 1/Episode 1.mkv ; E|Skam|?|1|1|
+M ; Serier/Skam/Sesong 1/01.mkv ; E|Skam|?|1|1|
+M ; Serier/Skam/Sesong 1/Skam - Episode 1.mkv ; E|Skam|?|1|1|
+M ; Serier/Skam Sesong 1/Skam 1x01.mkv ; E|Skam|?|1|1|
+M ; Serier/Skam Sesong 1 Episode 1.mkv ; E|Skam|?|1|1|
+M ; Serier/Broen/Säsong 1/Avsnitt 1.mkv ; E|Broen|?|1|1|
+M ; Serier/Broen/Säsong 1/S01E01.mkv ; E|Broen|?|1|1|
+M ; Serier/Borgen/Sæson 1/Afsnit 1.avi ; E|Borgen|?|1|1|
+M ; Serier/Borgen/Sæson 1/Borgen 1x01.avi ; E|Borgen|?|1|1|
+M ; Serier/Kampen om tungtvannet/Kampen om tungtvannet 1 av 6.mkv ; E|Kampen om tungtvannet|?|1|1|
+M ; Serier/Kampen om tungtvannet/Kampen om tungtvannet del 1.mkv ; E|Kampen om tungtvannet|?|1|1|
+M ; Serier/Lykkeland.S02E01.720p.WEB-DL.mkv ; E|Lykkeland|?|2|1|
+# --- N German
+N ; Filme/Das Boot (1981).mkv ; M|Das Boot|1981
+N ; Filme/Das Leben der Anderen (2006).mkv ; M|Das Leben der Anderen|2006
+N ; Filme/Der.Untergang.2004.German.DVDRip.x264-GRP.mkv ; M|Der Untergang|2004
+N ; Filme/Keinohrhasen German 720p.mkv ; M|Keinohrhasen|
+N ; Filme/Good Bye, Lenin!.avi ; M|Good Bye, Lenin!|
+N ; Filme/Das weiße Band (2009).mkv ; M|Das weiße Band|2009
+N ; Filme/Fack ju Göhte 2.mkv ; M|Fack ju Göhte 2|
+N ; Filme/Ziemlich beste Freunde (2011).mkv ; M|Ziemlich beste Freunde|2011
+N ; Serien/Dark/Staffel 1/Folge 1.mkv ; E|Dark|?|1|1|
+N ; Serien/Dark/Staffel 1/01 - Geheimnisse.mkv ; E|Dark|?|1|1|
+N ; Serien/Dark/Dark - Staffel 2 Folge 3.mkv ; E|Dark|?|2|3|
+N ; Serien/Dark/1. Staffel/01.mkv ; E|Dark|?|1|1|
+# --- O French
+O ; Films FR/Le Fabuleux Destin d'Amélie Poulain (2001).mkv ; M|Le Fabuleux Destin d'Amélie Poulain|2001
+O ; Films FR/Astérix et Obélix - Mission Cléopâtre (2002).avi ; M|Astérix et Obélix - Mission Cléopâtre|2002
+O ; Films FR/Les Visiteurs FRENCH DVDRip.avi ; M|Les Visiteurs|
+O ; Films FR/Bienvenue.chez.les.Chtis.2008.FRENCH.BRRip.mkv ; M|Bienvenue chez les Chtis|2008
+O ; Films FR/Intouchables.TRUEFRENCH.720p.mkv ; M|Intouchables|
+O ; Films FR/La Haine VOSTFR.mkv ; M|La Haine|
+O ; Films FR/OSS 117 - Le Caire nid d'espions.avi ; M|OSS 117 - Le Caire nid d'espions|
+O ; Séries/Lupin/Saison 1/Lupin - Épisode 1.mkv ; E|Lupin|?|1|1|
+O ; Séries/Lupin/Saison 1/Épisode 1.mkv ; E|Lupin|?|1|1|
+O ; Séries/Lupin/Saison 1/01.mkv ; E|Lupin|?|1|1|
+O ; Séries/Un Village Français/Un Village Français - 1x02 - Chaos.avi ; E|Un Village Français|?|1|2|
+# --- P Spanish
+P ; Pelis/El Laberinto del Fauno (2006).mkv ; M|El Laberinto del Fauno|2006
+P ; Pelis/Volver [DVDRip][Spanish].avi ; M|Volver|
+P ; Pelis/Ocho apellidos vascos (2014) [BluRay Rip][AC3 5.1 Castellano].mkv ; M|Ocho apellidos vascos|2014
+P ; Pelis/La vida es bella.avi ; M|La vida es bella|
+P ; Pelis/[REC] (2007).avi ; M|[REC]|2007
+P ; Pelis/[REC] 2.avi ; M|[REC] 2|
+P ; Pelis/Abre los ojos CASTELLANO.avi ; M|Abre los ojos|
+P ; Series ES/Aqui no hay quien viva/Aqui no hay quien viva 1x01.avi ; E|Aqui no hay quien viva|?|1|1|
+P ; Series ES/Vis a Vis [Cap.101][WEB-DL].mkv ; E|Vis a Vis|?|1|1|
+P ; Series ES/La que se avecina/Temporada 3/Capitulo 5.avi ; E|La que se avecina|?|3|5|
+P ; Series ES/La que se avecina/Temporada 3/05.avi ; E|La que se avecina|?|3|5|
+# --- Q Japanese
+Q ; 映画/千と千尋の神隠し.mkv ; M|千と千尋の神隠し|
+Q ; 映画/千と千尋の神隠し (2001).mkv ; M|千と千尋の神隠し|2001
+Q ; 映画/君の名は。(2016).mkv ; M|君の名は。|2016
+Q ; 映画/となりのトトロ（1988）.mkv ; M|となりのトトロ|1988
+Q ; アニメ/鬼滅の刃/第01話.mkv ; E|鬼滅の刃|?|1|1|
+Q ; アニメ/鬼滅の刃/鬼滅の刃 第01話 残酷.mkv ; E|鬼滅の刃|?|1|1|
+Q ; アニメ/鬼滅の刃/鬼滅の刃 S01E01.mkv ; E|鬼滅の刃|?|1|1|
+Q ; アニメ/Kimi no Na wa (2016).mkv ; M|Kimi no Na wa|2016
+Q ; アニメ/Tonari no Totoro.mkv ; M|Tonari no Totoro|
+# --- R camera clips and phone videos: each keeps a name of its own
+R ; Hjemmevideo/IMG_0001.MOV ; M|IMG_0001|
+R ; Hjemmevideo/IMG_2019.MOV ; M|IMG_2019|
+R ; Hjemmevideo/MVI_1998.MOV ; M|MVI_1998|
+R ; Hjemmevideo/VID_20190704_153012.mp4 ; M|VID_20190704_153012|
+R ; Hjemmevideo/20190704_153012.mp4 ; M|20190704_153012|
+R ; Hjemmevideo/PXL_20210704_153012345.mp4 ; M|PXL_20210704_153012345|
+R ; Hjemmevideo/VID-20190704-WA0012.mp4 ; M|VID-20190704-WA0012|
+R ; Hjemmevideo/WhatsApp Video 2019-07-04 at 15.30.12.mp4 ; M|WhatsApp Video 2019-07-04 at 15.30.12|
+R ; Hjemmevideo/2019-07-04 15.30.12.mp4 ; M|2019-07-04 15.30.12|
+R ; Hjemmevideo/2019-07-04 Strandtur.mp4 ; M|2019-07-04 Strandtur|
+R ; Hjemmevideo/Sommerferie 2019/IMG_0001.MOV ; M|IMG_0001|
+R ; Hjemmevideo/Sommerferie 2019/Strandtur.mp4 ; M|Strandtur|
+R ; Hjemmevideo/2019/IMG_0001.MOV ; M|IMG_0001|
+R ; Hjemmevideo/2019 Sommerferie/IMG_0001.MOV ; M|IMG_0001|
+R ; Hjemmevideo/2019-07 Sommerferie/IMG_0001.MOV ; M|IMG_0001|
+R ; Hjemmevideo/Bryllup 14.08.2010/GOPR0012.MP4 ; M|GOPR0012|
+R ; Hjemmevideo/Sommerferie 2019.mp4 ; M|Sommerferie|2019 || M|Sommerferie 2019|
+R ; Hjemmevideo/Jul 2018 del 1.mp4 ; M|Jul 2018 del 1| || M|Jul del 1|2018
+R ; Hjemmevideo/Konfirmasjon 2015 - tale av farfar.mp4 ; M|Konfirmasjon 2015 - tale av farfar| || M|Konfirmasjon - tale av farfar|2015
+R ; Hjemmevideo/Kreta 2017 - dag 2.mp4 ; M|Kreta 2017 - dag 2| || M|Kreta - dag 2|2017
+R ; Hjemmevideo/Skoleavslutning 2016 (2).mp4 ; M|Skoleavslutning 2016 (2)| || M|Skoleavslutning (2)|2016
+R ; Hjemmevideo/Lillegutt 5 år.mp4 ; M|Lillegutt 5 år|
+R ; Hjemmevideo/DJI_0045.MP4 ; M|DJI_0045|
+R ; Hjemmevideo/GH010012.MP4 ; M|GH010012|
+R ; Hjemmevideo/trim.4F2A9C1E-77AB-4C1D-9A0E-1B2C3D4E5F60.MOV ; M|trim.4F2A9C1E-77AB-4C1D-9A0E-1B2C3D4E5F60|
+R ; Hjemmevideo/Skjermopptak 2021-07-04 kl. 15.30.12.mov ; M|Skjermopptak 2021-07-04 kl. 15.30.12|
+R ; Hjemmevideo/2020-12-24 17-30-05.mkv ; M|2020-12-24 17-30-05|
+R ; Hjemmevideo/GMT20210704-153012_Recording_1920x1080.mp4 ; M|GMT20210704-153012_Recording| || M|GMT20210704-153012_Recording_1920x1080|
+R ; Hjemmevideo/4x4 tur i fjellet.mp4 ; M|4x4 tur i fjellet|
+R ; Hjemmevideo/Fisketur m. bestefar 12.08.17.mp4 ; M|Fisketur m. bestefar 12.08.17|
+# --- S downloads with tags
+S ; Downloads/Oppenheimer.2023.1080p.BluRay.x264.DTS-GRP.mkv ; M|Oppenheimer|2023
+S ; Downloads/Oppenheimer.2023.IMAX.2160p.UHD.BluRay.x265.10bit.HDR.DTS-HD.MA.5.1-GRP/oppenheimer.mkv ; M|Oppenheimer|2023
+S ; Downloads/www.site.org - Oppenheimer (2023) 1080p.mp4 ; M|Oppenheimer|2023
+S ; Downloads/[site.com] Oppenheimer 2023 1080p.mp4 ; M|Oppenheimer|2023
+S ; Downloads/Oppenheimer (2023) [1080p] [BluRay] [5.1]/Oppenheimer.2023.1080p.BluRay.x264.AAC5.1-[GRP].mp4 ; M|Oppenheimer|2023
+S ; Downloads/Oppenheimer.1080p.WEB-DL.mkv ; M|Oppenheimer|
+S ; Downloads/Spider-Man.Across.the.Spider-Verse.2023.1080p.WEB-DL.DDP5.1.Atmos.H.264-GRP.mkv ; M|Spider-Man Across the Spider-Verse|2023
+S ; Downloads/The.Bear.S02E03.1080p.WEB.H264-GRP[site].mkv ; E|The Bear|?|2|3|
+S ; Downloads/The Bear (2022) S02E03 (1080p DSNP WEB-DL x265 HEVC 10bit AC3 5.1 Group).mkv ; E|The Bear|2022|2|3|
+S ; Downloads/The.Bear.S02.COMPLETE.1080p.WEB.H264-GRP/The.Bear.S02E03.1080p.WEB.H264-GRP.mkv ; E|The Bear|?|2|3|
+S ; Downloads/The.Bear.S02E05.720p-GRP/abc123.mkv ; E|The Bear|?|2|5|
+S ; Downloads/Planet.Earth.III.S01E01.2160p.WEB-DL.mkv ; E|Planet Earth III|?|1|1|
+S ; Downloads/Avatar.EXTENDED.2009.1080p.BrRip.x264.mkv ; M|Avatar|2009
+S ; Downloads/Heat 1995 1080p BluRay x265 HEVC 10bit AAC 5.1-GRP/Heat 1995 1080p BluRay x265 HEVC 10bit AAC 5.1-GRP.mkv ; M|Heat|1995
+S ; Downloads/Heat.(1995).1080p.mkv ; M|Heat|1995
+S ; Downloads/How to fix a sink [a1b2c3d4e5F].mp4 ; M|How to fix a sink|
+S ; Downloads/Barbie.2023.HDTS.x264-GRP.mkv ; M|Barbie|2023
+S ; Downloads/Barbie.HDTS.1080p.mkv ; M|Barbie|
+# --- T straight from a disc
+T ; Films/Grease/title_t00.mkv ; M|Grease|
+T ; Films/Grease_t00.mkv ; M|Grease|
+T ; Films/Grease (1978)/title_t00.mkv ; M|Grease|1978
+T ; Films/GREASE/BDMV/STREAM/00001.m2ts ; M|Grease|
+T ; Films/Grease (1978)/BDMV/STREAM/00001.m2ts ; M|Grease|1978
