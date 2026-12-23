@@ -67,6 +67,15 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 	shipped, bare := shippedFfmpeg, plainFfmpeg
 	distribution, old := shipped, shipped
 	distribution.Tonemapx, old.Bwdif = false, false
+	// What comes first: what the frames are to say about their colours, and
+	// the size they are to have.
+	const (
+		hd    = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,"
+		pal   = "setparams=color_primaries=bt470bg:color_trc=iec61966-2-1:colorspace=bt470bg:range=tv,"
+		inPQ  = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,"
+		inHLG = "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,"
+	)
+	all := func(size string) string { return "scale=" + size + ":flags=bicubic:interl=-1," }
 	const (
 		whole = "bwdif=mode=send_frame:parity=auto:deint=interlaced,"
 		fps   = "fps=25/1:start_time=0.000,"
@@ -89,27 +98,32 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 		a    Abilities
 		want string
 	}{
-		{"an ordinary film", film("h264", 1920, 800, nil), shipped, whole + fps + "scale=1920:800:flags=bicubic" + notes + end},
-		{"without the filter that makes frames whole", film("h264", 1920, 800, nil), old, fps + "scale=1920:800:flags=bicubic" + notes + end},
-		{"a film in a format that has no half-pictures", film("hevc", 3840, 2160, nil), shipped, fps + "scale=1920:1080:flags=bicubic" + notes + end},
-		{"a clip that is turned upright", film("h264", 1920, 1080, func(f *PictureFacts) { f.Rotation = 90 }), shipped, fps + "scale=1080:1920:flags=bicubic" + notes + end},
+		{"an ordinary film", film("h264", 1920, 800, nil), shipped, hd + all("1920:800") + whole + fps + "scale=1920:800:flags=bicubic" + notes + end},
+		{"without the filter that makes frames whole", film("h264", 1920, 800, nil), old, hd + all("1920:800") + fps + "scale=1920:800:flags=bicubic" + notes + end},
+		{"a film in a format that has no half-pictures", film("hevc", 3840, 2160, nil), shipped, hd + all("3840:2160") + fps + "scale=1920:1080:flags=bicubic" + notes + end},
+		{"a clip that is turned upright", film("h264", 1920, 1080, func(f *PictureFacts) { f.Rotation = 90 }), shipped, hd + fps + "scale=1080:1920:flags=bicubic" + notes + end},
 		{"a DVD", film("mpeg2video", 720, 576, func(f *PictureFacts) { f.SarNum, f.SarDen, f.Matrix, f.Primaries = 64, 45, "bt470bg", "bt470bg" }), shipped,
-			whole + fps + "scale=1024:576:flags=bicubic,format=yuv420p,setparams=color_primaries=bt470bg:color_trc=iec61966-2-1:colorspace=bt470bg:range=tv,colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p" + notes + end},
+			pal + all("720:576") + whole + fps + "scale=1024:576:flags=bicubic,format=yuv420p,colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p" + notes + end},
 		{"HD in full range", film("mjpeg", 1280, 720, func(f *PictureFacts) { f.Pixels, f.Matrix, f.Primaries = "yuvj420p", "bt709", "bt709" }), shipped,
-			whole + fps + "scale=1280:720:flags=bicubic:in_range=pc:out_range=tv" + notes + end},
+			strings.Replace(hd, "range=tv", "range=pc", 1) + all("1280:720") + whole + fps + "scale=1280:720:flags=bicubic:in_range=pc:out_range=tv" + notes + end},
 		{"a recording of a computer's screen", film("h264", 1920, 1080, func(f *PictureFacts) { f.Pixels = "gbrp" }), shipped,
 			fps + "scale=1920:1080:flags=bicubic:out_color_matrix=bt709:out_range=tv" + notes + end},
+		{"the same in wide colours, which are named once it is no longer RGB", film("h264", 1920, 1080, func(f *PictureFacts) { f.Pixels, f.Primaries = "gbrp10le", "bt2020" }), shipped,
+			fps + "scale=1920:1080:flags=bicubic:out_color_matrix=bt2020:out_range=tv,format=yuv420p,setparams=color_primaries=bt2020:color_trc=iec61966-2-1:colorspace=bt2020nc:range=tv," +
+				"colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p" + notes + end},
+		{"one in a matrix that newer scalers stop at", film("h264", 1920, 1080, func(f *PictureFacts) { f.Pixels, f.Matrix, f.Primaries = "yuv444p", "ycgco", "bt709" }), shipped,
+			hd + all("1920:1080") + whole + fps + "scale=1920:1080:flags=bicubic,format=yuv420p,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=ycgco:range=tv," +
+				"colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p" + notes + end},
 		{"HDR10, shrunk before anything is done to its colours", film("hevc", 3840, 2160, pq), shipped,
-			fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,tonemapx=tonemap=mobius:desat=0:peak=1000" + tonex + end},
+			inPQ + all("3840:2160") + fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le,tonemapx=tonemap=mobius:desat=0:peak=1000" + tonex + end},
 		{"HDR10 without tonemapx", film("hevc", 3840, 2160, pq), distribution,
-			fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv," + zpq + end},
+			inPQ + all("3840:2160") + fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le," + zpq + end},
 		{"HLG", film("hevc", 1920, 1080, func(f *PictureFacts) { pq(f); f.Transfer = "arib-std-b67" }), shipped,
-			fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,tonemapx=tonemap=reinhard:param=0.7:desat=0:peak=40" + tonex + end},
+			inHLG + all("1920:1080") + fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le,tonemapx=tonemap=reinhard:param=0.7:desat=0:peak=40" + tonex + end},
 		{"HLG in full range without tonemapx, from television", film("h264", 1920, 1080, func(f *PictureFacts) { pq(f); f.Transfer, f.Range = "arib-std-b67", "pc" }), distribution,
-			whole + fps + "scale=1920:1080:flags=bicubic:in_range=pc:out_range=tv,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv," + zpq + end},
+			strings.Replace(inHLG, "range=tv", "range=pc", 1) + all("1920:1080") + whole + fps + "scale=1920:1080:flags=bicubic:in_range=pc:out_range=tv,format=yuv420p10le," + zpq + end},
 		{"Dolby Vision 5, whose range is left alone and whose notes are followed", film("hevc", 3840, 2160, func(f *PictureFacts) { f.DoVi, f.Range = 5, "pc" }), shipped,
-			fps + "scale=1920:1080:flags=bicubic:in_range=tv:out_range=tv,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,tonemapx=tonemap=mobius:desat=0:peak=1000" +
-				strings.Replace(tonex, "apply_dovi=0", "apply_dovi=1", 1) + end},
+			inPQ + all("3840:2160") + fps + "scale=1920:1080:flags=bicubic,format=yuv420p10le,tonemapx=tonemap=mobius:desat=0:peak=1000" + strings.Replace(tonex, "apply_dovi=0", "apply_dovi=1", 1) + end},
 	} {
 		g, conv, err := Prepare(c.film, c.a, at1080)
 		if err != nil {
@@ -170,39 +184,55 @@ func TestTheSpeedScriptMeasuresWhatIsRun(t *testing.T) {
 			continue
 		}
 		steps := strings.TrimSuffix(strings.TrimPrefix(stepsOf(t, Spec{Path: "x", Grid: g, AudioTrack: -1, Convert: &conv}), "[0:v:0]"), "[v]")
-		line := c.name + `="` + strings.Replace(steps, fmt.Sprintf("scale=%d:%d:", conv.W, conv.H), "scale=SIZE:", 1) + "\"\n"
+		// The size it is brought to is the second one: the first is the film's.
+		size := strings.LastIndex(steps, fmt.Sprintf("scale=%d:%d:", conv.W, conv.H))
+		line := c.name + `="` + steps[:size] + strings.Replace(steps[size:], fmt.Sprintf("%d:%d", conv.W, conv.H), "SIZE", 1) + "\"\n"
 		if !strings.Contains(strings.ReplaceAll(string(script), "\r", ""), "\n"+line) {
 			t.Errorf("packaging/speed-probe.sh measures something else. What is run now, as it should stand there:\n%s", line)
 		}
 	}
 }
 
-// Every name for a matrix and for primaries that a film can bring to the
-// command line is one that the ffmpeg here takes, and that the steps after it
-// know what to do with: not every name has numbers behind it in all of them.
+// Whatever name for a matrix or for primaries a film comes with, the ffmpeg
+// here takes it, and each step on the way knows what to do with it: not every
+// name has numbers behind it in all of them, and one that has none can stop
+// the whole run.
 func TestFfmpegKnowsEveryColourByItsName(t *testing.T) {
 	ffmpeg, _ := tools(t)
 	hdr, err := abilitiesHere(t).toneFor(PQ)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var tries []Convert
-	for _, m := range matrices {
-		tries = append(tries, Convert{Colour: Colour{Matrix: m}}, Convert{Colour: Colour{Light: PQ, Matrix: m, Primaries: "bt2020"}, Tone: hdr})
+	type try struct {
+		own string // what the film's frames say, which is not always what is made of it
+		Convert
 	}
-	for _, p := range primaries {
-		tries = append(tries, Convert{Colour: Colour{Primaries: p}}, Convert{Colour: Colour{Light: HLG, Matrix: "bt2020nc", Primaries: p}, Tone: hdr})
+	var tries []try
+	for own, m := range matrices {
+		own = "colorspace=" + own
+		tries = append(tries, try{own, Convert{Colour: Colour{Matrix: m}}}, try{own, Convert{Colour: Colour{Light: PQ, Matrix: m, Primaries: "bt2020"}, Tone: hdr}})
+	}
+	for own, p := range primaries {
+		own = "color_primaries=" + own
+		tries = append(tries, try{own, Convert{Colour: Colour{Primaries: p}}}, try{own, Convert{Colour: Colour{Light: HLG, Matrix: "bt2020nc", Primaries: p}, Tone: hdr}})
+	}
+	// Names that nothing is made of here. The film is taken for an ordinary
+	// one, and ffmpeg must not stop at them either.
+	for _, own := range []string{"colorspace=ictcp", "colorspace=smpte2085", "colorspace=chroma-derived-nc", "color_trc=log100", "color_trc=smpte428"} {
+		tries = append(tries, try{own, Convert{}})
 	}
 	// All of them in one go, side by side, since each takes ffmpeg longer to
 	// start than to do.
 	var from, chains strings.Builder
 	for n, c := range tries {
-		c.W, c.H = 64, 64
+		// (The frames are of another size than the film's are said to be, so
+		// that the scaler has something to do each time.)
+		c.W, c.H, c.FrameW, c.FrameH = 64, 64, 48, 48
 		if err := c.colourFits(); err != nil {
 			t.Errorf("%+v: %v", c.Colour, err)
 		}
 		fmt.Fprintf(&from, "[a%d]", n)
-		fmt.Fprintf(&chains, ";[a%d]%s,nullsink", n, strings.Join(c.sizeAndColour(), ","))
+		fmt.Fprintf(&chains, ";[a%d]setparams=%s,%s,nullsink", n, c.own, strings.Join(append(c.asTheFilmIs(), c.sizeAndColour()...), ","))
 	}
 	runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "color=gray:s=64x64:r=25:d=0.08,format=yuv420p10le",
 		"-filter_complex", fmt.Sprintf("[0:v]split=%d[v]%s%s", len(tries)+1, from.String(), chains.String()), "-map", "[v]", "-f", "null", "-")

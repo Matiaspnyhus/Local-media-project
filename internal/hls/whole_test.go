@@ -117,23 +117,25 @@ func TestAnOrdinaryFilmIsOnlyMadeSmaller(t *testing.T) {
 	for _, from := range []int{0, 2} {
 		a := args(spec, from, 8, 60)
 		got := runFfmpeg(t, ffmpeg, nil, a...)
-		for i := range a {
-			steps, is := strings.CutPrefix(a[i], "[0:v:0]")
-			if !is {
-				continue
-			}
-			var plain []string
-			for _, step := range strings.Split(strings.TrimSuffix(steps, "[v]"), ",") {
-				switch what, _, _ := strings.Cut(step, "="); what {
-				case "fps", "trim", "scale", "setsar", "format":
+		// The same command without all that is meant for others.
+		at := slices.Index(a, "-filter_complex") + 1
+		var plain []string
+		for _, step := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(a[at], "[0:v:0]"), "[v]"), ",") {
+			switch what, how, _ := strings.Cut(step, "="); what {
+			case "fps", "trim", "scale", "setsar", "format":
+				if how != "320:180:flags=bicubic:interl=-1" {
 					plain = append(plain, step)
 				}
 			}
-			a[i] = "[0:v:0]" + strings.Join(plain, ",") + "[v]"
-			if want := "[0:v:0]fps=24000/1001:start_time=0.000,scale=240:134:flags=bicubic,setsar=1,format=yuv420p[v]"; from == 0 && a[i] != want {
-				t.Fatalf("only made smaller, the film goes through %s, want %s", a[i], want)
-			}
 		}
+		a[at] = "[0:v:0]" + strings.Join(plain, ",") + "[v]"
+		if want := "[0:v:0]fps=24000/1001:start_time=0.000,scale=240:134:flags=bicubic,setsar=1,format=yuv420p[v]"; from == 0 && a[at] != want {
+			t.Fatalf("only made smaller, the film goes through %s, want %s", a[at], want)
+		}
+		if at = slices.Index(a, "-reinit_filter:v"); at < 0 {
+			t.Fatal("the steps may be built anew in mid-film")
+		}
+		a = slices.Delete(a, at, at+2)
 		if want := runFfmpeg(t, ffmpeg, nil, a...); len(got) < 10000 || !bytes.Equal(got, want) {
 			t.Errorf("begun at chunk %d: %d bytes, and %d if it is only made smaller, which are not the same", from, len(got), len(want))
 		}

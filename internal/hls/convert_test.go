@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,9 @@ import (
 //	           it was not made for them, and has odd colours.)
 //	tv50i:     tv25 as it really comes: every frame is made up of two
 //	           half-pictures taken a fiftieth of a second apart.
+//	changing:  tv50i with something else in its middle, as where a programme
+//	           is interrupted: for four seconds the frames are narrower, are
+//	           whole, and say something else about their colours.
 func convertFilm(t *testing.T, ffmpeg, name string) string {
 	t.Helper()
 	key := "to convert: " + name
@@ -134,6 +138,28 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 		p = strings.TrimSuffix(p, ".mkv") + ".ts"
 		recipe = join(pic("50", "10"), snd("10"), []string{"-vf", "interlace=scan=tff:lowpass=0", "-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-bf", "2", "-g", "15", "-b:v", "3M", "-pix_fmt", "yuv420p",
 			"-c:a", "mp2", "-b:a", "128k", "-f", "mpegts", p})
+	case "changing":
+		// Three recordings of four seconds, one after the other. MPEG-TS can
+		// be put together like that.
+		p = strings.TrimSuffix(p, ".mkv") + ".ts"
+		var whole []byte
+		for n, part := range []struct{ size, rate, steps string }{
+			{"320x180", "50", "interlace=scan=tff:lowpass=0,setparams=color_primaries=bt470bg:color_trc=bt470bg:colorspace=bt470bg:range=tv"},
+			{"240x180", "25", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"},
+			{"320x180", "50", "interlace=scan=tff:lowpass=0,setparams=color_primaries=bt470bg:color_trc=bt470bg:colorspace=bt470bg:range=tv"},
+		} {
+			a := join([]string{"-f", "lavfi", "-i", "testsrc2=size=" + part.size + ":rate=" + part.rate + ":duration=4"}, snd("4"), []string{"-vf", part.steps,
+				"-c:v", "mpeg2video", "-bf", "2", "-g", "15", "-b:v", "3M", "-pix_fmt", "yuv420p", "-c:a", "mp2", "-b:a", "128k", "-output_ts_offset", strconv.Itoa(4 * n), "-f", "mpegts"})
+			if part.rate == "50" {
+				a = append(a, "-flags", "+ildct+ilme")
+			}
+			whole = append(whole, runFfmpeg(t, ffmpeg, nil, append(a, "-")...)...)
+		}
+		if err := os.WriteFile(p, whole, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		films[key] = p
+		return p
 	default:
 		t.Fatalf("no recipe for a film called %q", name)
 	}
@@ -281,6 +307,7 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 		{"hlg", []string{""}},
 		{"dolby5", []string{""}},
 		{"tv50i", []string{""}},
+		{"changing", []string{""}},
 	} {
 		src := convertFilm(t, ffmpeg, film.name)
 		if film.name == "dolby5" && !abilitiesHere(t).ToneMapsDolbyVision() {
@@ -316,6 +343,13 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 				if want := map[string]Light{"hdr10": PQ, "hlg": HLG, "dolby5": DolbyVision}[film.name]; c.Colour.Light != want || c.Tone == NoTone || c.Deinterlace {
 					t.Errorf("a film in HDR is converted as %+v, way %d, half-pictures made whole: %v", c.Colour, c.Tone, c.Deinterlace)
 				}
+			case "changing":
+				out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height,interlaced_frame,color_space", "-of", "csv=p=0", src).Output()
+				kinds := slices.Compact(strings.Fields(strings.ReplaceAll(string(out), ",\n", "\n")))
+				if want := "[320,180,1,bt470bg 240,180,0,bt709 320,180,1,bt470bg]"; err != nil || fmt.Sprint(kinds) != want {
+					t.Errorf("the recording should change its frames and change them back, %s, and is %v (%v)", want, kinds, err)
+				}
+				fallthrough
 			case "tv50i":
 				if !facts.Interlaced() || !c.Deinterlace {
 					t.Errorf("television's half-pictures are not made whole: %+v", facts)
@@ -489,16 +523,18 @@ func everyConvertedChunk(t *testing.T, ffmpeg, ffprobe string, spec Spec, facts 
 // that begins at a chunk, as the design sets it out.
 func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	g, c := Lattice(0, 24983, 25025, 24000, 1001)
-	c.ContainerStartMs, c.LeadMs, c.W, c.H, c.Preset, c.MaxRateK = -5, 2000, 1920, 800, VeryFast, 10000
+	c.ContainerStartMs, c.LeadMs, c.FrameW, c.FrameH, c.W, c.H, c.Preset, c.MaxRateK = -5, 2000, 3840, 1600, 1920, 800, VeryFast, 10000
 	spec := Spec{Path: "film.mkv", Grid: g, AudioTrack: 1, AudioCopy: true, AudioCodec: "ac3", Convert: &c}
 	out := " -sn -dn -map_metadata -1 -map_chapters -1 -copyts -avoid_negative_ts disabled -output_ts_offset 1.000 -max_muxing_queue_size 2048" +
 		" -f mp4 -movflags +frag_keyframe+delay_moov+default_base_moof+frag_discont pipe:1"
 	// An ordinary film is brought to its size and not touched otherwise: what
-	// follows only takes notes off its frames and says what they are.
+	// comes before only sees to it that all its frames are alike, and what
+	// follows only takes notes off them and says what they are by now.
+	const alike = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,scale=3840:1600:flags=bicubic:interl=-1,"
 	const ordinary = ",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL" +
 		",setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v] -map [v]"
-	want := "-hide_banner -nostdin -loglevel error -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
-		" -filter_complex [0:v:0]fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic" + ordinary +
+	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
+		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset veryfast -crf 22 -maxrate 10000k -bufsize 20000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 3,6,9,12,15,18,21,24 -map 0:a:1 -c:a copy" + out
 	if got := strings.Join(args(spec, 0, 8, 60), " "); got != want {
@@ -509,8 +545,8 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	// drops what comes before three frames ahead of the cut, and asks for
 	// key frames from this cut on.
 	spec.AudioCopy, c.Preset, c.MaxRateK = false, SuperFast, 5000
-	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
-		" -filter_complex [0:v:0]fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic" + ordinary +
+	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
+		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset superfast -crf 22 -maxrate 5000k -bufsize 10000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 15,18,21,24 -map 0:a:1 -af atrim=start=14.890 -c:a aac -ac 2 -b:a 192k" + out
 	if got := strings.Join(args(spec, 5, 8, 60), " "); got != want {
@@ -567,6 +603,12 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	if odd := strings.Join(args(spec, 0, 8, 60), " "); !strings.Contains(odd, " -c:a copy -bsf:a aac_adtstoasc ") || !strings.Contains(odd, "start_time=-0.042,") || !strings.Contains(odd, " -preset ultrafast ") {
 		t.Errorf("AAC passed through, a start below zero, the fastest preset: %s", odd)
 	}
+	// Where the frames are not brought to one size first, the steps may be
+	// built anew for frames of another.
+	c.FrameW, c.FrameH = 0, 0
+	if odd := strings.Join(args(spec, 0, 8, 60), " "); strings.Contains(odd, "reinit") || strings.Contains(odd, "interl=") {
+		t.Errorf("a film whose frames are left at their size: %s", odd)
+	}
 }
 
 // The twin of TestCommandLineIsBuiltOnlyFromTypedValues for a converted
@@ -593,7 +635,7 @@ func TestConvertCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 		for n, sound := range []Spec{{AudioTrack: -1}, {AudioTrack: 2, AudioCopy: true, AudioCodec: "aac"}, {AudioTrack: 0, AudioCopy: true, AudioCodec: `ac3" -f null; `}, {AudioTrack: 3}} {
 			spec := sound
 			spec.Path, spec.Grid, spec.Convert = path, g, &c
-			c.Colour, c.Tone, c.Deinterlace = kinds[n].film.Colour(), kinds[n].tone, n > 0
+			c.Colour, c.Tone, c.Deinterlace, c.FrameW, c.FrameH = kinds[n].film.Colour(), kinds[n].tone, n > 0, 1920*(n%2), 800*(n%2)
 			if err := c.fits(g); err != nil {
 				t.Fatalf("a film that says %+v: %v", kinds[n].film, err)
 			}
@@ -661,6 +703,7 @@ func TestTheLongestCommandLineFitsOnWindows(t *testing.T) {
 	} {
 		g, conv := Lattice(c.startMs, 0, c.startMs+c.lenMs, 60000, 1001)
 		conv.ContainerStartMs, conv.LeadMs, conv.W, conv.H, conv.Preset, conv.MaxRateK = c.startMs-21, 15000, 1920, 1080, SuperFast, 12000
+		conv.FrameW, conv.FrameH, conv.Deinterlace, conv.Colour, conv.Tone = 3840, 2160, true, Colour{Light: HLG, Matrix: "bt2020nc", Primaries: "bt2020", Full: true}, ToneZscale
 		if err := conv.fits(g); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -754,6 +797,8 @@ func TestAConversionThatDoesNotFitItsListIsNotStarted(t *testing.T) {
 		"no frame rate":                 {Grid: g, Convert: change(func(c *Convert) { c.Num = 0 })},
 		"no bit rate":                   {Grid: g, Convert: change(func(c *Convert) { c.MaxRateK = 0 })},
 		"a lead-in below zero":          {Grid: g, Convert: change(func(c *Convert) { c.LeadMs = -1 })},
+		"frames of a width and no more": {Grid: g, Convert: change(func(c *Convert) { c.FrameW = 320 })},
+		"frames too large to be true":   {Grid: g, Convert: change(func(c *Convert) { c.FrameW, c.FrameH = 320, 1<<15+1 })},
 		"times that go backwards":       {Grid: g, Convert: change(func(c *Convert) { c.Targets[4] = c.Targets[3] })},
 		// What the film's colours are, and what is to be done about them.
 		"HDR left as it is":                    {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light = PQ })},
