@@ -21,6 +21,7 @@ import (
 	"github.com/Matiaspnyhus/Local-media-project/internal/auth"
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 	"github.com/Matiaspnyhus/Local-media-project/internal/ids"
+	"github.com/Matiaspnyhus/Local-media-project/internal/library"
 	"github.com/Matiaspnyhus/Local-media-project/internal/playback"
 	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
 )
@@ -465,12 +466,9 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	fileID, rel, libPath, size, mtime, durationMs := ver.fileID, ver.rel, ver.libPath, ver.size, ver.mtime, ver.durationMs
 	var title string
 	s.db.QueryRow(`SELECT title FROM items WHERE id=?`, itemID).Scan(&title)
-	var pos, dur int64
-	var played int
-	s.db.QueryRow(`SELECT position_ms, duration_ms, played FROM progress WHERE user_id=? AND item_id=?`, u.ID, itemID).Scan(&pos, &dur, &played)
-	if played != 0 {
-		pos = 0
-	}
+	var mark library.Mark
+	s.db.QueryRow(`SELECT position_ms, duration_ms, played FROM progress WHERE user_id=? AND item_id=?`, u.ID, itemID).Scan(&mark.Place, &mark.Length, &mark.Watched)
+	pos := mark.Resume()
 	if views, _ := s.loadItems(u, `i.id = ?`, "", itemID); len(views) == 1 {
 		title = views[0].Display()
 	}
