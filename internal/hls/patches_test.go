@@ -282,6 +282,7 @@ func TestAConvertedFilmHasTheColoursOfTheFilm(t *testing.T) {
 		{"HD that was given the matrix of a DVD", 1280, 720, inPAL.with(func(s *space) { s.primaries = xy709 }), "yuv420p", "setparams=colorspace=smpte170m", asFFV1},
 		{"full range", 320, 180, in709.with(full), "yuv420p", p + "bt709:color_trc=bt709:colorspace=bt709:range=pc", asH264},
 		{"what a camera stores as single pictures", 1280, 720, inPAL.with(full).with(func(s *space) { s.primaries = xy709 }), "yuvj420p", "", []string{"-c:v", "mjpeg", "-q:v", "1", "-strict", "-1"}},
+		{"a small clip from an old camera", 640, 480, inNTSC.with(full), "yuvj420p", "", []string{"-c:v", "mjpeg", "-q:v", "1", "-strict", "-1"}},
 		{"wide colours without HDR", 320, 180, in2020, "yuv420p10le", p + "bt2020:color_trc=bt2020-10:colorspace=bt2020nc:range=tv", asFFV1},
 		{"a phone's P3", 320, 180, in709.with(func(s *space) { s.primaries = xyP3 }), "yuv420p", p + "smpte432:color_trc=bt709:colorspace=bt709:range=tv", asFFV1},
 		{"ten bits, with twice the colour", 320, 180, in709.with(func(s *space) { s.bits = 10 }), "yuv420p10le", "format=yuv422p10le," + p + "bt709:color_trc=bt709:colorspace=bt709:range=tv", asFFV1},

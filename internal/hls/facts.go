@@ -171,12 +171,18 @@ func (f PictureFacts) LeadMs() int64 {
 
 // Lattice works out where this film is cut when its picture is converted
 // (see the function Lattice), and fills in everything the converter is told
-// that follows from the film alone: its clock and its colours. How large and
-// how good the picture is to be, and whatever depends on what this PC's
-// ffmpeg can do, is added by Prepare, which is the function to call.
+// that follows from the film alone: its clock, its frames and its colours.
+// How large and how good the picture is to be, and whatever depends on what
+// this PC's ffmpeg can do, is added by Prepare, which is the function to call.
 func (f PictureFacts) Lattice() (Grid, Convert) {
 	g, c := Lattice(f.StartMs, f.LastMs, f.EndMs, f.RateNum, f.RateDen)
 	c.ContainerStartMs, c.LeadMs, c.SoundLasts, c.Colour = f.ContainerStartMs, f.LeadMs(), f.SoundLasts, f.Colour()
+	if f.Rotation == 0 && !f.rgb() {
+		// Only a recording has frames of more than one size, and none is
+		// stored like this. (A picture that is to be turned is turned before
+		// the first step here could see to its size.)
+		c.FrameW, c.FrameH = f.Width, f.Height
+	}
 	return g, c
 }
 

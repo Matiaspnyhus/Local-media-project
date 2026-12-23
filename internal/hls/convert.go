@@ -39,6 +39,10 @@ type Convert struct {
 	// W and H are the size of the converted picture in pixels, both even
 	// (see PictureFacts.Size).
 	W, H int
+	// FrameW and FrameH are the size of the film's own frames. A recording
+	// may have some of another size, and those are brought to this one before
+	// anything else (see asTheFilmIs). Both are 0 where that is not done.
+	FrameW, FrameH int
 	// Deinterlace says that frames made up of two half-pictures, as TV has
 	// them, are made into whole ones first.
 	Deinterlace bool
@@ -98,6 +102,8 @@ func (c *Convert) fits(g Grid) error {
 		return fmt.Errorf("the converted picture's frame rate is given as %d/%d", c.Num, c.Den)
 	case c.W < 2 || c.H < 2 || c.W%2 != 0 || c.H%2 != 0 || c.W > 1<<14 || c.H > 1<<14:
 		return fmt.Errorf("the converted picture's size is given as %d by %d", c.W, c.H)
+	case c.FrameW < 0 || c.FrameH < 0 || c.FrameW > 1<<15 || c.FrameH > 1<<15 || (c.FrameW == 0) != (c.FrameH == 0):
+		return fmt.Errorf("the size of the film's own frames is given as %d by %d", c.FrameW, c.FrameH)
 	case c.MaxRateK <= 0 || c.MaxRateK > 1<<20:
 		return fmt.Errorf("the converted picture's bit rate is given as %d", c.MaxRateK)
 	case c.LeadMs < 0 || c.LeadMs > maxChunkMs:
@@ -181,17 +187,22 @@ func convertArgs(spec Spec, startSeg, readRate, burst int) []string {
 		}
 		from = clock(g.Cuts[startSeg] - max(100, 3000*c.Den/c.Num))
 	}
+	if c.FrameW > 0 {
+		// The steps below stay as they are, whatever comes along: see
+		// asTheFilmIs.
+		a = append(a, "-reinit_filter:v", "0")
+	}
 	a = append(a, "-readrate", strconv.Itoa(readRate), "-readrate_initial_burst", strconv.Itoa(burst), "-i", spec.Path)
 
-	// The picture, step by step. First, frames made up of two half-pictures
-	// become whole ones, while every line is still where the film has it:
-	// one frame for each, at the same time. Frames that are not marked as
-	// such pass untouched.
-	var chain []string
+	// The picture, step by step. First all frames are made to be of one kind.
+	chain := c.asTheFilmIs()
+	// Then frames made up of two half-pictures become whole ones, while every
+	// line is still where the film has it: one frame for each, at the same
+	// time. Frames that are not marked as such pass untouched.
 	if c.Deinterlace {
 		chain = append(chain, "bwdif=mode=send_frame:parity=auto:deint=interlaced")
 	}
-	// Then every frame is put on a tick, counted from the same moment in
+	// Next, every frame is put on a tick, counted from the same moment in
 	// every run: a frame the film lacks is filled with the one before it, and
 	// a run that starts in the middle is filled from the film's start with
 	// its first frame, which the next step drops.
