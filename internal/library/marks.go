@@ -164,6 +164,39 @@ const meant = `(SELECT id FROM items WHERE id=@item AND kind IN ('movie','episod
 	UNION ALL SELECT id FROM items WHERE kind='episode' AND show_id=@item
 	UNION ALL SELECT id FROM items WHERE kind='episode' AND parent_id=@item)`
 
+// What is known of a film that is no longer there goes to the next file with
+// the same content that turns up (see fromElsewhere and restore). So what a
+// viewer takes back is taken back there as well. sameGone are the items of
+// films that are gone and have the content of one that is meant; sameKept
+// are the marks that were put aside of such files, or of what was in the
+// place of one (see keepMarks).
+const (
+	sameGone = `(SELECT w.item_id FROM versions v CROSS JOIN files f ON f.version_id=v.id CROSS JOIN files g ON g.fingerprint=f.fingerprint AND g.size=f.size
+		CROSS JOIN versions w ON w.id=g.version_id CROSS JOIN items i ON i.id=w.item_id WHERE v.item_id IN ` + meant + ` AND f.fingerprint<>'' AND i.presence=0)`
+	sameKept = `id IN (SELECT k.id FROM versions v CROSS JOIN files f ON f.version_id=v.id CROSS JOIN libraries l ON l.id=f.library_id CROSS JOIN kept_marks k ON k.user_id=@user
+		WHERE v.item_id IN ` + meant + ` AND (f.fingerprint<>'' AND f.fingerprint=k.fingerprint OR f.rel_path=k.rel_path AND l.path=k.folder))`
+)
+
+// takeBack changes marks of the items that are meant, and of the same films
+// elsewhere. A mark that says nothing after that is removed: left in place,
+// its date would pass for the last thing the viewer watched of a show.
+func takeBack(tx *sql.Tx, what string, args ...any) error {
+	for _, of := range []struct{ table, which string }{
+		{"progress", `user_id=@user AND (item_id IN ` + meant + ` OR item_id IN ` + sameGone + `)`},
+		{"kept_marks", sameKept},
+	} {
+		for _, q := range []string{
+			`UPDATE ` + of.table + ` SET ` + what + `=0 WHERE ` + of.which,
+			`DELETE FROM ` + of.table + ` WHERE played=0 AND NOT ` + InProgress(of.table) + ` AND ` + of.which,
+		} {
+			if _, err := tx.Exec(q, args...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // SetWatched is a viewer saying that they have watched a film, an episode,
 // a season or a show, or that they have not. Having watched it, they are no
 // longer in the middle of it. Not having watched it says nothing about the
@@ -180,10 +213,7 @@ func SetWatched(d *sql.DB, userID, itemID string, watched bool) error {
 				WHERE progress.played=0 OR `+InProgress("progress"), user, item, sql.Named("now", time.Now().Unix()))
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE progress SET played=0 WHERE user_id=@user AND item_id IN `+meant, user, item); err != nil {
-			return err
-		}
-		return forgetEmpty(tx, user, item)
+		return takeBack(tx, "played", user, item)
 	})
 }
 
@@ -191,19 +221,8 @@ func SetWatched(d *sql.DB, userID, itemID string, watched bool) error {
 // "Continue watching". That it was watched, if it was, stays.
 func ForgetPlace(d *sql.DB, userID, itemID string) error {
 	return change(d, itemID, func(tx *sql.Tx) error {
-		user, item := sql.Named("user", userID), sql.Named("item", itemID)
-		if _, err := tx.Exec(`UPDATE progress SET position_ms=0 WHERE user_id=@user AND item_id IN `+meant, user, item); err != nil {
-			return err
-		}
-		return forgetEmpty(tx, user, item)
+		return takeBack(tx, "position_ms", sql.Named("user", userID), sql.Named("item", itemID))
 	})
-}
-
-// forgetEmpty removes marks that say nothing any more. Left in place, the
-// date of one would pass for the last thing the viewer watched of a show.
-func forgetEmpty(tx *sql.Tx, args ...any) error {
-	_, err := tx.Exec(`DELETE FROM progress WHERE user_id=@user AND item_id IN `+meant+` AND played=0 AND NOT `+InProgress("progress"), args...)
-	return err
 }
 
 func change(d *sql.DB, itemID string, do func(tx *sql.Tx) error) error {

@@ -104,6 +104,21 @@ func Run(ctx context.Context, ffprobe, path string) (Result, error) {
 	return Parse(out)
 }
 
+// Works reports whether ffprobe itself can be run. When it could make
+// nothing of a file, that tells whether the file is to blame: the program
+// may have been blocked or half replaced just then.
+func Works(ctx context.Context, ffprobe string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffprobe, "-version")
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err == nil && !strings.Contains(string(out), "ffprobe version") {
+		err = errors.New("that is not ffprobe")
+	}
+	return err
+}
+
 type rawProbe struct {
 	Format struct {
 		FormatName string `json:"format_name"`
