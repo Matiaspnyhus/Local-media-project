@@ -164,6 +164,28 @@ func randomLife(t *testing.T, seed uint64) {
 		}
 		return all
 	}
+	// family lists the contents of all files that are one film with a file
+	// of this content, by where a look saw each of them last.
+	family := func(content string) (all []string) {
+		item := func(f file) (id string) {
+			if folder, rel, _ := strings.Cut(f.seen, "/"); f.seen != "" && here[folder] {
+				h.d.QueryRow(`SELECT v.item_id FROM files f JOIN versions v ON v.id=f.version_id WHERE f.library_id=? AND f.rel_path=?`, h.libs[folder], rel).Scan(&id)
+			}
+			return id
+		}
+		items := map[string]bool{}
+		for _, f := range files {
+			if f.content == content {
+				items[item(f)] = true
+			}
+		}
+		for _, f := range files {
+			if id := item(f); id != "" && items[id] {
+				all = append(all, f.content)
+			}
+		}
+		return all
+	}
 	check := func() {
 		t.Helper()
 		touch = func(string) error { return nil }
@@ -272,8 +294,8 @@ func randomLife(t *testing.T, seed uint64) {
 			}
 			// (If one of them has a copy, that one is counted as watched
 			// with whatever is now in the place of the other.)
-			for _, x := range append(together(p), together(q)...) {
-				watched[files[x].content] = true
+			for _, c := range append(family(files[p].content), family(files[q].content)...) {
+				watched[c] = true
 			}
 			h.move(p, "x")
 			h.move(q, p)
