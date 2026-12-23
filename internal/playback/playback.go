@@ -254,7 +254,7 @@ func decide(m Media, c *Caps, w Want, l Limits, sub *Subtitle, mode SubtitleMode
 	// First, what keeps the film's own picture from being shown on this
 	// device at all. Each of these means the picture has to be converted.
 	// (A picture larger than the device says it plays smoothly is not one
-	// of them: it may stutter, which beats no film. See unsmooth.)
+	// of them: it may stutter, which beats no film. See Unsmooth.)
 	var picture []string
 	lacks := !c.Video[key]
 	if lacks {

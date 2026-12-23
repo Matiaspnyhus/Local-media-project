@@ -350,14 +350,14 @@ func blind(p Plan, sub *Subtitle, w Want) Plan {
 
 // advised converts a film that would play as it is (p) when there is
 // advice to: the device's own word that it does not play a picture this
-// large smoothly (see unsmooth), a lesson (the device had trouble showing
+// large smoothly (see Unsmooth), a lesson (the device had trouble showing
 // this kind of picture, the connection is too slow for the original, the
 // device shows HDR wrongly) or the viewer's wish for a lighter picture.
 // Advice is not law. Where this PC cannot follow it, the film plays as it
 // would have without it, which beats not playing.
 func advised(p Plan, other []string, m Media, a *Track, c *Caps, w Want, l Limits) Plan {
 	v := m.Video[0]
-	large := unsmooth(v, c) // converted gives that reason itself
+	large := Unsmooth(v, c) // converted gives that reason itself
 	var why []string
 	if troubled(l.Trouble, v) {
 		why = append(why, "Its picture is "+named(v)+", which this device has had trouble showing.")
@@ -383,9 +383,15 @@ func advised(p Plan, other []string, m Media, a *Track, c *Caps, w Want, l Limit
 	return p
 }
 
-// unsmooth says a device plays the format of a picture like v, but does not
+// Unsmooth says a device plays the format of a picture like v, but does not
 // say that it does so smoothly when the picture is this large.
-func unsmooth(v Track, c *Caps) bool {
+//
+// Sent as it is all the same, such a film may stutter. It may also not play
+// at all: the page passes on a single no for a size its browser does not
+// play smoothly and for one it does not play. So a film like this is sent
+// where there is nothing better to send, and whoever has another copy of it
+// asks here first.
+func Unsmooth(v Track, c *Caps) bool {
 	key := videoKey(v.Codec, v.BitDepth)
 	return sizeOf(v.Width, v.Height) == Size4K && c.Video[key] && !c.Tall[key]
 }
@@ -524,7 +530,7 @@ func converted(p Plan, why []string, m Media, a *Track, c *Caps, w Want, l Limit
 	if !keep && !c.Audio["aac"] {
 		return refuse(p, append(why, "This browser reports no sound format the sound could be converted to."))
 	}
-	if unsmooth(v, c) && !troubled(l.Trouble, v) { // a lesson says the same, and more
+	if Unsmooth(v, c) && !troubled(l.Trouble, v) { // a lesson says the same, and more
 		why = append([]string{"Its picture is " + sizeWord(v.Width, v.Height) + ", which this device does not say it plays smoothly."}, why...)
 	}
 	r := ladder[rung-1]

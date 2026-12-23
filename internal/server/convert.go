@@ -210,21 +210,33 @@ func (s *Server) askConverterSoon() {
 // lists ask.
 //
 // How fast this PC converts has not been measured yet, so the decision
-// starts from the safe settings (see playback.Limits.Speed). Turning HDR
-// into normal colour is not built yet either, so no ability to do it is
-// claimed, and the decision says plainly that an HDR film cannot be
-// converted here.
+// starts from the safe settings (see playback.Limits.Speed).
 func (s *Server) limits(u *User) playback.Limits {
 	if s.hls == nil {
 		return playback.Limits{NoConverter: true}
 	}
-	can, state := s.abilities()
-	l := playback.Limits{Convert: can.CanConvert(), Converter: state}
+	l := limitsOf(s.abilities())
 	if u != nil {
 		l.Busy = s.hls.Converting(u.SessionID)
 	}
 	return l
 }
+
+// limitsOf is what a converter that can do this much is good for in a
+// decision, state being why it can do nothing where it cannot.
+//
+// Turning HDR into normal colour is not built yet, so no ability to do it is
+// claimed, and the decision says plainly that an HDR film cannot be
+// converted here.
+func limitsOf(can hls.Abilities, state playback.ConverterState) playback.Limits {
+	return playback.Limits{Convert: can.CanConvert(), Converter: state}
+}
+
+// ableConverter can do everything a converter may be asked for. What would
+// be decided with it is the most that ffmpeg's answer can change while it
+// has not come (see version.undecided).
+var ableConverter = hls.Abilities{X264: true, Basics: true, NVENC: true, QSV: true, AMF: true,
+	Tonemapx: true, Zscale: true, Tonemap: true, Bwdif: true, Subtitles: true, Overlay: true}
 
 // planOf decides how one copy of a film reaches a device: by the rules of
 // package playback, and by whether the copy says how long it is (see
@@ -351,14 +363,18 @@ func sizeFor(f hls.PictureFacts, lines int) (w, h int) {
 
 // shownAs is how large the picture is that a device gets when this one is
 // converted as v says: the lines of the smallest frame that holds it, which
-// is what people call its size (480, 720 or 1080), and its pixels. Both are
+// is what people call its size (480p, 720p, 1080p), and its pixels. Both are
 // 0 where the library does not know how large the film's own picture is.
+//
+// The frames are those pictures are converted to, and those the old small
+// copies come in. A European DVD has 576 lines: called a 720p picture, it
+// was taken for as good as a 4K copy that arrives at 1280x720.
 func shownAs(t playback.Track, v playback.Video) (frame, pixels int) {
 	if t.Width <= 0 || t.Height <= 0 {
 		return 0, 0
 	}
 	w, h := t.Width*v.Height/t.Height, v.Height
-	for _, frame = range []int{480, 720, 1080} {
+	for _, frame = range []int{240, 288, 360, 480, 576, 720, 1080} {
 		if playback.Fits(w, h, frame) {
 			break
 		}

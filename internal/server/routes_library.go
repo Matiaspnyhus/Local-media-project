@@ -199,9 +199,14 @@ type version struct {
 	pixels int           // how large its picture is; 0 until the file has been inspected
 	frame  int           // where it is converted, the size it is shown at (see shownAs)
 	shown  int           // and how many pixels that is
-	// undecided says that the plan's no is only for now: the program has
-	// just started, and ffmpeg has not said yet whether it can convert
-	// pictures.
+	// rough says that the copy is sent with its own picture although the
+	// device does not say that it plays a picture that large smoothly (see
+	// playback.Unsmooth).
+	rough bool
+	// undecided says that the plan is only for now. The program has just
+	// started, ffmpeg has not said yet whether it can convert pictures, and
+	// if it can, this copy is converted. Of the copy to play it also says
+	// that the pick between the copies is only for now (see preferred).
 	undecided bool
 }
 
@@ -214,9 +219,20 @@ type version struct {
 // better than a 4K copy shown at 720p. Of two shown at the same size, it is
 // the one converted at the better setting, and at the same setting the one
 // with more picture in it; the smaller file picture is then less work.
+//
+// Of two that are sent against the device's own word on how large a picture
+// it plays smoothly, the smaller is the likelier to play.
 func (v *version) before(o *version) bool {
-	if a, b := effort(v.plan), effort(o.plan); a != b {
+	if a, b := v.effort(), o.effort(); a != b {
 		return a < b
+	}
+	if v.rough { // and so is o
+		if v.pixels != o.pixels {
+			return v.pixels < o.pixels
+		}
+		if a, b := work(v.plan.Method), work(o.plan.Method); a != b {
+			return a < b
+		}
 	}
 	if v.plan.Method == playback.Convert { // and so is o's
 		if v.frame != o.frame {
@@ -241,19 +257,32 @@ func (v *version) before(o *version) bool {
 	return v.rel < o.rel
 }
 
-// effort ranks the ways a copy can reach a device, cheapest first: as it
-// is, repackaged, with its sound converted, with its picture converted. A
-// copy that may or may not play (it has not been inspected, or the device
-// has not said what it plays) comes after every copy known to play and
-// before one known not to.
-func effort(p playback.Plan) int {
-	switch p.Playable {
-	case playback.No:
+// effort ranks what a copy costs a device and this PC, cheapest first. A
+// copy that plays without a word against it is ranked by the work it takes
+// to send.
+//
+// A copy whose picture is larger than the device says it plays smoothly
+// comes after all of those, however little work it is: it may stutter or
+// not play at all, and nothing on the screen would say that a better copy
+// lies beside it. A copy that may or may not play (it has not been
+// inspected, or the device has not said what it plays) comes after every
+// copy known to play and before one known not to.
+func (v *version) effort() int {
+	switch {
+	case v.plan.Playable == playback.No:
+		return 6
+	case v.plan.Playable == playback.Unknown:
 		return 5
-	case playback.Unknown:
+	case v.rough:
 		return 4
 	}
-	switch p.Method {
+	return work(v.plan.Method)
+}
+
+// work ranks the ways a copy can be sent by the work each is: as it is,
+// repackaged, with its sound converted, with its picture converted.
+func work(m playback.Method) int {
+	switch m {
 	case playback.Direct:
 		return 0
 	case playback.Remux:
@@ -267,12 +296,22 @@ func effort(p playback.Plan) int {
 // preferred is the copy to play, of the copies of one film or episode. The
 // lists and Play both ask here, so what a list says about a film is about
 // the very file Play then opens.
+//
+// While ffmpeg has not said what it can do, the pick may be only for now. A
+// copy that is converted a moment later is better than one sent against the
+// device's word, one that may not play and one that does not. So where the
+// pick is such a copy, and another waits for ffmpeg's answer, the pick
+// waits for it too.
 func preferred(copies []*version) *version {
-	best := copies[0]
-	for _, v := range copies[1:] {
+	best, waiting := copies[0], false
+	for _, v := range copies {
 		if v.before(best) {
 			best = v
 		}
+		waiting = waiting || v.undecided
+	}
+	if waiting && best.effort() > work(playback.Convert) {
+		best.undecided = true
 	}
 	return best
 }
@@ -343,14 +382,21 @@ func (s *Server) judge(u *User, copies []*version) error {
 	// What a film would need on this device with the PC otherwise idle: a
 	// list must not call a film unplayable because the PC happens to be
 	// converting for someone else at this moment.
-	caps, limits := s.playCaps(u), s.limits(nil)
+	caps, limits, want := s.playCaps(u), s.limits(nil), playback.Want{Audio: -1, Subtitle: -1}
 	for _, v := range copies {
 		m := media[v.fileID]
-		v.plan = planOf(*m, v.durationMs, caps, playback.Want{Audio: -1, Subtitle: -1}, limits)
-		if v.plan.Method == playback.Convert {
+		v.plan = planOf(*m, v.durationMs, caps, want, limits)
+		switch {
+		case v.plan.Method == playback.Convert:
 			v.frame, v.shown = shownAs(m.Video[0], v.plan.Video)
+		case v.plan.Playable == playback.Yes && len(m.Video) > 0:
+			v.rough = playback.Unsmooth(m.Video[0], caps)
 		}
-		v.undecided = v.plan.PCCannot && limits.Converter == playback.ConverterAsked
+		if limits.Converter == playback.ConverterAsked {
+			// A film that plays as it is, and one that no converter would
+			// help, do not wait for ffmpeg's answer: it changes nothing.
+			v.undecided = planOf(*m, v.durationMs, caps, want, limitsOf(ableConverter, "")).Method == playback.Convert
+		}
 	}
 	return nil
 }
@@ -489,7 +535,7 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 			v.Container = strings.TrimPrefix(strings.ToLower(filepath.Ext(c.rel)), ".")
 		}
 		v.Playable, v.Method, v.PCCannot = string(c.plan.Playable), string(c.plan.Method), c.plan.PCCannot
-		if c.undecided {
+		if c.undecided && c.plan.Playable == playback.No {
 			// The page keeps a list for a while. It must not go on calling
 			// a film unplayable that plays a moment from now.
 			v.Playable, v.PCCannot = string(playback.Unknown), false
