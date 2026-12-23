@@ -417,7 +417,11 @@ func (s *Server) guard(rt Route) http.HandlerFunc {
 				return
 			}
 		case Session, Owner:
-			u := s.userFromRequest(r)
+			u, err := s.userFromRequest(r)
+			if err != nil {
+				s.cannotSignIn(w, err)
+				return
+			}
 			if u == nil {
 				writeErr(w, http.StatusUnauthorized, "Please sign in.")
 				return
@@ -455,26 +459,31 @@ func currentUser(r *http.Request) *User {
 	return u
 }
 
-// userFromRequest says who is asking, by the sign-in cookie, or nil if
-// nobody is signed in. Being asked with a sign-in is a use of it.
-func (s *Server) userFromRequest(r *http.Request) *User {
+// userFromRequest says who is asking, by the sign-in cookie, or nil if that
+// is nobody who is signed in. Being asked with a sign-in is a use of it. An
+// error says that it cannot be found out: to be told to sign in would then
+// send people to look for the fault with themselves.
+func (s *Server) userFromRequest(r *http.Request) (*User, error) {
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
-		return nil
+		return nil, nil
 	}
 	var u User
 	var used int64
 	err = s.db.QueryRow(`SELECT u.id, u.name, u.role, s.id, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.revoked_at IS NULL`, auth.HashToken(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.SessionID, &used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if signInExpired(used) {
-		return nil
+		return nil, nil
 	}
 	u.SignInEnds = time.Unix(used, 0).Add(sessionLife).Unix()
 	s.noteUse(u.SessionID, used)
-	return &u
+	return &u, nil
 }
 
 // signInExpired reports whether a sign-in last used at used (in Unix

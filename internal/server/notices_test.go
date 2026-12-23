@@ -210,6 +210,80 @@ func TestTheOwnerIsToldHowMuchCouldStillBeRead(t *testing.T) {
 	is("What was watched after that is not remembered.", "")
 }
 
+// The part of the database that holds the sign-ins, or the accounts, is
+// damaged while the program runs. To be told to sign in, or that the
+// password is wrong, would send people to look for the fault with themselves:
+// what helps is to start the program again.
+func TestSignInsThatCannotBeRead(t *testing.T) {
+	for _, table := range []string{"sessions", "users"} {
+		t.Run(table, func(t *testing.T) {
+			e, c := showEnv(t)
+			e.s.tend() // makes the day's copy
+			data := e.s.dataDir
+			path := filepath.Join(data, db.FileName)
+			var page int64
+			e.s.db.QueryRow(`SELECT rootpage FROM sqlite_schema WHERE name=?`, table).Scan(&page)
+			e.s.Close()
+			e.s.db.Close()
+			well, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spoilt := append([]byte{}, well...)
+			copy(spoilt[(page-1)*4096:page*4096], make([]byte, 4096))
+			os.WriteFile(path, spoilt, 0o600)
+			start := func(d *sql.DB, err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { d.Close() })
+				if e.s, err = New(Config{DB: d, DataDir: data, Version: "test", Port: 8177}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { e.s.Close() })
+			}
+			start(sql.Open("sqlite", path)) // as if it had been running all along
+			e.s.setupDone.Store(true)
+
+			right := map[string]string{"name": "owner", "password": "a good password"}
+			for what, why := range map[string]string{
+				"the first screen":         e.says(500, "GET", "/api/home", c, nil),
+				"what the page asks first": e.says(500, "GET", "/api/state", c, nil),
+				"signing in":               e.says(500, "POST", "/api/login", nil, right),
+			} {
+				for _, part := range []string{"the accounts is damaged", "Close Local Media on the PC and start it again"} {
+					if !strings.Contains(why, part) {
+						t.Errorf("%s answers %q, which does not say %q", what, why, part)
+					}
+				}
+			}
+			if n := e.logged("could not look up who is signed in"); n != 1 {
+				t.Errorf("the log says it %d times", n)
+			}
+			// Nobody was wrong, so nobody is made to wait ten minutes.
+			for range 12 {
+				e.says(500, "POST", "/api/login", nil, right)
+			}
+
+			// And that is what helps.
+			e.s.Close()
+			e.s.db.Close()
+			start(db.Open(data))
+			e.must("the first screen", e.do("GET", "/api/home", remote, c, nil))
+			e.must("signing in", e.do("POST", "/api/login", remote, nil, right))
+			if n := e.notices(c)["copy"]; !strings.Contains(n.Text, "was damaged") {
+				t.Errorf("the owner is told %+v", n)
+			}
+			// Somebody who is not signed in is still told just that.
+			if why := e.says(401, "GET", "/api/home", &http.Cookie{Name: cookieName, Value: "nobody's"}, nil); why != "Please sign in." {
+				t.Errorf("without a sign-in: %q", why)
+			}
+			e.says(401, "POST", "/api/login", nil, map[string]string{"name": "nobody", "password": "a good password"})
+		})
+	}
+}
+
 // The database is damaged while the program runs. Viewers may notice nothing
 // for weeks, but there are no new copies from then on.
 func TestTheDaysCopyFindsTheDatabaseDamaged(t *testing.T) {

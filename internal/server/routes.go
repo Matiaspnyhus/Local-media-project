@@ -105,7 +105,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // reveals nothing beyond "set up or not" and the caller's own sign-in.
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"setupDone": s.setupDone.Load(), "version": s.version, "user": nil}
-	if u := s.userFromRequest(r); u != nil {
+	u, err := s.userFromRequest(r)
+	if err != nil {
+		s.cannotSignIn(w, err)
+		return
+	}
+	if u != nil {
 		s.renewCookie(w, r, u)
 		out["user"] = map[string]string{"name": u.Name, "role": u.Role}
 	}
@@ -197,7 +202,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	id, hash, err := s.personNamed(in.Name)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not sign in. Try again.")
+		s.cannotSignIn(w, err)
 		return
 	}
 	switch s.tryPassword(w, r, triesFrom(r), passwordTry{name: in.Name, whom: id, hash: hash, given: in.Password}) {
@@ -211,7 +216,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.startSession(w, r, id, hash); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not sign in. Try again.")
+		s.cannotSignIn(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
