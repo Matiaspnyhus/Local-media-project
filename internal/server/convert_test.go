@@ -482,7 +482,7 @@ func TestTheSettingsOfAConversion(t *testing.T) {
 		if tc.facts != nil {
 			f = tc.facts(f)
 		}
-		g, c, err := convertSpec(f, playback.Video{Rung: tc.rung})
+		g, c, err := convertSpec(f, ableConverter, playback.Video{Rung: tc.rung})
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -502,7 +502,7 @@ func TestTheSettingsOfAConversion(t *testing.T) {
 		"no size":              {hls.PictureFacts{EndMs: 60000, RateNum: 25, RateDen: 1}, 1},
 		"no length and no end": {hls.PictureFacts{RateNum: 25, RateDen: 1, Width: 1920, Height: 1080, SarNum: 1, SarDen: 1}, 1},
 	} {
-		if _, c, err := convertSpec(bad.f, playback.Video{Rung: bad.rung}); err == nil || c != nil {
+		if _, c, err := convertSpec(bad.f, ableConverter, playback.Video{Rung: bad.rung}); err == nil || c != nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -976,13 +976,13 @@ func TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		picture, about string
-		smooth         bool
+		smooth, waits  bool
 	}{
-		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false},
-		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true},
-		// Turning HDR into normal colour is not built yet. Once it is, this
-		// film waits like any other 4K film the device warned about.
-		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false},
+		{"a 1080p film", picture("h264", 8, 1920, 1080), "", false, false},
+		{"a 4K film on a device that plays 4K smoothly", picture("h264", 8, 3840, 2160), "", true, false},
+		// This one waits like any other 4K film the device warned about: most
+		// converters can turn HDR into normal colour.
+		{"a 4K HDR film on a device that does not", picture("hevc", 10, 3840, 2160), hdr, false, true},
 	} {
 		v := oneCopy(t, "mp4", tc.picture, tc.about)
 		pretendPictures(t, v.env)
@@ -991,7 +991,17 @@ func TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer(t *testing.T) {
 		if it := listed(t, v.env, v.c, v.film); it.Playable != "yes" || it.Method != "direct" {
 			t.Errorf("%s: the list, while ffmpeg has not answered: %s/%s %q", tc.name, it.Playable, it.Method, it.Reasons)
 		}
-		w, waited := v.playedWhileAsked(t, v.c, v.film, 30*time.Second, answer)
+		long := 30 * time.Second
+		if tc.waits {
+			long = 300 * time.Millisecond
+		}
+		w, waited := v.playedWhileAsked(t, v.c, v.film, long, answer)
+		if tc.waits {
+			if !waited {
+				t.Errorf("%s: Play did not wait for ffmpeg's answer: %s", tc.name, w.Body)
+			}
+			continue
+		}
 		var p convertedAnswer
 		decode(t, w, &p)
 		if waited || p.Plan.Playable != "yes" || p.Plan.Method != "direct" {
@@ -1509,8 +1519,8 @@ func oneCopy(t *testing.T, container, pictureRow, about string) versionsEnv {
 
 // A device's answer that it does not play 4K smoothly is advice: where this
 // PC can make a smaller picture, it does. It is not a refusal. The fault:
-// where this PC could not convert the film (it has no converter, or the film
-// is HDR, which is not converted yet), a film that played on the device in
+// where this PC could not convert the film (it has no converter, or one that
+// cannot turn HDR into normal colour), a film that played on the device in
 // the version before was refused.
 func TestNotPlaying4KSmoothlyIsAdvice(t *testing.T) {
 	notSmooth := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true},
@@ -1564,38 +1574,96 @@ func TestNotPlaying4KSmoothlyIsAdvice(t *testing.T) {
 	}
 }
 
-// An HDR film that a device cannot show as it is cannot be played there yet:
-// turning HDR into normal colour is not built, and a film converted without
-// it would come out grey and dim. The lists and Play both say so, and name
-// the PC.
-func TestAnHDRFilmThatNeedsConvertingIsRefusedForNow(t *testing.T) {
+// An HDR film that a device cannot show as it is has to be turned into normal
+// colour, and not every build of ffmpeg can do that. Converted without it, the
+// film would come out grey and dim. So where this PC's cannot, the lists and
+// Play both say so, and name the PC; where it can, the lists offer the film.
+func TestAnHDRFilmIsRefusedWhereTheConverterCannotMakeItNormal(t *testing.T) {
 	asked := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true, "dovi5": false},
 		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true, "hevc": true, "hevc10": true}, "pageFullscreen": true}
+	basic := hls.Abilities{X264: true, Basics: true}
+	zscale, tonemapx := basic, basic
+	zscale.Zscale, zscale.Tonemap, tonemapx.Tonemapx = true, true, true
 	for _, tc := range []struct {
 		name, about string
 		caps        map[string]any
 		why         string
+		needs       string // which of the converters above can do it
 	}{
-		{"HDR (PQ) on a device without 10-bit HEVC", `color_transfer='smpte2084'`, chromeLike, "This PC's converter cannot turn HDR into normal colour"},
-		{"HDR (HLG) on a device without 10-bit HEVC", `color_transfer='arib-std-b67'`, chromeLike, "This PC's converter cannot turn HDR into normal colour"},
-		{"Dolby Vision profile 5 on a device that does not show it", `side_data='dovi:5', codec_tag='hvc1'`, asked, "This PC's converter cannot turn Dolby Vision of this kind into normal colour"},
+		{"HDR (PQ) on a device without 10-bit HEVC", `color_transfer='smpte2084'`, chromeLike, "This PC's converter cannot turn HDR into normal colour", "either"},
+		{"HDR (HLG) on a device without 10-bit HEVC", `color_transfer='arib-std-b67'`, chromeLike, "This PC's converter cannot turn HDR into normal colour", "either"},
+		{"Dolby Vision profile 5 on a device that does not show it", `side_data='dovi:5', codec_tag='hvc1'`, asked, "This PC's converter cannot turn Dolby Vision of this kind into normal colour", "tonemapx"},
 	} {
 		v := oneCopy(t, "mp4", picture("hevc", 10, 1920, 1080), tc.about)
 		pretendPictures(t, v.env)
 		v.do("POST", "/api/capabilities", remote, v.c, tc.caps)
-		it := listed(t, v.env, v.c, v.film)
-		if it.Playable != "no" || it.Method != "none" || !it.PCCannot || !strings.Contains(strings.Join(it.Reasons, " "), tc.why) {
-			t.Errorf("%s: the list says %s/%s (the PC cannot: %v) %q", tc.name, it.Playable, it.Method, it.PCCannot, it.Reasons)
+		for with, can := range map[string]hls.Abilities{"none of it": basic, "zscale": zscale, "tonemapx": tonemapx} {
+			cv := v.s.helpers.convert
+			cv.mu.Lock()
+			cv.can = can
+			cv.mu.Unlock()
+			it := listed(t, v.env, v.c, v.film)
+			if with == "tonemapx" || with == "zscale" && tc.needs == "either" {
+				if it.Playable != "yes" || it.Method != "convert" || it.PCCannot {
+					t.Errorf("%s, with %s: the list says %s/%s (the PC cannot: %v) %q", tc.name, with, it.Playable, it.Method, it.PCCannot, it.Reasons)
+				}
+				continue // there is nothing to convert with here
+			}
+			if it.Playable != "no" || it.Method != "none" || !it.PCCannot || !strings.Contains(strings.Join(it.Reasons, " "), tc.why) {
+				t.Errorf("%s, with %s: the list says %s/%s (the PC cannot: %v) %q", tc.name, with, it.Playable, it.Method, it.PCCannot, it.Reasons)
+			}
+			var p convertedAnswer
+			w := v.do("POST", "/api/items/"+v.film+"/play", remote, v.c, nil)
+			decode(t, w, &p)
+			if p.Plan.Playable != "no" || p.Plan.Method != "none" || !p.Plan.PCCannot || p.HLS != "" || !strings.Contains(strings.Join(p.Plan.Reasons, " "), tc.why) {
+				t.Errorf("%s, with %s: Play says %s", tc.name, with, w.Body)
+			}
+			if n := v.s.hls.Sessions(); n != 0 {
+				t.Errorf("%s, with %s: %d conversions were opened", tc.name, with, n)
+			}
+		}
+	}
+}
+
+// An HDR film on a device that cannot show it arrives in normal colour, and
+// says so of itself, and the answer to Play says what is lost by it. That goes
+// by the film itself: some films say that they are HDR only where the library
+// does not look, which is played here by having the library forget it.
+func TestAnHDRFilmArrivesInNormalColour(t *testing.T) {
+	e := newConvertEnv(t)
+	can, _ := e.s.abilities()
+	if !can.ToneMaps() {
+		if os.Getenv("LM_REQUIRE_FFMPEG") != "" {
+			t.Fatal("this ffmpeg cannot turn HDR into normal colour, and LM_REQUIRE_FFMPEG says it must")
+		}
+		t.Skip("this ffmpeg cannot turn HDR into normal colour")
+	}
+	made(t, "make an HDR film", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=7", "-f", "lavfi", "-i", "sine=frequency=440:duration=7",
+		"-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv",
+		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=48:hdr10=1:repeat-headers=1:max-cll=1000,400",
+		"-c:a", "aac", filepath.Join(e.media, "Bright Film (2019).mkv"))
+	c := e.setup()
+	settled(t, e)
+	film := e.firstItem(c, "Bright Film")
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	if it := listed(t, e, c, film); it.Playable != "yes" || it.Method != "convert" || it.PCCannot {
+		t.Errorf("the list says %s/%s (the PC cannot: %v) %q", it.Playable, it.Method, it.PCCannot, it.Reasons)
+	}
+	for _, known := range []string{"smpte2084", ""} {
+		if _, err := e.s.db.Exec(`UPDATE streams SET color_transfer=?, side_data='' WHERE kind='video' AND codec='hevc'`, known); err != nil {
+			t.Fatal(err)
 		}
 		var p convertedAnswer
-		w := v.do("POST", "/api/items/"+v.film+"/play", remote, v.c, nil)
+		w := e.do("POST", "/api/items/"+film+"/play", remote, c, nil)
 		decode(t, w, &p)
-		if p.Plan.Playable != "no" || p.Plan.Method != "none" || !p.Plan.PCCannot || p.HLS != "" || !strings.Contains(strings.Join(p.Plan.Reasons, " "), tc.why) {
-			t.Errorf("%s: Play says %s", tc.name, w.Body)
+		if p.Plan.Playable != "yes" || p.Plan.Method != "convert" || !p.Plan.Video.HDRToSDR || !strings.Contains(strings.Join(p.Plan.Lost, " "), "HDR shown as normal colour.") {
+			t.Fatalf("the library having noted %q, Play says %s", known, w.Body)
 		}
-		if n := v.s.hls.Sessions(); n != 0 {
-			t.Errorf("%s: %d conversions were opened", tc.name, n)
+		got := described(t, streamOf(t, e, p.URL, "seg-0.m4s"), "codec_name,pix_fmt,color_range,color_space,color_transfer,color_primaries")
+		if len(got) != 2 || got[0] != "h264,yuv420p,tv,bt709,bt709,bt709" {
+			t.Errorf("the stream holds %q, want an ordinary picture in normal colour", got)
 		}
+		e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
 	}
 }
 

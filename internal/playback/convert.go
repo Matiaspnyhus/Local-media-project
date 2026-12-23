@@ -3,6 +3,8 @@ package playback
 import (
 	"math"
 	"strconv"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 )
 
 // This file holds what converting the picture adds to the decision: what
@@ -724,12 +726,10 @@ func Fits(width, height, lines int) bool {
 // number of them, and some files say 1088 where they mean 1080. Shaving
 // those lines off would cost the whole picture its sharpness for nothing.
 func fits(width, height, lines int) bool {
-	width, height, _ = lying(width, height)
-	tall := lines
-	if lines == 1080 {
-		tall = 1088
+	if width <= 0 { // not read
+		return height <= lines
 	}
-	return height <= tall && width <= wide(lines)
+	return hls.Fits(width, height, 1, 1, lines)
 }
 
 // fit is the size a picture has once it is made to fit the frame that is
@@ -740,20 +740,10 @@ func fit(width, height, lines int) (int, int) {
 	if height <= 0 {
 		return 0, lines
 	}
-	w, h, upright := lying(width, height)
-	switch {
-	case fits(w, h, lines):
-		w, h = w&^1, h&^1
-	case w*9 <= h*16:
-		// No wider than the frame's shape: the height decides.
-		w, h = (w*lines/h)&^1, lines
-	default:
-		w, h = wide(lines), (h*wide(lines)/w)&^1
+	if width <= 0 { // not read
+		return 0, min(height, lines)
 	}
-	if upright {
-		return h, w
-	}
-	return w, h
+	return hls.Fit(width, height, 1, 1, lines)
 }
 
 // sizeOf sorts a picture by the smallest frame it fits; "" for unknown.

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -175,12 +174,9 @@ func (s *Server) limits(u *User) playback.Limits {
 
 // withConverter fills in what a converter that can do this much is good for
 // in a decision, state being why it can do nothing where it cannot.
-//
-// Turning HDR into normal colour is not built yet, so no ability to do it is
-// claimed, and the decision says plainly that an HDR film cannot be
-// converted here.
 func withConverter(l playback.Limits, can hls.Abilities, state playback.ConverterState) playback.Limits {
 	l.Convert, l.Converter = can.CanConvert(), state
+	l.ToneMap, l.DoViTone = can.ToneMaps(), can.ToneMapsDolbyVision()
 	return l
 }
 
@@ -211,20 +207,6 @@ func planOf(m playback.Media, durationMs int64, c *playback.Caps, w playback.Wan
 	return withLength(p, durationMs)
 }
 
-// sizeFor is how large a film's picture is made at a setting whose frame is
-// lines high. A picture that is no larger than that frame by the decision's
-// own rule keeps its size, since that is what the viewer has been told:
-// 1920x1088, say, which is how some files store 1080p, and which fitted by
-// its height came out as 1906x1080. Only a larger picture has to be fitted,
-// and how that is done is the converter's to say.
-func sizeFor(f hls.PictureFacts, lines int) (w, h int) {
-	// First as large as it is shown: the right way up, with square pixels.
-	if w, h = f.Size(1 << 20); playback.Fits(w, h, lines) {
-		return w, h
-	}
-	return f.Size(lines)
-}
-
 // shownAs is how large the picture is that a device gets when this one is
 // converted as v says: the lines of the smallest frame that holds it, which
 // is what people call its size (480p, 720p, 1080p), and its pixels. Both are
@@ -249,39 +231,19 @@ func shownAs(t playback.Track, v playback.Video) (frame, pixels int) {
 // convertSpec works out how one film's picture is converted for one play:
 // where it is cut, and the size and quality of the rung the decision
 // picked.
-func convertSpec(f hls.PictureFacts, v playback.Video) (hls.Grid, *hls.Convert, error) {
+func convertSpec(f hls.PictureFacts, can hls.Abilities, v playback.Video) (hls.Grid, *hls.Convert, error) {
 	if v.Rung < 1 || v.Rung > playback.NumRungs {
 		return hls.Grid{}, nil, fmt.Errorf("the decision names setting %d, and there are %d", v.Rung, playback.NumRungs)
 	}
 	rung := playback.Ladder()[v.Rung-1]
-	if rung.HalveFast && f.RateNum > 30*f.RateDen {
-		// Every second picture is left out: the converted picture runs at
-		// half the film's rate, and is cut by that rate's clock.
-		if f.RateNum%2 == 0 {
-			f.RateNum /= 2 // 50 becomes 25, 60000/1001 becomes 30000/1001
-		} else {
-			f.RateDen *= 2
-		}
+	preset, err := hls.ParsePreset(rung.Preset)
+	if err != nil {
+		return hls.Grid{}, nil, err
 	}
-	g, c := f.Lattice()
-	if !g.Valid() {
-		return hls.Grid{}, nil, errors.New("the film does not say enough about its picture's timing to be cut into chunks")
+	g, c, err := hls.Prepare(f, can, hls.Setting{Lines: rung.Height, Preset: preset, MaxRateK: rung.MaxRate / 1000, HalveFast: rung.HalveFast})
+	if err != nil {
+		return hls.Grid{}, nil, err
 	}
-	c.W, c.H = sizeFor(f, rung.Height)
-	if c.W < 2 || c.H < 2 {
-		return hls.Grid{}, nil, fmt.Errorf("the film gives its picture's size as %d by %d", f.Width, f.Height)
-	}
-	switch rung.Preset {
-	case "veryfast":
-		c.Preset = hls.VeryFast
-	case "superfast":
-		c.Preset = hls.SuperFast
-	case "ultrafast":
-		c.Preset = hls.UltraFast
-	default:
-		return hls.Grid{}, nil, fmt.Errorf("the decision names an effort %q that the converter does not know", rung.Preset)
-	}
-	c.MaxRateK = rung.MaxRate / 1000
 	return g, &c, nil
 }
 
@@ -304,6 +266,24 @@ func transferOf(colorTransfer string) string {
 		return playback.HLG
 	}
 	return playback.SDR
+}
+
+// lightOf says in the decision's words how the converter takes a film's
+// picture to store brightness and colour, which it has found out by looking
+// at the film itself: some films say that they are HDR only where the library
+// does not look. Colours that only Dolby Vision's own notes explain are called
+// profile 5, whichever profile it is, since that is how the decision knows a
+// film that has them.
+func lightOf(f hls.PictureFacts) (transfer string, dovi int) {
+	switch f.Colour().Light {
+	case hls.PQ:
+		return playback.PQ, f.DoVi
+	case hls.HLG:
+		return playback.HLG, f.DoVi
+	case hls.DolbyVision:
+		return playback.SDR, 5
+	}
+	return playback.SDR, f.DoVi
 }
 
 // doviOf reads a picture's Dolby Vision profile from what the inspector

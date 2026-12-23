@@ -565,10 +565,13 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			// truer of the two. The decision is made again with that one,
 			// so that what it says is lost is what the converter leaves out.
 			ft.media.Video[0].FrameRate = float64(facts.RateNum) / float64(facts.RateDen)
+			// The same goes for HDR (see lightOf).
+			ft.media.Video[0].Transfer, ft.media.Video[0].DoVi = lightOf(facts)
 			plan = planOf(ft.media, durationMs, caps, want, limits)
 		}
 		if err == nil && plan.Method == playback.Convert {
-			grid, convert, err = convertSpec(facts, plan.Video)
+			can, _ := s.abilities()
+			grid, convert, err = convertSpec(facts, can, plan.Video)
 		}
 		if err != nil {
 			if r.Context().Err() != nil || s.notInTime(w, now, err) {

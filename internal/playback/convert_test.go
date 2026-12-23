@@ -724,7 +724,7 @@ func TestWhereAnUnmeasuredPCStarts(t *testing.T) {
 		{"1080p HLG", 1920, 1080, HLG, 3, 720},
 		{"4K", 3840, 2160, SDR, 3, 720},
 		{"4K HDR", 3840, 2160, PQ, 3, 720},
-		{"a wide 4K film", 3840, 1600, PQ, 3, 532},
+		{"a wide 4K film", 3840, 1600, PQ, 3, 534},
 		{"a phone video held upright: 1080p, not 4K, and not shrunk", 1080, 1920, SDR, 1, 1920},
 		{"a 4K phone video held upright", 2160, 3840, SDR, 3, 1280},
 	} {
@@ -778,17 +778,18 @@ func TestPictureSizes(t *testing.T) {
 		{1280, 720, 1080, 1280, 720}, // never enlarged
 		{3840, 2160, 1080, 1920, 1080},
 		{3840, 2160, 720, 1280, 720},
-		{3840, 2160, 480, 852, 480},
+		{3840, 2160, 480, 854, 480},
 		{3840, 1600, 1080, 1920, 800}, // wider than 16:9: the width decides
 		{1920, 800, 1080, 1920, 800},
-		{1920, 800, 720, 1280, 532},
+		{1920, 800, 720, 1280, 534},
 		{1920, 700, 720, 1280, 466},    // few enough lines, still too wide
 		{1440, 1080, 720, 960, 720},    // narrower: the height decides
 		{1920, 1088, 1080, 1920, 1088}, // 1080p, as some files store it: left alone
 		{1440, 1088, 1080, 1440, 1088},
 		{1920, 1088, 720, 1270, 720},
-		{1920, 1090, 1080, 1902, 1080},
-		{1922, 1088, 1080, 1906, 1080}, // wider than the frame: made smaller after all
+		{1920, 1090, 1080, 1920, 1090}, // and so is one a few lines larger (see hls.Fit)
+		{1922, 1088, 1080, 1922, 1088},
+		{1920, 1096, 1080, 1892, 1080}, // but not one of more than a few
 		{854, 480, 480, 854, 480},
 		{0, 2160, 1080, 0, 1080}, // width not read
 		{0, 480, 1080, 0, 480},
@@ -860,7 +861,8 @@ func TestASmallerPictureIsSaidToBeSmaller(t *testing.T) {
 	}{
 		{"1080p as some files store it", 1920, 1088, 1088, ""},
 		{"the same held upright", 1088, 1920, 1920, ""},
-		{"two lines more: too many for 1080p", 1920, 1090, 720, "1920x1090 picture shown as 720p."},
+		{"two lines more", 1920, 1090, 1090, ""},
+		{"eight lines more: too many for 1080p", 1920, 1096, 720, "1920x1096 picture shown as 720p."},
 		{"4K", 3840, 2160, 720, "4K picture shown as 720p."},
 	} {
 		if p, said := sentence(c.width, c.height, able); p.Method != Convert || p.Video.Height != c.lines || said != c.said {
@@ -868,7 +870,8 @@ func TestASmallerPictureIsSaidToBeSmaller(t *testing.T) {
 		}
 	}
 	for width := 0; width <= 4096; width += 64 {
-		for height := 8; height <= 2400; height += 8 {
+		// (Of a strip of fewer lines than this, the width alone can get smaller.)
+		for height := 40; height <= 2400; height += 8 {
 			// Every rung in turn: the one a step after trouble asks for.
 			for lower := 1; lower <= NumRungs; lower++ {
 				l := fast
