@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,35 @@ func TestWhatFfprobeLists(t *testing.T) {
 	}
 	if _, ok := readTimes([]byte("N/A\n")); ok {
 		t.Error("a film without times was read")
+	}
+}
+
+// What a film says of itself, as both versions of ffprobe write it. What it does
+// not say is left out.
+func TestReadMarks(t *testing.T) {
+	const colours = `"color_range": "tv", "color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709"`
+	all := Look{Format: "yuv420p", Width: 1920, Height: 1080, Shape: "1:1", Range: "tv", Space: "bt709", Transfer: "bt709", Primaries: "bt709"}
+	bare := Look{Format: "yuv420p", Width: 1920, Height: 1080}
+	for name, c := range map[string]struct {
+		out  string
+		want *Marks
+	}{
+		"8.1.3": {`{ "frames": [ { "width": 1920, "height": 1080, "pix_fmt": "yuv420p", "sample_aspect_ratio": "1:1", ` + colours + `, "side_data_list": [ { } ] } ], "programs": [ ], "stream_groups": [ ],
+			"streams": [ { "profile": "High", "width": 1920, "height": 1080, "has_b_frames": 0, "sample_aspect_ratio": "1:1", "pix_fmt": "yuv420p", "level": 40, ` + colours + ` } ]}`,
+			&Marks{Profile: "High", Level: 40, File: all, Frame: all}},
+		"6.1.1, and only the file says something": {`{ "frames": [ { "width": 1920, "height": 1080, "pix_fmt": "yuv420p", "side_data_list": [ { } ] } ], "programs": [ ],
+			"streams": [ { "profile": "High 10", "width": 1920, "height": 1080, "has_b_frames": 2, "sample_aspect_ratio": "1:1", "pix_fmt": "yuv420p", "level": 62, ` + colours + ` } ]}`,
+			&Marks{Profile: "High 10", Level: 62, Reordered: 2, File: all, Frame: bare}},
+		"something that is not its own word": {`{"frames": [{"width": 1920, "height": 1080, "pix_fmt": "yuv420p"}], "streams": [{"profile": "<of Ingeborg>", "width": 1920, "height": 1080, "pix_fmt": "yuv420p"}]}`,
+			&Marks{Profile: "other", File: bare, Frame: bare}},
+		"no frame":   {`{"frames": [], "streams": [{"profile": "High"}]}`, nil},
+		"no picture": {`{"frames": [{"width": 1920}], "streams": []}`, nil},
+		"nothing":    {``, nil},
+		"half of it": {`{"frames": [{"width": 1920`, nil},
+	} {
+		if got := readMarks([]byte(c.out)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, and it should be %+v", name, got, c.want)
+		}
 	}
 }
 
@@ -230,23 +260,69 @@ func TestSpeedOver(t *testing.T) {
 	var all []arrival
 	for n := range int64(1000) {
 		at := 500 + math.Ceil(float64(n)*rateDen/rateNum*1000/6/10)*10
-		all = append(all, arrival{n, at})
+		all = append(all, arrival{frame: n, atMs: at})
 	}
 	v := speedOver(all, 1500, 5500)
 	if v == nil || math.Abs(*v-6) > 0.05 {
 		t.Errorf("%v", v)
 	}
 	// The beginning of a run is slower and is not to be counted.
-	slow := []arrival{{0, 0}, {1, 900}}
+	slow := []arrival{{frame: 0}, {frame: 1, atMs: 900}}
 	for n, a := range all {
-		slow = append(slow, arrival{int64(n) + 2, a.atMs + 900})
+		slow = append(slow, arrival{frame: int64(n) + 2, atMs: a.atMs + 900})
 	}
 	if v := speedOver(slow, 2400, 6400); v == nil || math.Abs(*v-6) > 0.05 {
 		t.Errorf("%v with a slow beginning", v)
 	}
-	for name, few := range map[string][]arrival{"nothing": nil, "one line": all[300:301], "one batch": {{1, 2000}, {2, 2000}, {3, 2000}}, "too early": all[:50]} {
+	for name, few := range map[string][]arrival{"nothing": nil, "one line": all[300:301], "one batch": {{1, 2000, true}, {2, 2000, false}, {3, 2000, false}}, "too early": all[:50]} {
 		if v := speedOver(few, 1500, 5500); v != nil {
 			t.Errorf("%s: %v", name, *v)
 		}
+	}
+}
+
+// Where a speed is measured, a key frame was asked for at every third second:
+// at the frames 0, 72, 144, 216, 288, 360 and so on, which is the first at or
+// after that second.
+func TestSpeedKeys(t *testing.T) {
+	run := func(frames int64, keys ...int64) (all []arrival) {
+		for n := range frames {
+			all = append(all, arrival{frame: n, atMs: float64(n), key: slices.Contains(keys, n)})
+		}
+		return all
+	}
+	for name, c := range map[string]struct {
+		all            []arrival
+		missing, extra []int64
+	}{
+		"as it should be":      {run(300, 0, 72, 144, 216, 288), nil, nil},
+		"one of its own":       {run(300, 0, 72, 144, 216, 250, 288), nil, []int64{filmMs(250)}},
+		"one missing":          {run(300, 0, 72, 216, 288), []int64{filmMs(144)}, nil},
+		"one frame too late":   {run(300, 0, 72, 145, 216, 288), []int64{filmMs(144)}, []int64{filmMs(145)}},
+		"a frame is not there": {slices.Delete(run(300, 0, 72, 144, 216, 288), 144, 145), []int64{filmMs(144)}, nil},
+		"cut off before one":   {run(72, 0), nil, nil},
+		"nothing":              {nil, nil, nil},
+	} {
+		if missing, extra := speedKeys(c.all); !slices.Equal(missing, c.missing) || !slices.Equal(extra, c.extra) {
+			t.Errorf("%s: missing %v, extra %v", name, missing, extra)
+		}
+	}
+	// It is the same as what ffmpeg was told: the first frame whose time has come.
+	for k := range int64(600) {
+		n := int64(0)
+		for n = k * keyEvery * rateNum / rateDen; n*rateDen < k*keyEvery*rateNum; n++ {
+		}
+		all := []arrival{{frame: n, key: true}}
+		if _, extra := speedKeys(all); len(extra) != 0 {
+			t.Fatalf("the key frame of second %d, number %d, is one too many", k*keyEvery, n)
+		}
+	}
+	// A card that makes every frame a key frame does not fill the report.
+	every := run(5000)
+	for i := range every {
+		every[i].key = true
+	}
+	if missing, extra := speedKeys(every); len(missing) != 0 || len(extra) != mostKeys {
+		t.Errorf("%d missing, %d extra", len(missing), len(extra))
 	}
 }

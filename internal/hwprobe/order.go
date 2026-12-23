@@ -1,7 +1,6 @@
 package hwprobe
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -118,26 +117,38 @@ type step struct {
 
 // order is the table of 3.5, without its first step (see test.look).
 func order(films map[string]*film) []step {
-	sdr, hdr, hlg, gaps := films["sdr"], films["hdr"], films["hlg"], films["gaps"]
+	sdr, hdr, hlg, far, gaps := films["sdr"], films["hdr"], films["hlg"], films["far"], films["gaps"]
 	forNvidia := func(tasks ...task) []task {
 		for i := range tasks {
 			tasks[i].serves = []string{nvidia}
 		}
 		return tasks
 	}
+	// The path that is most likely to be used is measured before the others, and
+	// so has what the PC gives while it is still cool, and is measured at all if a
+	// film is started meanwhile.
 	speeds := func(paths ...string) (all []task) {
 		for _, p := range paths {
-			all = append(all, speedTask(p, sdr, "speed", way{}), speedTask(p, hdr, "speed", way{}))
+			all = append(all, speedTask(p, sdr, "speed", way{}))
+			if p == software {
+				all = append(all, fullSpeedTask(sdr))
+			}
+			all = append(all, speedTask(p, hdr, "speed", way{}))
 		}
 		return all
 	}
 	// Other ways of saying how many bits the picture may take, each compared
-	// with the film it was made from.
-	most := sdr.maxK
+	// with the film it was made from. The noise in the test film is so costly that
+	// everything with a ceiling comes out at the ceiling, however good it was asked
+	// to be. So where the question is which number stands for which quality there is
+	// none, for the cards and for the processor alike.
 	bits := func(path, name, words string) task {
 		k := wholeTask(path, sdr, name, way{bits: words}, false)
 		alone := k.do
 		k.do = func(t *test) { alone(t); t.likeSource(k.runs[0].id) }
+		if path == software {
+			k.serves = []string{nvidia, intel}
+		}
 		return k
 	}
 	var decoding, long []task
@@ -146,7 +157,7 @@ func order(films map[string]*film) []step {
 			decoding = append(decoding, decodeTask(v, s))
 		}
 	}
-	for _, p := range []string{software, nvidiaEncode, nvidiaFull, intelEncode, intelFull} {
+	for _, p := range []string{nvidiaFull, software, nvidiaEncode, intelFull, intelEncode} {
 		long = append(long, longTask(p, hdr))
 	}
 	return []step{
@@ -154,7 +165,7 @@ func order(films map[string]*film) []step {
 		{stageNvidiaOrdinary, slices.Concat(group(nvidiaEncode, sdr), group(nvidiaFull, sdr))},
 		{stageProcessorHDR, slices.Concat(filmTask(hdr), group(software, hdr))},
 		{stageNvidiaHDR, group(nvidiaFull, hdr)},
-		{stageSpeeds, speeds(software, nvidiaEncode, nvidiaFull)},
+		{stageSpeeds, speeds(nvidiaFull, software, nvidiaEncode)},
 		{stageNvidiaCloser, slices.Concat(
 			// Is the header the same in a second run?
 			[]task{wholeTask(nvidiaEncode, sdr, "again", way{}, false),
@@ -162,19 +173,25 @@ func order(films map[string]*film) []step {
 				// not, there is one too many here, 146 frames in.
 				wholeTask(nvidiaEncode, sdr, "count", way{keys: twoChunks}, false),
 				pairTask(nvidiaFull, hdr)},
+			forNvidia(slices.Concat(filmTask(far), group(software, far))...),
+			dropping(group(nvidiaFull, far), far.file, fileOf(software+"/far/whole")),
 			forNvidia(slices.Concat(filmTask(gaps), group(software, gaps))...),
-			dropping(group(nvidiaFull, gaps), gaps.file, fileOf(software+"/gaps/whole")))},
-		{stageIntel, slices.Concat(group(intelEncode, sdr), group(intelFull, sdr), group(intelFull, hdr), speeds(intelEncode, intelFull))},
+			dropping(group(nvidiaEncode, gaps), gaps.file, fileOf(software+"/gaps/whole")))},
+		{stageIntel, slices.Concat(group(intelEncode, sdr), group(intelFull, sdr), group(intelFull, hdr), speeds(intelFull, intelEncode))},
 		{stageOthers, slices.Concat(
 			[]task{wholeTask(nvidiaFull, hdr, "download", way{inMemory: true}, true),
 				speedTask(nvidiaFull, hdr, "download-speed", way{inMemory: true}),
 				wholeTask(nvidiaEncode, sdr, "fast", way{fast: true}, true),
 				speedTask(nvidiaEncode, sdr, "fast-speed", way{fast: true})},
 			decoding,
-			[]task{bits(nvidiaEncode, "cq20", fmt.Sprintf("-cq 20 -maxrate %dk", most)),
-				bits(nvidiaEncode, "cq26", fmt.Sprintf("-cq 26 -maxrate %dk", most)),
-				bits(nvidiaEncode, "target", fmt.Sprintf("-b:v %dk -maxrate %dk -bufsize %dk", most*3/5, most, 2*most)),
+			[]task{bits(software, "crf22", "-crf 22"),
+				bits(nvidiaEncode, "cq20", "-cq 20"),
+				bits(nvidiaEncode, "cq23", "-cq 23"),
+				bits(nvidiaEncode, "cq26", "-cq 26"),
 				bits(intelEncode, "quality", "-global_quality 23"),
+				// These two are held to the ceiling, by other words than the usual ones.
+				bits(nvidiaEncode, "target", target(sdr.maxK)),
+				bits(intelEncode, "quality-ceiling", target(sdr.maxK)+" -global_quality 23"),
 				sourceTask(nvidiaEncode, sdr), sourceTask(intelEncode, sdr), sourceTask(nvidiaFull, hdr)},
 			forNvidia(slices.Concat(filmTask(hlg), group(software, hlg))...),
 			dropping(group(nvidiaFull, hlg), hlg.file, fileOf(software+"/hlg/whole")))},
@@ -266,6 +283,20 @@ func speedTask(path string, f *film, name string, w way) task {
 	return needing(r, func(t *test) { t.speed(r) })
 }
 
+// fullSpeedTask is the processor's speed once more, with Windows asked not to
+// hold ffmpeg back. If it is much faster than the run before it, the program has
+// been converting on the small cores of the processor all along.
+func fullSpeedTask(f *film) task {
+	k := speedTask(software, f, "full-speed", way{fullSpeed: true})
+	k.unless = func(t *test) string {
+		if t.b.system != "windows" {
+			return onlyWindows
+		}
+		return ""
+	}
+	return k
+}
+
 // longTask is a speed run long enough to show whether a warm laptop gets
 // slower. It is only made for a path that has come through everything else.
 func longTask(path string, f *film) task {
@@ -335,7 +366,7 @@ func everyRun(films map[string]*film) []run {
 // everyCommand is every command the package can give, in no order that matters.
 func everyCommand() [][]string {
 	films := usualFilms()
-	all := [][]string{askVersion, askHwaccels, askDevices, askEncoders, askFilters, askNvidiaSmi, timesWords("x"), packetWords("x")}
+	all := [][]string{askVersion, askHwaccels, askDevices, askEncoders, askFilters, askNvidiaSmi, timesWords("x"), packetWords("x"), marksWords("x")}
 	for _, r := range everyRun(films) {
 		all = append(all, r.words(0))
 	}
@@ -348,5 +379,5 @@ func everyCommand() [][]string {
 	for _, s := range samples {
 		all = append(all, makeWords(s.source(), s.encode, s.file()))
 	}
-	return append(all, samePictureWords("x", "y"))
+	return append(all, samePictureWords("x", "y"), stillWords("x", "y", 6000))
 }
