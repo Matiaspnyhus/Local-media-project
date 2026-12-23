@@ -319,9 +319,7 @@ func mend(dataDir, path string, now time.Time) (*Note, error) {
 	}
 	if copied == nil {
 		if found == damaged {
-			// What can still be read of it is better than nothing, and
-			// the owner hears of it.
-			return &Note{Why: "damaged", At: now.Unix()}, nil
+			return withoutCopy(path, finished, now)
 		}
 		return nil, nil // a new start, as on the first day
 	}
@@ -341,14 +339,55 @@ func mend(dataDir, path string, now time.Time) (*Note, error) {
 	return note, note.takePlace(finished, path)
 }
 
-// makeReady turns a copy into the file that is to be the database.
+// withoutCopy is for a damaged database of which there is no copy. What can
+// still be read of it is better than nothing, and the owner hears of it.
+//
+// It stays in use if it can. But if this version has to change it first, it
+// cannot: a damaged database can be read in part, not changed. (It is the
+// first start after an update then, and the version before did not mind, or
+// nobody had missed anything.) So a new one takes its place, with the
+// accounts, the folders and what was watched from the old one. The next
+// look at the folders brings the films back.
+func withoutCopy(path, finished string, now time.Time) (*Note, error) {
+	note := &Note{Why: "damaged", At: now.Unix()}
+	if one(path, `PRAGMA user_version`) >= int64(SchemaVersion()) {
+		return note, nil
+	}
+	note.Aside = note.aside()
+	if note.makeReady("", path, finished, now) == nil && one(finished, `SELECT count(*) FROM users WHERE role='owner'`) > 0 {
+		return note, note.takePlace(finished, path)
+	}
+	os.Remove(finished) // nothing came of it, and Open says what is the matter
+	note.Aside, note.Since = "", ""
+	return note, nil
+}
+
+// one asks a database file for a single number. It is -1 if there is no
+// answer.
+func one(path, query string) int64 {
+	d, err := once(path, "mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return -1
+	}
+	defer d.Close()
+	var n int64
+	if err := d.QueryRow(query).Scan(&n); err != nil {
+		return -1
+	}
+	return n
+}
+
+// makeReady turns a copy into the file that is to be the database. Without
+// one (from is "") it begins with nothing.
 func (n *Note) makeReady(from, path, finished string, now time.Time) error {
 	making := path + ".restoring"
-	for _, end := range []string{"-wal", "-shm", "-journal"} {
+	for _, end := range []string{"", "-wal", "-shm", "-journal"} {
 		os.Remove(making + end) // left by a start that ended half-way
 	}
-	if err := copyFile(from, making); err != nil {
-		return err
+	if from != "" {
+		if err := copyFile(from, making); err != nil {
+			return err
+		}
 	}
 	// (What SQLite needs to take a change back is kept in memory: this file
 	// is of no use anyway if the program ends now.)
