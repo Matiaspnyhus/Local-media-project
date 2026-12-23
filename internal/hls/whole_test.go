@@ -32,6 +32,7 @@ func toEncoder(t *testing.T, ffmpeg string, spec Spec) []byte {
 // whichever half that is and wherever in the film it starts.
 func TestHalfPicturesBecomeWholeOnes(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
 	// Four seconds in which everything moves: as fifty pictures a second,
 	// which television makes its frames of, and every second one of those,
 	// which is what is to come out.
@@ -110,6 +111,7 @@ func TestHalfPicturesBecomeWholeOnes(t *testing.T) {
 func TestAnOrdinaryFilmIsOnlyMadeSmaller(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	src := convertFilm(t, ffmpeg, "film24")
+	t.Parallel() // from here on: the films that several tests use are made one after the other
 	spec, facts := convertSpec(t, ffprobe, src)
 	spec.Convert.W, spec.Convert.H = 240, 134
 	if c := spec.Convert; c.Deinterlace != abilitiesHere(t).Bwdif || c.Colour != (Colour{}) || c.Tone != NoTone {
@@ -149,6 +151,7 @@ func TestAnOrdinaryFilmIsOnlyMadeSmaller(t *testing.T) {
 // more.
 func TestAClipThatIsToBeTurnedStandsUpright(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
 	dir := t.TempDir()
 	in := func(name string) string { return filepath.Join(dir, name) }
 	const says = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
@@ -194,6 +197,7 @@ func TestAClipThatIsToBeTurnedStandsUpright(t *testing.T) {
 // frame.
 func TestAPictureWithoutItsBarsKeepsItsShape(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
 	dir := t.TempDir()
 	in := func(name string) string { return filepath.Join(dir, name) }
 	runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "testsrc2=size=320x140:rate=25:duration=2", "-vf", "pad=320:180:0:20,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
