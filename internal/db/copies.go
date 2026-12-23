@@ -55,18 +55,39 @@ func Backup(d *sql.DB, dataDir string, schema int) (string, error) {
 		if _, err := os.Lstat(out); err == nil {
 			continue
 		}
-		if err := copyInto(d, out); err != nil {
-			os.Remove(out) // what there is of it, when the disk is full
+		// (There may be no account in it yet, as in the database itself.)
+		as := func(is condition) bool { return is == whole || is == empty && state(d) == empty }
+		if err := copyTo(d, out, as); err != nil {
 			return "", err
 		}
 		return out, nil
 	}
 }
 
+// copyTo makes a copy of the database. Under its proper name there is only
+// ever a complete copy that has been looked over: it is what the program
+// falls back on, and somebody may put it back by hand. Until then it is
+// called something else, also when the program ends in the middle of it.
+func copyTo(d *sql.DB, out string, good func(condition) bool) error {
+	making := filepath.Join(filepath.Dir(out), "making-a-copy.tmp")
+	os.Remove(making) // left by a run that ended half-way
+	err := copyInto(d, making)
+	if err == nil && !good(stateOf(making)) {
+		err = errors.New("the copy that was made is not good")
+	}
+	if err == nil {
+		err = rename(making, out)
+	}
+	if err != nil {
+		os.Remove(making) // what there is of it, when the disk is full
+	}
+	return err
+}
+
 // copyInto writes a copy of the database to a new file. By SQLite's own
 // account it does not wait until such a copy has reached the disk, so that
-// is done here.
-func copyInto(d *sql.DB, out string) error {
+// is done here. (It is a variable so that a test can let it go wrong.)
+var copyInto = func(d *sql.DB, out string) error {
 	if _, err := d.Exec(`VACUUM INTO ?`, filepath.ToSlash(out)); err != nil {
 		return err
 	}
@@ -101,21 +122,8 @@ func CopyIfDue(d *sql.DB, dataDir string, now time.Time) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	// Under its proper name there is only ever a complete copy that has
-	// been checked: it is what the program falls back on.
-	making := filepath.Join(dir, "making-a-copy.tmp")
-	os.Remove(making) // left by a run that ended half-way
-	if err := copyInto(d, making); err != nil {
-		os.Remove(making)
-		return "", err
-	}
-	if !isGood(making) {
-		os.Remove(making)
-		return "", errors.New("the copy that was made is not good")
-	}
 	out := filepath.Join(dir, "localmedia-"+now.UTC().Format(stampStyle)+".db")
-	if err := os.Rename(making, out); err != nil {
-		os.Remove(making)
+	if err := copyTo(d, out, func(is condition) bool { return is == whole }); err != nil {
 		return "", err
 	}
 	if all := newestFirst(copiesIn(dir), now); len(all) > dailyKept {
@@ -185,13 +193,16 @@ func once(path, params string) (*sql.DB, error) {
 
 // isGood reports whether a copy can take the database's place: it is
 // whole, this program understands it, and there is an account in it.
-func isGood(path string) bool {
+func isGood(path string) bool { return stateOf(path) == whole }
+
+// stateOf looks a copy over from beginning to end.
+func stateOf(path string) condition {
 	d, err := once(path, "mode=ro&immutable=1") // nothing is written beside it
 	if err != nil {
-		return false
+		return unknown
 	}
 	defer d.Close()
-	return state(d) == whole
+	return state(d)
 }
 
 // condition is what a look at a database file found.
