@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { api, type ApiError, type Item, type PlayInfo } from './api'
 import { builtInChunks } from './caps'
-import { Cover } from './covers'
+import { Choice } from './Choice'
+import { Cover, tight } from './covers'
 import { kept, meet, useArrive } from './memory'
 import { OpenElsewhere } from './OpenElsewhere'
-import { containerLabel, facts, formatLength } from './words'
+import { containerLabel, count, facts, formatLength, fullName } from './words'
 
 const mediaErrors: Record<number, string> = {
   1: 'MEDIA_ERR_ABORTED',
@@ -14,7 +15,7 @@ const mediaErrors: Record<number, string> = {
 }
 
 const NO_PICTURE =
-  "This browser can play this file's sound but not its picture. Converting the picture of such files arrives in a later version (M4)."
+  'This browser can play this file\'s sound but not its picture. A video player such as VLC should be able to show it: press "Open in another player" below.'
 
 // playedSeconds is how much of the film has really been played since it was
 // handed to the player.
@@ -316,6 +317,13 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
   const heading = useRef<HTMLHeadingElement>(null)
   useArrive(!!info || !!error, heading, info?.title || '')
 
+  // The button goes away with the page it is on, so the keyboard is taken
+  // to the title of the film first, and does not fall back to nowhere.
+  const anyway = () => {
+    heading.current?.focus()
+    setTryAnyway(true)
+  }
+
   // "Open in another player" is offered under the player and where a film
   // is said not to play here. The file for VLC starts the film where it is
   // on this page, or where it was last stopped if it is not playing here.
@@ -327,7 +335,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
       key={id}
       id={id}
       main={instead}
-      beside={instead && <button onClick={() => setTryAnyway(true)}>Try anyway</button>}
+      beside={instead && <button onClick={anyway}>Try anyway</button>}
       position={() => {
         const v = videoRef.current
         return v && v.currentTime > 0 ? v.currentTime : (info?.positionMs || 0) / 1000
@@ -337,17 +345,38 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
     />
   )
   const film = item?.kind !== 'episode'
+  // The library knows the name already, so it is there from the start and
+  // the picture stays where it is when the PC answers.
+  const title = info?.title || (item ? fullName(item) : '')
+  const known = info || item
+
+  // How tall the picture is for its width, as soon as that is known. The
+  // box it is shown in has the shape of a wide screen from the first
+  // moment, so that nothing on the page moves when the film arrives; only
+  // a picture that is taller than that makes it grow (see .screen).
+  const [tall, setTall] = useState<string>()
+  const measure = (e: SyntheticEvent<HTMLVideoElement>) => {
+    const v = e.currentTarget
+    setTall(v.videoWidth > 0 ? `${(v.videoHeight / v.videoWidth) * 100}%` : undefined)
+  }
 
   return (
-    <main className="watch">
+    <main className={title.length > 60 ? 'watch long' : 'watch'}>
       <div className="watch-bar">
         <button className="back" onClick={onBack}>← Back</button>
-        <h1 ref={heading} tabIndex={-1}>
-          {info?.title || ''}
-        </h1>
+        <div className="watch-title">
+          <h1 ref={heading} tabIndex={-1} style={tight(title)}>
+            {title}
+          </h1>
+          {known && <p className="dim">{facts(known.durationMs > 0 && formatLength(known.durationMs), `${containerLabel(known.container)} file`)}</p>}
+        </div>
       </div>
       {error && <p className="say bad" role="alert">{error}</p>}
-      {!info && !error && <div className="screen-waiting" role="status">Opening the film…</div>}
+      {!info && !error && (
+        <div className="screen">
+          <p className="opening" role="status">Opening the film…</p>
+        </div>
+      )}
       {problem && <p className="say warn" role="alert" data-testid="play-problem">{problem}</p>}
       {info && info.plan.playable === 'no' && !tryAnyway && (
         <div className="unplayable" data-testid="play-problem">
@@ -355,91 +384,86 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
             {item && <Cover id={film ? id : item.showId || id} title={item.showTitle || item.title} year={item.year} has={!film || item.poster} eager />}
           </div>
           <div className="unplayable-words">
-            {/* Only the words are read out as an alert. The controls sit
-                outside it: what they say when used is theirs to announce,
-                and must not make a screen reader read the whole card again. */}
+            {/* What is the matter, what to do about it, and then why. Only
+                the first is read out as an alert. The buttons sit outside
+                it: what they say when used is theirs to announce, and must
+                not make a screen reader read the whole card again. */}
             <div role="alert">
               <h2>This film does not play on this device</h2>
               <p>A video player such as VLC, which is free, should be able to play it.</p>
-              <div className="small">
-                <p>{info.explain}</p>
-                <ul>
-                  {info.plan.reasons.map((r) => (
-                    <li key={r}>{r}</li>
-                  ))}
-                </ul>
-                {!info.plan.pcCannot && <p>Another browser or device may be able to play it today.</p>}
-              </div>
             </div>
             <div className="controls">{elsewhere(true)}</div>
+            <div className="why">
+              <h3>Why it does not play here</h3>
+              <p>{info.explain}</p>
+              <ul>
+                {info.plan.reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+              {!info.plan.pcCannot && <p>Another browser or device may be able to play it.</p>}
+            </div>
           </div>
         </div>
       )}
       {info && showPlayer && (
         <>
-          <video
-            ref={videoRef}
-            controls
-            autoPlay
-            playsInline
-            preload="metadata"
-            aria-label={info.title}
-            data-method={info.plan.method}
-            data-rung={info.plan.method === 'convert' ? info.plan.video.rung : undefined}
-            onLoadedMetadata={onLoaded}
-            onPlaying={onPlaying}
-            onResize={onResize}
-            onTimeUpdate={onTime}
-            onPause={() => save(true)}
-            onEnded={() => save(true)}
-            onError={onError}
-          >
-            {info.subtitles.map((s) => (
-              <track key={s.key} data-key={s.key} kind="subtitles" src={s.url} srcLang={s.language || 'und'} label={s.label} />
-            ))}
-          </video>
+          <div className="screen" style={{ '--tall': tall } as CSSProperties}>
+            <video
+              ref={videoRef}
+              controls
+              autoPlay
+              playsInline
+              preload="metadata"
+              aria-label={info.title}
+              data-method={info.plan.method}
+              data-rung={info.plan.method === 'convert' ? info.plan.video.rung : undefined}
+              onLoadedMetadata={onLoaded}
+              onPlaying={onPlaying}
+              onResize={onResize}
+              onTimeUpdate={onTime}
+              onPause={() => save(true)}
+              onEnded={() => save(true)}
+              onError={onError}
+              onLoadedMetadataCapture={measure}
+              onResizeCapture={measure}
+            >
+              {info.subtitles.map((s) => (
+                <track key={s.key} data-key={s.key} kind="subtitles" src={s.url} srcLang={s.language || 'und'} label={s.label} />
+              ))}
+            </video>
+          </div>
           <div className="controls">
             {info.audio.length > 1 && (
-              <label className="field">
-                Sound
-                <select data-testid="pick-sound" value={info.plan.audioTrack} onChange={(e) => pickAudio(Number(e.target.value))}>
-                  {info.audio.map((a) => (
-                    <option key={a.index} value={a.index}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <Choice
+                name="Sound"
+                testid="pick-sound"
+                value={String(info.plan.audioTrack)}
+                from={info.audio.map((a) => [String(a.index), a.label])}
+                onPick={(index) => pickAudio(Number(index))}
+              />
             )}
             {info.subtitles.length > 0 && (
-              <label className="field">
-                Subtitles
-                <select data-testid="pick-subtitles" value={subKey} onChange={(e) => pickSub(e.target.value)}>
-                  <option value="">Off</option>
-                  {info.subtitles.map((s) => (
-                    <option key={s.key} value={s.key}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <Choice
+                name="Subtitles"
+                testid="pick-subtitles"
+                value={subKey}
+                from={[['', 'Off'], ...info.subtitles.map((s): [string, string] => [s.key, s.label])]}
+                onPick={pickSub}
+              />
             )}
             {elsewhere(false)}
           </div>
-          {info.pictureSubtitles > 0 && (
-            <p className="dim">
-              This file also has {info.pictureSubtitles} subtitle {info.pictureSubtitles === 1 ? 'track' : 'tracks'} stored as pictures
-              (as on discs). Showing those arrives in a later version (M4).
-            </p>
-          )}
           <div className="programme">
-            {item && (
+            {(info.pictureSubtitles > 0 || item?.overview) && (
               <div className="about-film">
-                {item.kind === 'episode' && <p className="about-title">{item.title}</p>}
-                <p className="dim">
-                  {facts(film && item.year, item.durationMs > 0 && formatLength(item.durationMs), `${containerLabel(item.container)} file`)}
-                </p>
-                {item.overview && <p className="about">{item.overview}</p>}
+                {info.pictureSubtitles > 0 && (
+                  <p className="dim">
+                    This film also has subtitles that are stored as pictures, as on discs ({count(info.pictureSubtitles, 'track', 'tracks')}).
+                    Local Media cannot show that kind. A video player such as VLC can.
+                  </p>
+                )}
+                {item?.overview && <p className="about">{item.overview}</p>}
               </div>
             )}
             <details className="how" data-testid="how-playing">
