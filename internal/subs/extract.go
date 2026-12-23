@@ -95,6 +95,9 @@ type extraction struct {
 	// reported is the last percentage that was passed on, so that the next
 	// is always higher, also when the film has to be read more than once.
 	reported int
+	// missingMs is how much of the film there was nothing of when it was
+	// read (see Result.MissingMs).
+	missingMs int64
 	// wait is how long is waited for a program or a drive that hangs. Tests
 	// set it, so as not to have to wait for minutes.
 	wait patience
@@ -354,6 +357,7 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		if err != nil {
 			return Result{}, err
 		}
+		res.MissingMs = e.missingMs
 	}
 	var ready []string
 	for _, t := range res.Tracks {
@@ -706,13 +710,13 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 	if err != nil {
 		return err
 	}
-	var reachedMs int64
+	var reachedMs, missingMs int64
 	var timed bool
 	var passed tally
 	files, reported := j.files(), e.reported
 	err = e.wait.attend(ctx, cmd, e.wait.most(seen.durationMs),
 		func(say func(int)) {
-			reachedMs, timed = follow(io.TeeReader(out, &passed), seen, j.reads(), reported, say)
+			reachedMs, missingMs, timed = follow(io.TeeReader(out, &passed), seen, j, reported, say)
 		},
 		func(percent int) {
 			e.reported = percent
@@ -764,6 +768,7 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 			return fmt.Errorf("%w: reading stopped %d seconds before the end: %s", ErrNotReadThrough, short/1000, pathless(said.String(), film))
 		}
 	}
+	e.missingMs = max(e.missingMs, missingMs)
 	return nil
 }
 
@@ -771,8 +776,9 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 // says how far through the film it has got, each time that is more than
 // what was reported before. The numbers are the times of the film's own
 // clock in thousandths of a second. It returns the latest of them, if there
-// was one.
-func follow(out io.Reader, seen inventory, reading bool, reported int, say func(percent int)) (reachedMs int64, timed bool) {
+// was one, and how much of the film the clock went past in jumps, because
+// there was nothing of the track that is followed.
+func follow(out io.Reader, seen inventory, j job, reported int, say func(percent int)) (reachedMs, missingMs int64, timed bool) {
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
 		ms, err := strconv.ParseInt(strings.TrimSpace(lines.Text()), 10, 64)
@@ -780,9 +786,12 @@ func follow(out io.Reader, seen inventory, reading bool, reported int, say func(
 			continue // the heading
 		}
 		if !timed || ms > reachedMs {
+			if timed && ms-reachedMs > j.clock.gapMs() {
+				missingMs += ms - reachedMs
+			}
 			reachedMs, timed = ms, true
 		}
-		if !reading || seen.durationMs <= 0 {
+		if !j.reads() || seen.durationMs <= 0 {
 			continue // still read, so that ffmpeg is never kept waiting
 		}
 		// 100 is kept for "finished and in place".
@@ -793,7 +802,7 @@ func follow(out io.Reader, seen inventory, reading bool, reported int, say func(
 	}
 	// Whatever is left if a line was too long to be one of these.
 	io.Copy(io.Discard, out)
-	return reachedMs, timed
+	return reachedMs, missingMs, timed
 }
 
 // fontIs is what became of an attachment that was written out.
