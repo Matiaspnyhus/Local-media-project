@@ -437,6 +437,21 @@ func TestWhatPeopleDoWithFiles(t *testing.T) {
 			h.look()
 			h.marked(map[string]string{"ann More/Show S01E01.mkv": "watched", "ann More/Zebra (2003).mkv": "watched", "ann Films/Two (2002).mkv": ""})
 		}},
+		{"a film gets another date, and a copy", films, func(h *house) {
+			h.film("Films/One (2001).mkv", "one")
+			h.look()
+			h.watch("ann", "Films/One (2001).mkv")
+			later := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(h.path("Films/One (2001).mkv"), later, later); err != nil {
+				h.t.Fatal(err)
+			}
+			h.copy("Films/One (2001).mkv", "Films/Zebra (2003).mkv", false)
+			h.look()
+			if h.prints { // without one, nobody can know that it is the same film
+				h.shows("One (2001) [2]")
+				h.marked(map[string]string{"ann Films/One (2001).mkv": "watched", "ann Films/Zebra (2003).mkv": "watched"})
+			}
+		}},
 		{"another program has the file open", both, func(h *house) {
 			h.film("Films/One (2001).mkv", "one")
 			h.film("Films/Two (2002).mkv", "two")

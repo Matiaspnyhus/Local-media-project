@@ -141,7 +141,11 @@ func (l *look) settlePaths() {
 			e = &entry{id: ids.New(), lib: l.folder.ID, rel: s.rel, fresh: true}
 			l.res.Added++
 		}
-		s.other = renewed && !e.fresh && (e.at.size != s.at.size || s.fingerprint() != "" && s.fingerprint() != e.print)
+		if renewed && !e.fresh {
+			s.other = e.at.size != s.at.size || s.fingerprint() != "" && s.fingerprint() != e.print
+			// Often only its date is another.
+			renewed = s.other || s.fingerprint() == ""
+		}
 		if s.print != nil && s.print.err == nil {
 			e.print, e.printed = s.print.print, s.print.settled
 		} else if e.at != s.at {
