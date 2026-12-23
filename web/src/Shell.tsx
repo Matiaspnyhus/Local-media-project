@@ -97,7 +97,7 @@ export function Connect({ urls }: { urls: string[] }) {
         <ol className="steps">
           <li>
             <h2>Be on the same Wi-Fi</h2>
-            <p className="dim">The phone, tablet or TV has to be on your home network, like this PC.</p>
+            <p className="dim">The phone, tablet or TV has to be on your home network, like the PC.</p>
           </li>
           <li>
             <h2>Scan the code, or type this address</h2>

@@ -114,10 +114,10 @@ function Sofa() {
   return (
     <>
       <path d="M12 56v4M52 56v4" stroke="#b9627a" strokeWidth="4" strokeLinecap="round" />
-      <rect x="12" y="28" width="40" height="27" rx="7" fill="#ffa3b5" stroke="#0e1c18" strokeWidth="2.500" />
-      <path d="M32 29.500v24" stroke="#0e1c18" strokeWidth="2" />
-      <rect x="4" y="36" width="13" height="21" rx="6" fill="#ffa3b5" stroke="#0e1c18" strokeWidth="2.500" />
-      <rect x="47" y="36" width="13" height="21" rx="6" fill="#ffa3b5" stroke="#0e1c18" strokeWidth="2.500" />
+      <rect x="12" y="28" width="40" height="27" rx="7" fill="#ffa3b5" stroke="#11291f" strokeWidth="2.500" />
+      <path d="M32 29.500v24" stroke="#11291f" strokeWidth="2" />
+      <rect x="4" y="36" width="13" height="21" rx="6" fill="#ffa3b5" stroke="#11291f" strokeWidth="2.500" />
+      <rect x="47" y="36" width="13" height="21" rx="6" fill="#ffa3b5" stroke="#11291f" strokeWidth="2.500" />
     </>
   )
 }
@@ -127,7 +127,7 @@ function Sofa() {
 export function Room() {
   return (
     <svg className="room" viewBox="0 0 900 250" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMax meet">
-      <rect x="-2000" y="206" width="4900" height="60" fill="#0a1512" />
+      <rect x="-2000" y="206" width="4900" height="60" fill="#0b1c15" />
       <g fill="none" stroke="#5d8374" strokeWidth="7" strokeLinecap="round">
         <path d="M793 206V88" />
         <path d="M765 207h56" />
@@ -138,7 +138,7 @@ export function Room() {
         <path d="M112 168c-6-40-34-54-50-56 2 30 16 52 50 56zM116 166c-4-54 14-84 34-94 10 36-2 72-34 94zM118 168c10-26 34-38 54-36-8 24-26 36-54 36z" />
       </g>
       <path d="M262 214v20M638 214v20" stroke="#b9627a" strokeWidth="13" strokeLinecap="round" />
-      <g fill="#ffa3b5" stroke="#0e1c18" strokeWidth="6">
+      <g fill="#ffa3b5" stroke="#11291f" strokeWidth="6">
         <rect x="244" y="96" width="412" height="124" rx="34" />
         <path d="M450 99v118" />
         <rect x="204" y="132" width="76" height="94" rx="32" />

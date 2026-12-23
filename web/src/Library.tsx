@@ -278,6 +278,7 @@ function Spotlight({ item, pictureOf, onOpen }: { item: Item; pictureOf: Picture
       <span className="spotlight-words">
         <Name item={item} />
         {item.kind === 'episode' && episodeName(item) && <span className="meta">{episodeName(item)}</span>}
+        {item.overview && <span className="spotlight-about">{item.overview}</span>}
         <span className="spotlight-where">
           <Progress item={item} />
           <span className="meta">

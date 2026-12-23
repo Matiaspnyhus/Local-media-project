@@ -361,7 +361,7 @@ export function Watch({
       </div>
       {info && refused && (
         <div className="refusal" data-testid="play-problem">
-          <Art id={about?.id || id} has={!!about?.has} title={about?.title || title} year={about?.year} />
+          <Art id={about?.id || id} has={!!about?.has} title={about?.title || title.replace(/ \(\d{4}\)$/, '')} year={about?.year} />
           <div className="refusal-words">
             {/* Only the words are read out as an alert. The controls sit
                 outside it: what they say when used is theirs to announce,

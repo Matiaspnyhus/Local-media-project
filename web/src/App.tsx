@@ -127,8 +127,11 @@ function Inside({ state, onSignedOut }: { state: State; onSignedOut: () => void 
     api.shows().then((r) => setShelves((s) => ({ ...s, shows: r.shows }))).catch(fail)
   }, [onSignedOut])
   const watching = screen.name === 'watch'
+  const loaded = useRef(false)
   useEffect(() => {
-    if (!watching) load()
+    if (watching && loaded.current) return
+    loaded.current = true
+    load()
   }, [watching, visit, load])
   useEffect(() => {
     api.connect().then((r) => setUrls(r.urls)).catch(() => undefined)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, type ApiError, type Diagnostics, type Prefs, type Settings, type UpdateStatus } from './api'
 import { builtInChunks } from './caps'
-import { RefreshIcon, WarnIcon } from './icons'
+import { NextIcon, RefreshIcon, WarnIcon } from './icons'
 
 const LANGUAGES: [string, string][] = [
   ['en', 'English'], ['no', 'Norwegian'], ['sv', 'Swedish'], ['da', 'Danish'], ['fi', 'Finnish'], ['de', 'German'],
@@ -77,7 +77,10 @@ export function PlaybackCard() {
       {msg && <p className="say" role="status">{msg}</p>}
       {diag && (
         <details className="how" data-testid="diagnostics">
-          <summary>What this device can play</summary>
+          <summary>
+            <NextIcon />
+            What this device can play
+          </summary>
           <p>
             {diag.converter
               ? 'This PC can repackage files, and convert their sound, for devices that cannot play them as they are.'

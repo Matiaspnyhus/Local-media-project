@@ -42,7 +42,7 @@ export function ShowPage({
   const all = data ? data.seasons.flatMap((s) => s.episodes) : []
   const next = upNext(all)
   const several = (data?.seasons.length || 0) > 1
-  const verb = !next ? '' : partWatched(next) ? 'Carry on with' : next.played ? 'Watch again from' : all.some((e) => e.played) ? 'Go on with' : 'Start with'
+  const verb = !next ? '' : partWatched(next) ? 'Carry on with' : next.played ? 'Watch again from' : all.some((e) => e.played) ? 'Carry on with' : 'Start with'
   const toSeason = (n: number) => {
     const h = document.getElementById('season-' + n)
     h?.scrollIntoView({ block: 'start' })
@@ -74,17 +74,17 @@ export function ShowPage({
                 {count(all.length, 'episode', 'episodes')}
                 {data.show.watched > 0 ? ` · ${data.show.watched} watched` : ''}
               </p>
-              {next && (
-                <button className="primary big" data-key={'go:' + next.id} onClick={() => onPlay(next.id)}>
-                  <PlayIcon />
-                  <span>
-                    {verb} {several ? `Season ${next.season}, ` : ''}
-                    {episodeNumber(next)}
-                  </span>
-                </button>
-              )}
-              {data.show.overview && <p className="show-about">{data.show.overview}</p>}
             </div>
+            {next && (
+              <button className="primary big" data-key={'go:' + next.id} onClick={() => onPlay(next.id)}>
+                <PlayIcon />
+                <span>
+                  {verb} {several ? `Season ${next.season}, ` : ''}
+                  {episodeNumber(next)}
+                </span>
+              </button>
+            )}
+            {data.show.overview && <p className="show-about">{data.show.overview}</p>}
           </header>
           {data.seasons.length > 2 && (
             <div className="jump" role="group" aria-label="Go to a season">
