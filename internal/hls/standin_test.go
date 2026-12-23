@@ -108,9 +108,7 @@ func init() {
 			os.Exit(int(o.with[0]))
 		case toGrow:
 			more := make([]byte, int(o.with[0])<<20)
-			for i := 0; i < len(more); i += 512 {
-				more[i] = 1 // memory that is only asked for is not taken up
-			}
+			takeUp(more)
 			memory = append(memory, more)
 		case toWork:
 			go func() {
@@ -134,6 +132,16 @@ func init() {
 			os.Stderr.Close()
 		}
 		test.Write([]byte{'.'})
+	}
+}
+
+// takeUp uses all of this memory: what is only asked for is not taken up.
+// (The race detector would take up several times as much to watch over it.)
+//
+//go:norace
+func takeUp(memory []byte) {
+	for i := 0; i < len(memory); i += 512 {
+		memory[i] = 1
 	}
 }
 
