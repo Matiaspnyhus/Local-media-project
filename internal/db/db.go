@@ -276,6 +276,14 @@ UPDATE items SET presence = 1 WHERE EXISTS (
   SELECT 1 FROM versions v JOIN files f ON f.version_id = v.id WHERE v.item_id = items.id AND f.missing = 0);
 UPDATE items SET presence = 1 WHERE kind = 'show' AND id IN (SELECT show_id FROM items WHERE kind = 'episode' AND presence = 1);
 
+-- Each list of shows says how many episodes they have. The files that are
+-- still to be inspected (also because they have changed since), and those
+-- that could not be read, are counted for the first screen.
+CREATE INDEX items_episodes ON items(show_id, presence) WHERE kind = 'episode';
+DROP INDEX files_pending;
+CREATE INDEX files_pending ON files(library_id) WHERE probed = 0 OR probed_size <> size OR probed_mtime <> mtime;
+CREATE INDEX files_unreadable ON files(library_id) WHERE probed = 2;
+
 -- What is known of one item is looked up when its files move to another.
 CREATE INDEX progress_item ON progress(item_id);
 CREATE INDEX track_memory_scope ON track_memory(scope_id);
