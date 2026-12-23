@@ -112,6 +112,55 @@ func TestTwoDrivesThatExchangedTheirLetters(t *testing.T) {
 	h.shows("Four (2004); One (2001); Three (2003); Two (2002)")
 }
 
+// The same with one film that is on both of them. It is no reason to take
+// the one drive for a copy of the other.
+func TestTwoDrivesWithAFilmInCommon(t *testing.T) {
+	h := newHouse(t, "E/Films", "F/Films")
+	for _, drive := range []string{"E", "F"} {
+		h.film(drive+"/Films/Both (2000).mkv", "on both")
+		for _, n := range []string{"1", "2", "3"} {
+			h.film(drive+"/Films/Only "+drive+n+" (2001).mkv", drive+n)
+		}
+	}
+	connected := pretendWindows(t, h)
+	connected["E"], connected["F"] = "11111111", "22222222"
+	h.look()
+	h.move("E", "x")
+	h.move("F", "E")
+	h.move("x", "F")
+	connected["E"], connected["F"] = "22222222", "11111111"
+	if res := h.look(); res.Added+res.Moved+res.Missing != 0 || res.Total != 8 {
+		t.Errorf("after they exchanged their letters: %+v", res)
+	}
+	if a, b := h.where("E/Films"), h.where("F/Films"); a != "F/Films 11111111" || b != "E/Films 22222222" {
+		t.Errorf("the two folders are at %q and %q", a, b)
+	}
+}
+
+// The films of two library folders on one drive were copied to a new one,
+// which has the letter now. The old one is still connected, under another:
+// the library is on the new one from now on, all of it.
+func TestANewDriveWhileTheOldOneIsConnected(t *testing.T) {
+	h := newHouse(t, "E/Films", "E/TV")
+	h.film("E/Films/One (2001).mkv", "one")
+	h.film("E/Films/Two (2002).mkv", "two")
+	h.film("E/TV/Good Show S01E01.mkv", "s1e1")
+	connected := pretendWindows(t, h)
+	connected["E"] = "11111111"
+	h.look()
+	h.move("E", "F")
+	for _, p := range []string{"Films/One (2001).mkv", "Films/Two (2002).mkv", "TV/Good Show S01E01.mkv"} {
+		h.copy("F/"+p, "E/"+p, true)
+	}
+	connected["E"], connected["F"] = "22222222", "11111111"
+	if res := h.look(); res.Added+res.Moved+res.Missing != 0 || res.Total != 3 {
+		t.Errorf("%+v", res)
+	}
+	if a, b := h.where("E/Films"), h.where("E/TV"); a != "E/Films 22222222" || b != "E/TV 22222222" {
+		t.Errorf("the two folders are at %q and %q", a, b)
+	}
+}
+
 // Three that went round: each has the letter of the next.
 func TestThreeDrivesThatExchangedTheirLetters(t *testing.T) {
 	h := newHouse(t, "E/Films", "F/Films", "G/Films")
