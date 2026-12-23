@@ -3,15 +3,17 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, type ApiError, type Diagnostics, type Prefs, type Settings, type UpdateStatus } from './api'
 import { builtInChunks } from './caps'
 import { Choice } from './Choice'
+import { useHeld, useMessage } from './said'
 
 export function SettingsCard({ onChanged }: { onChanged: () => void }) {
   const [st, setSt] = useState<Settings | null>(null)
   const [key, setKey] = useState('')
-  const [msg, setMsg] = useState('')
+  const [, setMsg, said] = useMessage()
   const [busy, setBusy] = useState(false)
+  const { part, heading } = useHeld()
   const load = useCallback(() => {
     api.settings().then(setSt).catch((e: ApiError) => setMsg(e.message))
-  }, [])
+  }, [setMsg])
   useEffect(load, [load])
   const working = !!st && st.tmdbKeySaved && st.online && (st.lookups.running || st.lookups.pending > 0) && !st.lookups.problem
   useEffect(() => {
@@ -25,14 +27,17 @@ export function SettingsCard({ onChanged }: { onChanged: () => void }) {
 
   const save = (e: FormEvent) => {
     e.preventDefault()
+    if (busy) return
     setBusy(true)
     setMsg('')
     api
       .setTmdbKey(key)
-      .then(() => {
+      .then(() => api.settings().catch(() => null))
+      .then((now) => {
+        // (All of it at once: the form goes away with the key that was in it.)
+        if (now) setSt(now)
         setKey('')
         setMsg('Key saved. Looking up your films and shows now.')
-        load()
       })
       .catch((err: ApiError) => setMsg(err.message))
       .then(() => setBusy(false))
@@ -41,11 +46,11 @@ export function SettingsCard({ onChanged }: { onChanged: () => void }) {
   const remove = () => api.setTmdbKey('').then(load, (e: ApiError) => setMsg(e.message))
 
   return (
-    <div className="card" data-testid="settings">
-      <h3>Posters and descriptions from the internet</h3>
+    <div className="card" data-testid="settings" {...part}>
+      <h3 {...heading}>Posters and descriptions from the internet</h3>
       <p className="dim">
         They come from TMDB, a free film and TV database. Only titles and years are sent, never file names or anything
-        else about your PC. Your key stays on this PC.
+        else about your PC. Your key stays on the PC with your films.
       </p>
       {st && st.tmdbKeySaved ? (
         <>
@@ -65,20 +70,21 @@ export function SettingsCard({ onChanged }: { onChanged: () => void }) {
           <label htmlFor="tmdbkey">TMDB API key (the short one, 32 letters and digits)</label>
           <input id="tmdbkey" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
           <p>
-            <button className="primary" type="submit" disabled={busy || !key.trim()}>
+            <button className="primary" type="submit" disabled={!key.trim()} aria-disabled={busy || undefined}>
               {busy ? 'Checking the key…' : 'Save key'}
             </button>
           </p>
         </form>
       )}
-      {msg && <p className="say" role="status">{msg}</p>}
+      {said}
     </div>
   )
 }
 
 export function UpdateCard() {
   const [st, setSt] = useState<UpdateStatus | null>(null)
-  const [msg, setMsg] = useState('')
+  const [, setMsg, said] = useMessage()
+  const { part, heading } = useHeld()
   const [waiting, setWaiting] = useState('') // the version we were on when a restart began
   const [interrupts, setInterrupts] = useState('') // whose film installing now can stop, as the server put it
   const load = useCallback(() => {
@@ -124,10 +130,13 @@ export function UpdateCard() {
         .catch(() => undefined)
     }, 1500)
     return () => window.clearInterval(t)
-  }, [waiting])
+  }, [waiting, setMsg])
 
   if (!st) return null
+  // (A button that waits is not switched off, or it would lose the keyboard.)
+  const waits = !!waiting || undefined
   const check = () => {
+    if (waiting || st.checking) return
     setMsg('Looking for a newer version…')
     api
       .updateCheck()
@@ -140,6 +149,7 @@ export function UpdateCard() {
   // Installing restarts the program. When someone else is watching, the
   // server does not start but says who (409); the owner then decides.
   const install = (anyway: boolean) => {
+    if (waiting) return
     setInterrupts('')
     setMsg('Installing. Local Media restarts by itself; this takes about a minute.')
     setWaiting(st.current)
@@ -152,6 +162,7 @@ export function UpdateCard() {
     })
   }
   const undo = () => {
+    if (waiting) return
     setMsg('Going back. Local Media restarts by itself.')
     setWaiting(st.current)
     api.updateUndo().catch((e: ApiError) => {
@@ -160,8 +171,8 @@ export function UpdateCard() {
     })
   }
   return (
-    <div className="card" data-testid="updates">
-      <h3>Updates</h3>
+    <div className="card" data-testid="updates" {...part}>
+      <h3 {...heading}>Updates</h3>
       <p>You have version {st.current}.</p>
       {!st.supported ? (
         <p className="dim">{st.whyNot}</p>
@@ -170,7 +181,7 @@ export function UpdateCard() {
           {st.available && (
             <p className="offer">
               <strong>Version {st.available} is available.</strong>
-              <button className="primary" onClick={() => install(false)} disabled={!!waiting}>
+              <button className="primary" onClick={() => install(false)} aria-disabled={waits}>
                 Install it now
               </button>
             </p>
@@ -206,18 +217,18 @@ export function UpdateCard() {
             <span>Install new versions by themselves, when nobody is watching</span>
           </label>
           <div className="buttons">
-            <button onClick={check} disabled={!!waiting || st.checking}>
+            <button onClick={check} aria-disabled={waits || st.checking || undefined}>
               Look for a newer version
             </button>
             {st.canUndo && (
-              <button className="quiet" onClick={undo} disabled={!!waiting}>
+              <button className="quiet" onClick={undo} aria-disabled={waits}>
                 Go back to version {st.lastFrom}
               </button>
             )}
           </div>
         </>
       )}
-      {msg && <p className="say" role="status">{msg}</p>}
+      {said}
     </div>
   )
 }
@@ -234,7 +245,7 @@ const LANGUAGES: [string, string][] = [
 export function PlaybackCard() {
   const [prefs, setPrefs] = useState<Prefs | null>(null)
   const [diag, setDiag] = useState<Diagnostics | null>(null)
-  const [msg, setMsg] = useState('')
+  const [, setMsg, said] = useMessage()
   useEffect(() => {
     api.prefs().then(setPrefs).catch(() => undefined)
     api.diagnostics().then(setDiag).catch(() => undefined)
@@ -282,14 +293,14 @@ export function PlaybackCard() {
         ]}
         onPick={(subs) => save({ ...prefs, subs: subs as Prefs['subs'] })}
       />
-      {msg && <p className="say" role="status">{msg}</p>}
+      {said}
       {diag && (
         <details className="how" data-testid="diagnostics">
           <summary>What this device can play</summary>
           <p>
             {diag.converter
-              ? 'This PC can repackage films, and convert their sound or their picture, for devices that cannot play them as they are.'
-              : 'This PC has no converter (ffmpeg was not found beside the program), so only files a device can play as they are will play.'}
+              ? 'The PC with your films can repackage them, and convert their sound or their picture, for devices that cannot play them as they are.'
+              : 'The PC with your films has no converter (ffmpeg was not found beside the program), so only files a device can play as they are will play.'}
             {diag.running > 0 && ` Being converted right now: ${diag.running}.`}
           </p>
           {diag.device ? (

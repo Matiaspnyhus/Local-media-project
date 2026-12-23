@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes packaging/THIRD-PARTY-LICENSES.txt: the licence of every piece of
-# other people's code that is built into the program (Go packages compiled
-# into it, and the JavaScript in the web app it serves).
+# other people's work that is built into the program (Go packages compiled
+# into it, and the JavaScript and the typeface in the web app it serves).
 #
 # Run from the repository root after "cd web && npm ci" whenever go.mod or
 # web/package.json changes, and commit the result:
@@ -49,6 +49,15 @@ out=packaging/THIRD-PARTY-LICENSES.txt
     echo
     cat "$dir/LICENSE"
   done
+  # The typeface of the web app's headings (web/src/fonts). The program also
+  # serves its licence, at /caladea-license.txt.
+  echo
+  echo "================================================================================"
+  echo "Caladea Bold 1.001 (typeface, part of the web app)"
+  echo "https://github.com/huertatipografica/Caladea"
+  echo "================================================================================"
+  echo
+  cat web/public/caladea-license.txt
 } > "$out.new"
 mv "$out.new" "$out"
 echo "wrote $out: $(grep -c '^=====' "$out" | awk '{print $1/2}') pieces"

@@ -1,7 +1,7 @@
 // The app's own drawings: its mark, the shelf of films on the first
 // screens, and the bare shelf of a library with nothing in it.
-import { type ReactNode } from 'react'
-import { DRAWINGS, TONES } from './covers'
+import { useLayoutEffect, type ReactNode } from 'react'
+import { Band, DRAWINGS, TONES } from './covers'
 
 // A film in its case, with the disc half out, standing on the shelf. The
 // same drawing is the icon of the page (public/icon.svg, and as a picture
@@ -36,6 +36,7 @@ function Film({ x, drawing, tone }: { x: number; drawing: number; tone: number }
     <svg x={x} y="37" width="58" height="87" viewBox="0 0 200 300">
       <path d="M0 0h200v300H0z" fill={t.bg} />
       <g transform={title === 'above' ? 'translate(-40 -120) scale(1.4)' : 'translate(-30 28) scale(1.3)'}>{draw(t)}</g>
+      <Band t={t} />
     </svg>
   )
 }
@@ -87,6 +88,10 @@ export function BareShelf() {
 
 // The frame around everything that comes before the library.
 export function Entrance({ wide, children }: { wide?: boolean; children: ReactNode }) {
+  // (Whoever was signed out while a film was open is not in that film any more.)
+  useLayoutEffect(() => {
+    document.title = 'Local Media'
+  }, [])
   return (
     <main className={wide ? 'entrance wide' : 'entrance'}>
       <Scene />

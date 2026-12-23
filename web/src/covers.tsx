@@ -2,26 +2,31 @@
 // of its own, drawn from its title: always the same one for the same
 // title and year, so a home video becomes as easy to recognise as any other.
 import { createContext, memo, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { pieces } from './words'
 
 export interface Tone {
   bg: string
   a: string
   b: string
   ink: string // at least 4.5:1 on bg
+  band: string // along the upper edge, a darker shade of bg
+  said: string // the words on that, at least 4.5:1
 }
+const dark = (bg: string, a: string, b: string, ink: string, band: string): Tone => ({ bg, a, b, ink, band, said: ink })
+const pale = (bg: string, a: string, b: string, ink: string, band = b): Tone => ({ bg, a, b, ink, band, said: bg })
 export const TONES: Tone[] = [
-  { bg: '#234236', a: '#3f6b55', b: '#d9a566', ink: '#f6efdd' }, // pine
-  { bg: '#6d2745', a: '#93415f', b: '#e8b98f', ink: '#fbeee6' }, // mulberry
-  { bg: '#e6d7b4', a: '#c98f4e', b: '#7b3b2a', ink: '#2c2118' }, // oat
-  { bg: '#2f4a63', a: '#56788f', b: '#e5c87c', ink: '#f3f0e2' }, // slate
-  { bg: '#9a4229', a: '#bf6540', b: '#f0cd8e', ink: '#fff3e2' }, // clay
-  { bg: '#b9c7a4', a: '#7f9a72', b: '#3a5743', ink: '#1c2b22' }, // sage
-  { bg: '#33293f', a: '#5b4a6b', b: '#d98f7a', ink: '#f4e9ee' }, // plum
-  { bg: '#d9a43b', a: '#b57a22', b: '#6b2e2a', ink: '#2b1c10' }, // mustard
-  { bg: '#1c5458', a: '#3c7f80', b: '#f0b48a', ink: '#eef6ee' }, // lagoon
-  { bg: '#e9bfa9', a: '#cf8a73', b: '#5a2740', ink: '#341826' }, // blush
-  { bg: '#bcd0d4', a: '#7fa3ad', b: '#2c4a5e', ink: '#172a36' }, // morning
-  { bg: '#585a2a', a: '#82833f', b: '#ecd08c', ink: '#f8f4df' }, // olive
+  dark('#234236', '#3f6b55', '#d9a566', '#f6efdd', '#172c24'), // pine
+  dark('#6d2745', '#93415f', '#e8b98f', '#fbeee6', '#481a2e'), // mulberry
+  pale('#e6d7b4', '#c98f4e', '#7b3b2a', '#2c2118'), // oat
+  dark('#2f4a63', '#56788f', '#e5c87c', '#f3f0e2', '#1f3141'), // slate
+  dark('#9a4229', '#bf6540', '#f0cd8e', '#fff3e2', '#662c1b'), // clay
+  pale('#b9c7a4', '#7f9a72', '#3a5743', '#1c2b22', '#33503c'), // sage
+  dark('#33293f', '#5b4a6b', '#d98f7a', '#f4e9ee', '#221b2a'), // plum
+  pale('#d9a43b', '#b57a22', '#6b2e2a', '#2b1c10'), // mustard
+  dark('#1c5458', '#3c7f80', '#f0b48a', '#eef6ee', '#12373a'), // lagoon
+  pale('#e9bfa9', '#cf8a73', '#5a2740', '#341826'), // blush
+  pale('#bcd0d4', '#7fa3ad', '#2c4a5e', '#172a36'), // morning
+  dark('#585a2a', '#82833f', '#ecd08c', '#f8f4df', '#3a3b1c'), // olive
 ]
 
 function hash(s: string): number {
@@ -48,49 +53,69 @@ const hundredths = (s: string) => {
 }
 const wide = (s: string) => hundredths(s) / 100
 
+// In Chinese and Japanese the next line may begin with any sign.
+const EASTERN = /[\u2e80-\ud7ff\uf900-\uffdc]|[^\u2e80-\ud7ff\uf900-\uffdc]+/g
+
 // A title is as large as its place asks for, unless a word in it would not
 // fit there in one piece: then it is a little smaller. This says how wide
 // the longest word is; how much room there is, styles.css knows.
 export function tight(title: string): CSSProperties | undefined {
-  const longest = Math.max(...title.split(/[\s-]+/).map(wide))
+  const longest = Math.max(...title.split(/[\s-]+/).flatMap((word) => (word.match(EASTERN) || []).flatMap(pieces).map(wide)), 0)
   return longest > 4.5 ? ({ '--longest': longest } as CSSProperties) : undefined
 }
 
 // fit breaks a title into lines and finds the largest size at which they
 // fill a box without leaving it.
+const LINE = 1.08
+const LEAST = 14.5
 function fit(title: string, width: number, height: number): { size: number; lines: string[] } {
-  const words = title.trim().split(/\s+/)
-  const widths = words.map(hundredths)
-  const longest = Math.max(...widths) / 100
-  for (const size of [46, 41, 37, 33, 29, 26, 23, 20.5, 18, 16, 14.5]) {
-    if (longest * size > width) continue
+  const words = title
+    .trim()
+    .split(/\s+/)
+    .flatMap((word) => (word.match(EASTERN) || []).flatMap(pieces).map((text, i) => ({ text, w: hundredths(text), space: i ? 0 : SPACE })))
+  const longest = Math.max(...words.map((word) => word.w)) / 100
+  // lay writes the words into lines of one size.
+  const lay = (size: number) => {
     const lines: string[] = []
     let line = 0 // how wide the last one is so far
-    words.forEach((word, i) => {
-      const longer = line + SPACE + widths[i]
-      if (i > 0 && (longer / 100) * size <= width) {
-        lines[lines.length - 1] += ' ' + word
+    for (const { text, w, space } of words) {
+      const longer = line + space + w
+      if (lines.length && (longer / 100) * size <= width) {
+        lines[lines.length - 1] += (space ? ' ' : '') + text
         line = longer
       } else {
-        lines.push(word)
-        line = widths[i]
+        lines.push(text)
+        line = w
       }
-    })
-    if (lines.length * size * 1.08 <= height) return { size, lines }
+    }
+    return lines
   }
-  // One very long word, or a great many: small, cut to the box.
+  for (const size of [46, 41, 37, 33, 29, 26, 23, 20.5, 18, 16, LEAST]) {
+    if (longest * size > width) continue
+    const lines = lay(size)
+    if (lines.length * size * LINE <= height) return { size, lines }
+  }
+  // One very long word, or a great many words: as much as the box takes.
+  const most = Math.max(1, Math.floor(height / (LEAST * LINE)))
+  if (longest * LEAST <= width) {
+    const lines = lay(LEAST).slice(0, most)
+    let last = lines[most - 1].split(' ')
+    while (last.length > 1 && wide(last.join(' ') + '…') * LEAST > width) last = last.slice(0, -1)
+    lines[most - 1] = last.join(' ').replace(/[\s,;:–—-]+$/, '') + '…'
+    return { size: LEAST, lines }
+  }
   const lines: string[] = []
   let rest = title.trim()
-  while (rest && lines.length < 7) {
+  while (rest && lines.length < most) {
     let n = Math.min(rest.length, 40)
-    while (n > 1 && wide(rest.slice(0, n)) * 14.5 > width) n--
+    while (n > 1 && wide(rest.slice(0, n)) * LEAST > width) n--
     const space = n < rest.length ? rest.lastIndexOf(' ', n) : -1
     if (space > 0) n = space
     lines.push(rest.slice(0, n))
     rest = rest.slice(n).trim()
   }
   if (rest) lines[lines.length - 1] = lines[lines.length - 1].replace(/.$/, '…')
-  return { size: 14.5, lines }
+  return { size: LEAST, lines }
 }
 
 // The drawings, on a sheet of 200 by 300. Each leaves room for the title
@@ -120,27 +145,31 @@ export const DRAWINGS: { title: 'above' | 'below'; draw: (t: Tone) => ReactNode 
     ),
   },
   {
-    // a window
+    // a clapperboard
     title: 'below',
     draw: (t) => (
       <>
-        <path d="M42 156V84a58 58 0 0 1 116 0v72z" fill={t.a} />
-        <path d="M58 156V86a42 42 0 0 1 84 0v70z" fill={t.b} />
-        <path d="M97 40h6v116h-6zM58 96h84v6H58z" fill={t.a} />
-        <path d="M30 156h140v9H30z" fill={t.ink} opacity=".85" />
+        <path d="M26 82h148v84H26z" fill={t.a} />
+        <path d="M26 82h148v19H26z" fill={t.b} />
+        <path d="M58 82h22l-12 19H46zM102 82h22l-12 19H90zM146 82h22l-12 19h-22z" fill={t.bg} />
+        <g transform="rotate(-13 26 78)">
+          <path d="M26 57h148v21H26z" fill={t.b} />
+          <path d="M46 57h22l12 21H58zM90 57h22l12 21h-22zM134 57h22l12 21h-22z" fill={t.bg} />
+        </g>
+        <path d="M42 116h50v6H42zM42 134h50v6H42zM42 150h32v5H42zM108 116h50v39h-50z" fill={t.bg} />
       </>
     ),
   },
   {
-    // a lit screen
+    // the lit screen, from the back rows
     title: 'below',
     draw: (t) => (
       <>
-        <path d="M72 122l-18 44h8l18-44zM128 122l18 44h-8l-18-44z" fill={t.ink} opacity=".85" />
-        <path d="M22 26h156v102H22z" fill={t.a} />
-        <path d="M31 35h138v84H31z" fill={t.b} />
-        <circle cx="136" cy="59" r="11" fill={t.bg} />
-        <path d="M31 119V98c22-18 38-22 58-6s46 10 80-10v37z" fill={t.bg} />
+        <path d="M12 14h10v104H12zM178 14h10v104h-10z" fill={t.a} />
+        <path d="M30 22h140v86H30z" fill={t.b} />
+        <path d="M22 150v-16a13 13 0 0 1 26 0v16zM54 150v-16a13 13 0 0 1 26 0v16zM86 150v-16a13 13 0 0 1 26 0v16zM118 150v-16a13 13 0 0 1 26 0v16zM150 150v-16a13 13 0 0 1 26 0v16z" fill={t.a} />
+        <path d="M0 168v-18a14 14 0 0 1 28 0v18zM34 168v-18a15 15 0 0 1 30 0v18zM70 168v-18a15 15 0 0 1 30 0v18zM106 168v-18a15 15 0 0 1 30 0v18zM142 168v-18a15 15 0 0 1 30 0v18zM178 168v-18a14 14 0 0 1 22-11v29z" fill={t.a} stroke={t.bg} strokeWidth="4" />
+        <path d="M0 164h200v8H0z" fill={t.bg} />
       </>
     ),
   },
@@ -270,25 +299,33 @@ export const DRAWINGS: { title: 'above' | 'below'; draw: (t: Tone) => ReactNode 
     ),
   },
   {
-    // a kite
+    // two tickets
     title: 'below',
     draw: (t) => (
       <>
-        <path d="M112 14l46 54-68 76-34-90z" fill={t.a} />
-        <path d="M112 14l46 54-50 5zM108 73l-18 71-34-90z" fill={t.b} />
-        <path d="M90 144c-14 22-34-4-50 20" fill="none" stroke={t.ink} strokeWidth="3" />
-        <path d="M66 142l10 14-15 3zM46 148l8 14-14 0z" fill={t.b} />
+        <g transform="rotate(12 100 96)">
+          <path d="M24 62h152v21a13 13 0 0 0 0 26v21H24v-21a13 13 0 0 0 0-26z" fill={t.a} />
+        </g>
+        <g transform="rotate(-9 100 92)">
+          <path d="M20 54h160v23a15 15 0 0 0 0 30v23H20v-23a15 15 0 0 0 0-30z" fill={t.b} stroke={t.bg} strokeWidth="4" />
+          <path d="M136 62v62" fill="none" stroke={t.bg} strokeWidth="4" strokeDasharray="7 6.7" />
+          <path d="M80 67l7.3 16.6 18 1.7-13.6 12 4 17.7L80 105.8l-15.7 9.2 4-17.7-13.6-12 18-1.7z" fill={t.bg} />
+        </g>
       </>
     ),
   },
   {
-    // an umbrella
+    // a projector
     title: 'below',
     draw: (t) => (
       <>
-        <path d="M97 24h6v114a19 19 0 0 1-38 0h6a13 13 0 0 0 26 0z" fill={t.ink} opacity=".85" />
-        <path d="M22 98c2-38 34-64 78-64s76 26 78 64c-10-10-28-10-39 0-10-10-28-10-39 0-11-10-29-10-39 0-11-10-29-10-39 0z" fill={t.a} />
-        <path d="M61 98c2-34 16-56 39-64 23 8 37 30 39 64-10-10-28-10-39 0-11-10-29-10-39 0z" fill={t.b} />
+        <path d="M134 116l66-40v92l-66-34z" fill={t.b} />
+        <circle cx="54" cy="58" r="33" fill={t.a} />
+        <circle cx="106" cy="68" r="23" fill={t.a} />
+        <path d="M47 41a7 7 0 0 1 14 0a7 7 0 0 1-14 0zM47 75a7 7 0 0 1 14 0a7 7 0 0 1-14 0zM30 58a7 7 0 0 1 14 0a7 7 0 0 1-14 0zM64 58a7 7 0 0 1 14 0a7 7 0 0 1-14 0zM101 56a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM101 80a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM89 68a5 5 0 0 1 10 0a5 5 0 0 1-10 0zM113 68a5 5 0 0 1 10 0a5 5 0 0 1-10 0z" fill={t.bg} />
+        <path d="M36 98h84v52H36z" fill={t.a} />
+        <path d="M46 108h26v32H46z" fill={t.bg} />
+        <path d="M120 113h14v24h-14zM48 150h11l-9 18H38zM97 150h11l10 18h-12z" fill={t.ink} opacity=".85" />
       </>
     ),
   },
@@ -305,11 +342,60 @@ export const DRAWINGS: { title: 'above' | 'below'; draw: (t: Tone) => ReactNode 
       </>
     ),
   },
+  {
+    // popcorn
+    title: 'below',
+    draw: (t) => (
+      <>
+        <path d="M50 82a17 17 0 0 1 8-32a20 20 0 0 1 34-16a19 19 0 0 1 34 7a18 18 0 0 1 22 22a15 15 0 0 1 4 23z" fill={t.b} />
+        <path d="M66 62a10 10 0 0 1 17-4M92 50a11 11 0 0 1 19 2M112 74a10 10 0 0 1 17-6M80 76a9 9 0 0 1 15-3" fill="none" stroke={t.bg} strokeWidth="4" strokeLinecap="round" />
+        <path d="M44 82h112l-14 86H58z" fill={t.a} />
+        <path d="M63 82h15l6 86H70zM92.5 82h15l-2 86h-11zM122 82h15l-7 86h-14z" fill={t.bg} />
+      </>
+    ),
+  },
+  {
+    // a strip of film
+    title: 'below',
+    draw: (t) => (
+      <g transform="rotate(-15 100 92)">
+        <path d="M-30 44h260v96H-30z" fill={t.a} />
+        <path d="M-14 62h64v60h-64zM68 62h64v60H68zM150 62h64v60h-64z" fill={t.b} />
+        <path d="M-22 48h10v8h-10zM0 48h10v8H0zM22 48h10v8H22zM44 48h10v8H44zM66 48h10v8H66zM88 48h10v8H88zM110 48h10v8h-10zM132 48h10v8h-10zM154 48h10v8h-10zM176 48h10v8h-10zM198 48h10v8h-10zM-22 128h10v8h-10zM0 128h10v8H0zM22 128h10v8H22zM44 128h10v8H44zM66 128h10v8H66zM88 128h10v8H88zM110 128h10v8h-10zM132 128h10v8h-10zM154 128h10v8h-10zM176 128h10v8h-10zM198 128h10v8h-10z" fill={t.bg} />
+        <path d="M83 122a17 17 0 0 1 34 0z" fill={t.bg} />
+      </g>
+    ),
+  },
+  {
+    // the lights on an opening night
+    title: 'above',
+    draw: (t) => (
+      <>
+        <path d="M46 282L118 166h54L62 288z" fill={t.a} />
+        <path d="M154 282L82 166H28l110 122z" fill={t.b} />
+        <path d="M97 200l27-34h-9L82 166h-9z" fill={t.bg} opacity=".25" />
+        <path d="M34 274l26 17-6 9H26zM166 274l-26 17 6 9h28z" fill={t.ink} opacity=".85" />
+      </>
+    ),
+  },
+  {
+    // the director's chair
+    title: 'above',
+    draw: (t) => (
+      <>
+        <path d="M46 176h9v70h-9zM145 176h9v70h-9z" fill={t.a} />
+        <path d="M42 182h116v30H42z" fill={t.b} />
+        <path d="M34 224h34v7H34zM132 224h34v7h-34z" fill={t.a} />
+        <path d="M40 242h120v13H40z" fill={t.b} />
+        <path d="M44 255h13l99 45h-22zM156 255h-13l-99 45h22z" fill={t.a} />
+      </>
+    ),
+  },
 ]
 
 // The drawing, the colours, which of the two lighter colours is the main
 // one, and which way round it all is are chosen apart from each other.
-// That makes some 800 covers, so two films side by side seldom look alike
+// That makes some 1000 covers, so two films side by side seldom look alike
 // although nothing but its own title and year decides about a film's cover.
 function choose(title: string, year?: number) {
   const h = hash(title + (year || ''))
@@ -321,30 +407,39 @@ function choose(title: string, year?: number) {
   }
 }
 
-// Drawing is what is on a drawn cover: some three shapes and the title.
-// The colour behind them is the cover's own background.
-function Drawing({ c, title, year }: { c: ReturnType<typeof choose>; title: string; year?: number }) {
+// Band is what makes a film's case of a cover, and not a book's: along the
+// upper edge, with the sign for playing. (brand.tsx draws it without words.)
+export const Band = ({ t }: { t: Tone }) => (
+  <>
+    <path d="M0 0h200v25H0z" fill={t.band} />
+    <path d="M15 6.5v12l10.5-6z" fill={t.said} />
+  </>
+)
+
+// Drawing is what is on a drawn cover: the band, some three shapes and the
+// title. The colour behind them is the cover's own background.
+function Drawing({ c, title, year, show }: { c: ReturnType<typeof choose>; title: string; year?: number; show?: boolean }) {
   const { t, mirrored, title: where, draw } = c
-  const { size, lines } = fit(title, 172, where === 'above' ? (year ? 118 : 138) : year ? 82 : 96)
-  // Above the drawing the title hangs from the top; below, it stands on
+  const { size, lines } = fit(title, 172, where === 'above' ? 120 : 88)
+  // Above the drawing the title hangs from the band; below, it stands on
   // the foot of the cover.
-  const first = where === 'above' ? 18 + size * 0.86 : 274 - (year ? 20 : 0) - (lines.length - 1) * size * 1.08 - size * 0.12
-  const last = first + (lines.length - 1) * size * 1.08
+  const first = where === 'above' ? 37 + size * 0.86 : 280 - (lines.length - 1) * size * LINE - size * 0.12
+  const shapes = mirrored ? <g transform={mirrored}>{draw(t)}</g> : draw(t)
   return (
     <>
-      {mirrored ? <g transform={mirrored}>{draw(t)}</g> : draw(t)}
+      {where === 'above' ? shapes : <g transform="translate(0 21)">{shapes}</g>}
+      <Band t={t} />
+      <text className="drawn-kind" fill={t.said} x="32" y="17.6">
+        {show ? 'SHOW' : 'FILM'}
+        {year ? ` · ${year}` : ''}
+      </text>
       <g className="drawn-title" fill={t.ink} fontSize={size}>
         {lines.map((l, i) => (
-          <text key={i} x="15" y={first + i * size * 1.08}>
+          <text key={i} x="15" y={first + i * size * LINE}>
             {l}
           </text>
         ))}
       </g>
-      {year ? (
-        <text className="drawn-year" fill={t.ink} x="15.5" y={where === 'above' ? last + 24 : 274} fontSize="15">
-          {year}
-        </text>
-      ) : null}
     </>
   )
 }
@@ -362,14 +457,14 @@ export const Near = createContext(true)
 // a poster is its background. Neither makes the browser measure the page
 // again. In a library of a thousand films that would be most of the work of
 // scrolling.
-export const Cover = memo(function Cover({ id, title, year, has }: { id: string; title: string; year?: number; has: boolean }) {
+export const Cover = memo(function Cover({ id, title, year, has, show }: { id: string; title: string; year?: number; has: boolean; show?: boolean }) {
   const near = useContext(Near)
   const [broken, setBroken] = useState('')
   const poster = has && broken !== id ? `/api/items/${id}/poster` : ''
   const drawn = poster ? undefined : choose(title, year)
   return (
     <svg {...sheet} style={drawn ? { background: drawn.t.bg } : near ? { backgroundImage: `url(${poster})` } : undefined}>
-      {near && (drawn ? <Drawing c={drawn} title={title} year={year} /> : <Try src={poster} onBroken={() => setBroken(id)} />)}
+      {near && (drawn ? <Drawing c={drawn} title={title} year={year} show={show} /> : <Try src={poster} onBroken={() => setBroken(id)} />)}
     </svg>
   )
 })

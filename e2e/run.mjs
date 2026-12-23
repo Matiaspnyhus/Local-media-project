@@ -1084,10 +1084,12 @@ try {
     assert.ok(!body.includes(Buffer.from('a good password')))
   })
 
+  const longName = 'The Very Long Evening on Which Nobody Could Agree on What to Watch'
+
   // The letters of a long collection are worked out by the page, and the order
   // of the films by the PC. Here the two have to agree.
   await step('forty films have letters to jump to, in the order the PC keeps, keyboard only', async () => {
-    const names = ['12 Lanterns', '7 Bridges', "'Til the Tide Turns", 'A', 'A Blue Door', 'An Open Window', 'The Amber Ferry', 'Amber Road', 'Anchor', 'the quiet Harbour', 'The Zither', 'Theatre Street', 'Åse on the Ice', 'Élan']
+    const names = ['12 Lanterns', '7 Bridges', "'Til the Tide Turns", 'A', 'A Blue Door', 'An Open Window', 'The Amber Ferry', 'Amber Road', 'Anchor', 'the quiet Harbour', 'The Zither', 'Theatre Street', 'Åse on the Ice', 'Élan', longName]
     for (let i = 0; names.length < 36; i++) names.push(`${i % 3 ? '' : 'The '}${'Copper,Distant,Early,Hollow,Kestrel,Last,Midnight,Orchard,Paper,Silver,Winter'.split(',')[i % 11]} ${i % 2 ? 'Signal' : 'Kitchen'}`)
     // Exact copies of one file are one film to the PC, whatever they are called,
     // so each gets its name written into it, in a box that players skip.
@@ -1133,6 +1135,103 @@ try {
     assert.equal((await at()).film, last.film, 'back from a film, the keyboard is on the same film')
     // The PC is still looking into the new files; the folder is removed below.
     await setupPage.waitForFunction(async () => (await (await fetch('/api/home')).json()).inspection.pending === 0, null, { timeout: 60000, polling: 500 })
+  })
+
+  await step('films and shows keep a place of their own when one goes from one list to the other, keyboard only', async () => {
+    const shown = (start) => setupPage.evaluate((s) => {
+      const bar = document.querySelector('.switch-bar').getBoundingClientRect().bottom
+      const all = Array.from(document.querySelectorAll(`[data-key^="${s}"]`)).map((e) => ({ name: e.textContent, top: Math.round(e.getBoundingClientRect().top - bar) }))
+      return all.find((e) => e.top >= 0) || { name: '', top: NaN }
+    }, start)
+    // Far down among the films, by way of a letter.
+    await pressUntilFocused(setupPage, '.plates [tabindex="0"]')
+    for (let i = 0; i < 40 && (await setupPage.evaluate(() => document.activeElement.textContent)) !== 'T'; i++) await setupPage.keyboard.press('ArrowRight')
+    await setupPage.keyboard.press('Enter')
+    await setupPage.keyboard.press('Shift+' + TAB)
+    for (let i = 0; i < 10 && !(await setupPage.evaluate(() => document.activeElement.textContent.startsWith('Shows'))); i++) await setupPage.keyboard.press('Shift+' + TAB)
+    const before = await shown('films:')
+    assert.ok(await setupPage.evaluate(() => window.scrollY > 600), 'the page is far down')
+    await setupPage.keyboard.press('Enter')
+    await setupPage.waitForSelector('[data-key^="shows:"]')
+    const first = await shown('shows:')
+    assert.match(first.name, /Good Show/)
+    assert.ok(first.top < 300, `the first show stands ${first.top} below the bar, and not at the start of its list`)
+    await setupPage.keyboard.press('Shift+' + TAB)
+    await setupPage.keyboard.press('Enter')
+    await setupPage.waitForSelector('[data-key^="films:"]')
+    const after = await shown('films:')
+    assert.equal(after.name, before.name, 'back among the films, the same film is the first below the bar')
+    assert.ok(Math.abs(after.top - before.top) <= 2, `it stood ${before.top} below the bar and now stands ${after.top}`)
+  })
+
+  await step('letters to jump to can be read under the mouse too, by day and in the evening', async () => {
+    const contrast = (selector) => setupPage.evaluate((s) => {
+      const numbers = (c) => (c.match(/[\d.]+/g) || []).map(Number)
+      const bright = (c) => {
+        const [r, g, b] = c.map((v) => (v / 255 <= .04045 ? v / 255 / 12.92 : ((v / 255 + .055) / 1.055) ** 2.4))
+        return .2126 * r + .7152 * g + .0722 * b
+      }
+      const el = document.querySelector(s)
+      let ground = el
+      while (ground.parentElement && numbers(getComputedStyle(ground).backgroundColor)[3] === 0) ground = ground.parentElement
+      const [a, b] = [bright(numbers(getComputedStyle(el).color)), bright(numbers(getComputedStyle(ground).backgroundColor))]
+      return (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
+    }, selector)
+    for (const colorScheme of ['dark', 'light']) {
+      await setupPage.emulateMedia({ colorScheme })
+      for (const letter of ['.plates [aria-current]', '.plates button:not([aria-current])']) {
+        await setupPage.hover(letter)
+        await setupPage.waitForTimeout(300)
+        const r = await contrast(letter)
+        assert.ok(r >= 4.5, `${letter} under the mouse in the ${colorScheme} colours: ${r.toFixed(2)} to 1`)
+      }
+    }
+    await setupPage.mouse.move(0, 0)
+  })
+
+  await step('the whole picture is in view on a phone turned on its side and in a low window, and no page runs off the side of a small phone', async () => {
+    const was = setupPage.viewportSize()
+    const ids = await setupPage.evaluate(async (long) => {
+      const all = (await (await fetch('/api/movies')).json()).items
+      return ['Test Clip', long].map((t) => all.find((it) => it.title === t).id)
+    }, longName)
+    const inside = async (what) => assert.ok(await setupPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} can be pushed sideways`)
+    for (const id of ids) {
+      await setupPage.goto(`${local}/watch/${id}`)
+      await setupPage.waitForSelector('video')
+      for (const [width, height] of [[844, 338], [667, 325], [568, 280], [1280, 580]]) {
+        await setupPage.setViewportSize({ width, height })
+        const at = await setupPage.evaluate(() => {
+          const r = document.querySelector('.screen').getBoundingClientRect()
+          return { top: Math.round(r.top + scrollY), bottom: Math.round(r.bottom + scrollY), width: Math.round(r.width) }
+        })
+        assert.ok(at.top >= 0 && at.bottom <= height && at.width >= 280, `in a window of ${width} by ${height} the picture goes from ${at.top} to ${at.bottom} and is ${at.width} wide`)
+        await inside(`the player at ${width}`)
+      }
+      for (const width of [375, 320]) {
+        await setupPage.setViewportSize({ width, height: 568 })
+        await inside(`the player at ${width}`)
+      }
+    }
+    await setupPage.goto(local)
+    await setupPage.waitForSelector('text=Films (40)')
+    for (const width of [375, 320]) {
+      await setupPage.setViewportSize({ width, height: 568 })
+      await inside(`the library at ${width}`)
+      await focusByText(setupPage, 'Settings')
+      await setupPage.keyboard.press('Enter')
+      await setupPage.waitForSelector('text=Posters and descriptions from the internet')
+      await inside(`the settings at ${width}`)
+      await setupPage.keyboard.press('Escape')
+      await pressUntilFocused(setupPage, '#search')
+      await setupPage.keyboard.type('good')
+      await setupPage.waitForSelector('text=Search results', { state: 'attached' })
+      await inside(`what was found at ${width}`)
+      await setupPage.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
+      await setupPage.keyboard.press('Backspace')
+      await setupPage.waitForSelector('text=Films (40)')
+    }
+    await setupPage.setViewportSize(was)
   })
 
   const real = consoleErrors.filter((e) => !/401|403|Failed to load resource/.test(e))
