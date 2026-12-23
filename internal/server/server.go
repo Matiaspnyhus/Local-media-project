@@ -28,6 +28,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/auth"
+	"github.com/Matiaspnyhus/Local-media-project/internal/db"
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 	"github.com/Matiaspnyhus/Local-media-project/internal/library"
 	"github.com/Matiaspnyhus/Local-media-project/internal/metadata"
@@ -452,7 +453,7 @@ func (s *Server) userFromRequest(r *http.Request) (*User, error) {
 	var created int64
 	err = s.db.QueryRow(`SELECT u.id, u.name, u.role, s.id, s.created_at FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.revoked_at IS NULL`, auth.HashToken(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.SessionID, &created)
-	if errors.Is(err, sql.ErrNoRows) {
+	if notThere(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -464,6 +465,23 @@ func (s *Server) userFromRequest(r *http.Request) (*User, error) {
 	u.SignInEnds = time.Unix(created, 0).Add(sessionLife).Unix()
 	return &u, nil
 }
+
+// cannotSignIn answers when the accounts or the sign-ins cannot be read or
+// written. It is nothing that the person who asks has got wrong, and the
+// owner cannot be told on the first screen: nobody gets that far.
+func (s *Server) cannotSignIn(w http.ResponseWriter, err error) {
+	s.cannot("look up who is signed in", err)
+	cause := db.Cause(err)
+	text := "Nobody can be signed in at the moment, because " + cannotSave[cause] + "."
+	if cause == db.Damaged {
+		text = "Nobody can be signed in at the moment, because the file in which Local Media keeps the accounts is damaged. Close Local Media on the PC and start it again: it then uses the newest good copy of that file."
+	}
+	writeErr(w, http.StatusInternalServerError, text)
+}
+
+// notThere reports whether the database has answered, and what was asked for
+// is not in it.
+func notThere(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
 // signInExpired reports whether a sign-in made at created (in Unix
 // seconds) has run out.
