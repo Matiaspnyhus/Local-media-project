@@ -907,6 +907,34 @@ func TestOtherFaultsAreNotBlamedOnATrack(t *testing.T) {
 	}
 }
 
+// The numbers that ffmpeg ends with, as each system passes them on. They are
+// tried here in all their forms, since a test can only ever bring about that
+// of the system it runs on: what matters most is how Windows says that the
+// disk is full.
+func TestWhatTheNumberFFmpegEndsWithSays(t *testing.T) {
+	for reason, what := range map[int64]string{2: "it is not there", 5: "the drive fails", 13: "it may not be read", 27: "the file would be too large",
+		28: "the disk is full", 30: "the drive may not be written to", 122: "there is no more room for this person"} {
+		// On Linux and macOS, on Windows, and on a Windows of 32 bits.
+		for _, code := range []int64{256 - reason, 1<<32 - reason, -reason} {
+			if !saysWhy(int(code)) {
+				t.Errorf("%s (%d): it is put down to the film", what, code)
+			}
+		}
+		if saysWhy(int(reason)) {
+			t.Errorf("%d is not how ffmpeg says that %s", reason, what)
+		}
+	}
+	if !saysWhy(255) {
+		t.Error("being asked to stop is put down to the film")
+	}
+	for code, what := range map[int64]string{1: "something went wrong", 69: "too much could not be read", 183: "invalid data", 1<<32 - 1094995529: "invalid data, on Windows",
+		234: "an invalid argument", 1<<32 - 22: "an invalid argument, on Windows", 0xC0000005: "it crashed, on Windows", 0xC0000374: "it crashed, on Windows"} {
+		if saysWhy(int(code)) {
+			t.Errorf("%s (%d): the film is not thought of", what, code)
+		}
+	}
+}
+
 // A track that calls itself text and turns out, when copied, not to be
 // (or to hold more than any film has words) is left out like a damaged
 // one; the film's other tracks are a result.
