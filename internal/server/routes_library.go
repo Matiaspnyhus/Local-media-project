@@ -176,6 +176,14 @@ func applyOverrides(c *playback.Caps, userAgent string) {
 	if c.Tall == nil {
 		c.Tall = maps.Clone(c.Video)
 	}
+	// That page did not ask about Dolby Vision profile 5 either (one that
+	// asks sends the answer, yes or no), and such a film was sent to any
+	// device that plays its HEVC. It is not refused now on the strength of
+	// a question nobody put: the device answers for itself once its page
+	// has been loaded again.
+	if _, asked := c.Video["dovi5"]; !asked && c.Video != nil {
+		c.Video["dovi5"] = true
+	}
 }
 
 // version is one copy of a film or an episode. Most have one; a film kept

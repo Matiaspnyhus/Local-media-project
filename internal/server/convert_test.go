@@ -523,6 +523,31 @@ func TestAnOlderPagesReportIsReadAsItWas(t *testing.T) {
 	if p := playback.DecideFor(film, &old, playback.Want{Audio: -1, Subtitle: -1}, can); p.Method != playback.Direct {
 		t.Errorf("a 4K film on a device with an older page's report: %+v", p)
 	}
+
+	// Nor did that page ask whether the device shows Dolby Vision of the
+	// kind that needs it (profile 5). Such a film played on the device as it
+	// was. It must not be refused, with words that say the device was asked
+	// and cannot, before the page has been loaded again and has asked.
+	vision := playback.Media{Probed: true, Container: "mp4", Video: []playback.Track{{Codec: "hevc", Tag: "hvc1", BitDepth: 10, Width: 3840, Height: 2160, Transfer: playback.PQ, DoVi: 5}},
+		Audio: []playback.Track{{Codec: "aac", Channels: 2}}}
+	tv := func(more map[string]bool) *playback.Caps {
+		c := playback.Caps{Containers: map[string]bool{"mp4": true}, Video: map[string]bool{"hevc": true, "hevc10": true, "h264": true}, Audio: map[string]bool{"aac": true}, HLS: true}
+		for name, plays := range more {
+			c.Video[name] = plays
+		}
+		applyOverrides(&c, "Mozilla/5.0 Safari/605")
+		return &c
+	}
+	if p := playback.DecideFor(vision, tv(nil), playback.Want{Audio: -1, Subtitle: -1}, can); p.Method != playback.Direct {
+		t.Errorf("a Dolby Vision film on a device with an older page's report: %s/%s %q", p.Playable, p.Method, p.Reasons)
+	}
+	// A page that asks sends the answer, yes or no.
+	if p := playback.DecideFor(vision, tv(map[string]bool{"dovi5": false}), playback.Want{Audio: -1, Subtitle: -1}, can); p.Method == playback.Direct {
+		t.Error("a device that was asked, and does not show this kind of Dolby Vision, is sent the film as it is")
+	}
+	// A report that lists no picture formats at all is read without harm.
+	bare := playback.Caps{Containers: map[string]bool{"mp4": true}}
+	applyOverrides(&bare, "Mozilla/5.0 Chrome/130")
 }
 
 // The page reads the decision by the names of its fields. Every name the
