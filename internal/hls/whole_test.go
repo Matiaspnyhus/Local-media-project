@@ -15,7 +15,7 @@ import (
 // the encoder.
 func stepsOf(t *testing.T, spec Spec) string {
 	t.Helper()
-	a := args(spec, 0, 8, 60)
+	a := args(spec, 0)
 	return a[slices.Index(a, "-filter_complex")+1]
 }
 
@@ -118,7 +118,7 @@ func TestAnOrdinaryFilmIsOnlyMadeSmaller(t *testing.T) {
 		t.Errorf("%+v is converted as %+v, way %d, half-pictures made whole: %v", facts, c.Colour, c.Tone, c.Deinterlace)
 	}
 	for _, from := range []int{0, 2} {
-		a := args(spec, from, 8, 60)
+		a := args(spec, from)
 		got := runFfmpeg(t, ffmpeg, nil, a...)
 		// The same command without all that is meant for others.
 		at := slices.Index(a, "-filter_complex") + 1

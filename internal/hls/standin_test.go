@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -284,6 +285,22 @@ func standIn(t *testing.T, stays bool, stream ...[]byte) (*Manager, func() strin
 	})
 }
 
+// handClock is a clock that only moves when it is told to. The manager
+// measures by it how long something took, and how long nothing happened, so
+// a test can let a minute go by in no time, and is not hurried by a slow
+// machine.
+type handClock struct{ at atomic.Int64 }
+
+func (c *handClock) goOn(d time.Duration) { c.at.Add(int64(d)) }
+
+// byHand gives the manager a clock that the test moves. It is for a manager
+// that nothing has been asked of yet.
+func byHand(m *Manager) *handClock {
+	c := &handClock{}
+	m.clock = func() time.Time { return time.Unix(1_800_000_000, c.at.Load()) }
+	return c
+}
+
 // The stand-in's stream is of a film at 23.976 frames a second, whose
 // picture ffmpeg counts in 24,000 ticks a second.
 const standInScale = 24000
@@ -421,7 +438,7 @@ func TestASessionKeepsItsOwnCopyOfHowToConvert(t *testing.T) {
 	})
 	spec := standInSpec(t)
 	token := m.Open(spec)
-	want := strings.Join(args(spec, 0, m.ReadRate, m.Burst), " ")
+	want := strings.Join(args(spec, 0), " ")
 	spec.Convert.W, spec.Convert.Targets[3], spec.Grid.Cuts[3] = 640, 10, 10010
 	if _, err := m.Init(context.Background(), token); err != nil {
 		t.Fatalf("the film whose conversion was changed after it was opened: %v", err)

@@ -357,7 +357,7 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 			}
 			// Each of these films has one sound track, and it goes on to the
 			// picture's last frame: ffmpeg is told to wait for the picture.
-			if c.SoundLasts != 1 || !strings.Contains(strings.Join(args(spec, 0, 8, 60), " "), " -max_interleave_delta 0 ") {
+			if c.SoundLasts != 1 || !strings.Contains(strings.Join(args(spec, 0), " "), " -max_interleave_delta 0 ") {
 				t.Errorf("the sound tracks said to last as long as the picture: %b, want the one there is", c.SoundLasts)
 			}
 			// The ffmpeg that is shipped can make HDR normal in either way.
@@ -533,11 +533,11 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	const alike = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,scale=3840:1600:flags=bicubic:interl=-1,"
 	const ordinary = ",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL" +
 		",setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v] -map [v]"
-	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
+	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 -i film.mkv" +
 		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset veryfast -crf 22 -maxrate 10000k -bufsize 20000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 3,6,9,12,15,18,21,24 -map 0:a:1 -c:a copy" + out
-	if got := strings.Join(args(spec, 0, 8, 60), " "); got != want {
+	if got := strings.Join(args(spec, 0), " "); got != want {
 		t.Errorf("from the top:\n got %s\nwant %s", got, want)
 	}
 	// Chunk 5 is cut at 15.015 s. The run starts reading 2 seconds before
@@ -545,33 +545,33 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	// drops what comes before three frames ahead of the cut, and asks for
 	// key frames from this cut on.
 	spec.AudioCopy, c.Preset, c.MaxRateK = false, SuperFast, 5000
-	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
+	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 -i film.mkv" +
 		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset superfast -crf 22 -maxrate 5000k -bufsize 10000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 15,18,21,24 -map 0:a:1 -af atrim=start=14.890 -c:a aac -ac 2 -b:a 192k" + out
-	if got := strings.Join(args(spec, 5, 8, 60), " "); got != want {
+	if got := strings.Join(args(spec, 5), " "); got != want {
 		t.Errorf("from chunk 5:\n got %s\nwant %s", got, want)
 	}
 	// Chunk 1 is cut at 3.003 s. With a lead-in so long that reading would
 	// begin before the file does, the film is read from the top; what
 	// comes before the chunk is dropped all the same.
-	if near := strings.Join(args(spec, 1, 8, 60), " "); !strings.Contains(near, " -ss 1.008 -noaccurate_seek ") || !strings.Contains(near, ",trim=start=2.878,") {
+	if near := strings.Join(args(spec, 1), " "); !strings.Contains(near, " -ss 1.008 -noaccurate_seek ") || !strings.Contains(near, ",trim=start=2.878,") {
 		t.Errorf("from chunk 1: %s", near)
 	}
 	c.LeadMs = 4000
-	if top := strings.Join(args(spec, 1, 8, 60), " "); strings.Contains(top, "-ss") || strings.Contains(top, "accurate") ||
+	if top := strings.Join(args(spec, 1), " "); strings.Contains(top, "-ss") || strings.Contains(top, "accurate") ||
 		!strings.Contains(top, ",trim=start=2.878,") || !strings.Contains(top, " -af atrim=start=2.878 ") || !strings.Contains(top, " -force_key_frames 3,6,") {
 		t.Errorf("from chunk 1 with a lead-in of 4 seconds: %s", top)
 	}
 	c.LeadMs = 2000
 	// The last chunk still has its own key frame asked for; a film of one
 	// chunk has none to ask for.
-	if last := strings.Join(args(spec, 8, 8, 60), " "); !strings.Contains(last, " -force_key_frames 24 ") {
+	if last := strings.Join(args(spec, 8), " "); !strings.Contains(last, " -force_key_frames 24 ") {
 		t.Errorf("from the last chunk: %s", last)
 	}
 	g1, c1 := Lattice(0, 2960, 3000, 25, 1)
 	c1.W, c1.H, c1.MaxRateK = 320, 180, 2500
-	if one := strings.Join(args(Spec{Path: "x", Grid: g1, AudioTrack: -1, Convert: &c1}, 0, 8, 60), " "); strings.Contains(one, "force_key_frames") || strings.Contains(one, "0:a") || !strings.Contains(one, " -g 152 ") {
+	if one := strings.Join(args(Spec{Path: "x", Grid: g1, AudioTrack: -1, Convert: &c1}, 0), " "); strings.Contains(one, "force_key_frames") || strings.Contains(one, "0:a") || !strings.Contains(one, " -g 152 ") {
 		t.Errorf("a film of one chunk, without sound: %s", one)
 	}
 	// ffmpeg is told to wait for the picture however long it takes beside a
@@ -579,19 +579,19 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	// no other: not one that is not known to (here nothing is known yet),
 	// not when it is another track that lasts, and not when there is no
 	// sound to wait with.
-	if strings.Contains(strings.Join(args(spec, 0, 8, 60), " ")+strings.Join(args(spec, 5, 8, 60), " "), "interleave") {
+	if strings.Contains(strings.Join(args(spec, 0), " ")+strings.Join(args(spec, 5), " "), "interleave") {
 		t.Errorf("beside a sound track not known to last, ffmpeg is told how long to wait")
 	}
 	c.SoundLasts = 0b10 // the second track, which is the one chosen
 	for _, seg := range []int{0, 5} {
-		if on := strings.Join(args(spec, seg, 8, 60), " "); !strings.Contains(on, " -b:a 192k -max_interleave_delta 0 -sn ") {
+		if on := strings.Join(args(spec, seg), " "); !strings.Contains(on, " -b:a 192k -max_interleave_delta 0 -sn ") {
 			t.Errorf("beside a sound track that lasts, from chunk %d: %s", seg, on)
 		}
 	}
 	c.SoundLasts = 0b101
 	silent := spec
 	silent.AudioTrack = -1
-	if strings.Contains(strings.Join(args(spec, 0, 8, 60), " ")+strings.Join(args(silent, 0, 8, 60), " "), "interleave") {
+	if strings.Contains(strings.Join(args(spec, 0), " ")+strings.Join(args(silent, 0), " "), "interleave") {
 		t.Errorf("ffmpeg is told to wait beside a track that stops early because others last, or with no sound at all")
 	}
 	c.SoundLasts = 0
@@ -600,13 +600,13 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	// preset has its word.
 	c.AnchorMs, c.Preset = -42, UltraFast
 	spec.AudioCopy, spec.AudioCodec = true, "aac"
-	if odd := strings.Join(args(spec, 0, 8, 60), " "); !strings.Contains(odd, " -c:a copy -bsf:a aac_adtstoasc ") || !strings.Contains(odd, "start_time=-0.042,") || !strings.Contains(odd, " -preset ultrafast ") {
+	if odd := strings.Join(args(spec, 0), " "); !strings.Contains(odd, " -c:a copy -bsf:a aac_adtstoasc ") || !strings.Contains(odd, "start_time=-0.042,") || !strings.Contains(odd, " -preset ultrafast ") {
 		t.Errorf("AAC passed through, a start below zero, the fastest preset: %s", odd)
 	}
 	// Where the frames are not brought to one size first, the steps may be
 	// built anew for frames of another.
 	c.FrameW, c.FrameH = 0, 0
-	if odd := strings.Join(args(spec, 0, 8, 60), " "); strings.Contains(odd, "reinit") || strings.Contains(odd, "interl=") {
+	if odd := strings.Join(args(spec, 0), " "); strings.Contains(odd, "reinit") || strings.Contains(odd, "interl=") {
 		t.Errorf("a film whose frames are left at their size: %s", odd)
 	}
 }
@@ -642,7 +642,7 @@ func TestConvertCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 			// Nothing from these is ever written into a command.
 			spec.VideoCodec, spec.Owner = `hevc -vf "movie=/etc/passwd"`, `ann; shutdown`
 			for _, seg := range []int{0, 1, 2, 1000, len(g.Cuts) - 1} {
-				a := args(spec, seg, 8, 60)
+				a := args(spec, seg)
 				paths := 0
 				for i, x := range a {
 					switch {
@@ -707,7 +707,7 @@ func TestTheLongestCommandLineFitsOnWindows(t *testing.T) {
 		if err := conv.fits(g); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		a := args(Spec{Path: path, Grid: g, AudioTrack: 11, AudioCopy: true, AudioCodec: "aac", Convert: &conv}, 0, 8, 60)
+		a := args(Spec{Path: path, Grid: g, AudioTrack: 11, AudioCopy: true, AudioCodec: "aac", Convert: &conv}, 0)
 		// As Windows is given it: the arguments with spaces between them,
 		// and quotes round each (more than are needed).
 		n := len(strings.Join(a, `" "`)) + 2 + len(`C:\Program Files\Local Media\ffmpeg.exe" `)
@@ -1122,7 +1122,7 @@ func TestJumpingToWhereTheSoundHasEndedInAConvertedFilm(t *testing.T) {
 func TestAFilmWhoseSoundStopsEarlyStillArrivesAsItIsMade(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	spec, _ := convertSpec(t, ffprobe, convertFilm(t, ffmpeg, "longquiet"))
-	if spec.Convert.SoundLasts != 0 || strings.Contains(strings.Join(args(spec, 0, 8, 60), " "), "interleave") {
+	if spec.Convert.SoundLasts != 0 || strings.Contains(strings.Join(args(spec, 0), " "), "interleave") {
 		t.Fatal("a sound track that stops 56 seconds before the picture is taken for one that lasts")
 	}
 	for _, sound := range []string{"ac3", ""} {

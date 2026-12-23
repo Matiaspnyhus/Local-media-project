@@ -304,7 +304,7 @@ func TestDolbyVisionsOwnColoursAreShownAsNormalOnes(t *testing.T) {
 		}
 		// That is the notes' doing. Without them the picture is purple and
 		// green.
-		a := args(spec, 0, 8, 60)
+		a := args(spec, 0)
 		for i := range a {
 			a[i] = strings.Replace(a[i], "apply_dovi=1", "apply_dovi=0", 1)
 		}

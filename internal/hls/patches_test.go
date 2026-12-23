@@ -178,7 +178,7 @@ func patchFilm(t *testing.T, ffmpeg, pixels string, w, h int, frame []byte, tags
 // returns what it wrote, as a file.
 func convertedOnce(t *testing.T, ffmpeg string, spec Spec) string {
 	t.Helper()
-	return joined(t, runFfmpeg(t, ffmpeg, nil, args(spec, 0, 8, 60)...))
+	return joined(t, runFfmpeg(t, ffmpeg, nil, args(spec, 0)...))
 }
 
 // shown converts a film of n patches and returns the colour a player shows

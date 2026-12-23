@@ -166,7 +166,7 @@ func latticeChunk(g Grid, first, cur int, ms float64) (seg int, lead bool, err e
 // convertArgs builds the ffmpeg command line for one run that converts the
 // picture. The film is decoded, its frames are put on the lattice's ticks,
 // and they are encoded with a key frame at every cut still to come.
-func convertArgs(spec Spec, startSeg, readRate, burst int) []string {
+func convertArgs(spec Spec, startSeg int) []string {
 	c, g := spec.Convert, spec.Grid
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error"}
 	// A run for a chunk in the middle of the film starts reading a little
@@ -192,7 +192,7 @@ func convertArgs(spec Spec, startSeg, readRate, burst int) []string {
 		// asTheFilmIs.
 		a = append(a, "-reinit_filter:v", "0")
 	}
-	a = append(a, "-readrate", strconv.Itoa(readRate), "-readrate_initial_burst", strconv.Itoa(burst), "-i", spec.Path)
+	a = append(a, "-i", spec.Path)
 
 	// The picture, step by step. First all frames are made to be of one kind.
 	chain := c.asTheFilmIs()
