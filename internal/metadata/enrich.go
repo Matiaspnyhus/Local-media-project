@@ -76,11 +76,11 @@ func Enrich(ctx context.Context, d *sql.DB, c *Client, artworkDir string) (Summa
 			}
 			// A year in a file name is sometimes off by one, and TMDB's
 			// year filter is exact: ask again without it.
-			if hit, found = Pick(t.title, t.year, hits); !found && t.year > 0 {
+			if hit, found = pick(t.title, t.year, hits); !found && t.year > 0 {
 				if hits, err = c.search(ctx, kind, t.title, 0); err != nil {
 					return sum, err
 				}
-				hit, found = Pick(t.title, t.year, hits)
+				hit, found = pick(t.title, t.year, hits)
 			}
 		}
 		now := time.Now().Unix()
@@ -164,6 +164,18 @@ func Enrich(ctx context.Context, d *sql.DB, c *Client, artworkDir string) (Summa
 		}
 	}
 	return sum, nil
+}
+
+// pick is Pick for a title nobody has seen before: should comparing it ever
+// make the program crash, the film is simply not found, and the others
+// still are.
+func pick(title string, year int, hits []Result) (hit Result, found bool) {
+	defer func() {
+		if recover() != nil {
+			hit, found = Result{}, false
+		}
+	}()
+	return Pick(title, year, hits)
 }
 
 // episodes names the episodes of one show, one request per season.

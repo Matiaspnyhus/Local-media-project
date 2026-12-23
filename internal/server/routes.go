@@ -365,6 +365,9 @@ func (s *Server) scanAll() (library.ScanResult, error) {
 			s.log.Printf("scan failed: %v", err)
 			continue
 		}
+		for _, name := range res.LeftOut {
+			s.log.Printf("left out, because its name could not be read: %s", name)
+		}
 		total.Added += res.Added
 		total.Moved += res.Moved
 		total.Missing += res.Missing
@@ -375,6 +378,7 @@ func (s *Server) scanAll() (library.ScanResult, error) {
 
 // ScanAll rescans every library; main calls it at start-up.
 func (s *Server) ScanAll() {
+	defer s.survive("looking for new files")
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 	if res, err := s.scanAll(); err == nil {
