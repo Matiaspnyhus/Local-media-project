@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -404,5 +405,39 @@ func TestStateAndDatabaseRestore(t *testing.T) {
 	}
 	if err := RestoreDatabase(filepath.Join(dir, "gone.db"), dbPath); err == nil || read(t, dbPath) != "before the update" {
 		t.Fatal("a missing backup damaged the database")
+	}
+}
+
+// A file that cannot be exchanged leaves all of them as they were: half of
+// one version and half of another is neither.
+func TestRollbackIsAllOrNothing(t *testing.T) {
+	dir := t.TempDir()
+	for name, holds := range map[string]string{
+		"a.exe": "v2 a", "a.exe.previous": "v1 a", "b.txt.previous": "v1 b", "c.exe": "v2 c", "c.exe.previous": "v1 c",
+	} {
+		os.WriteFile(filepath.Join(dir, name), []byte(holds), 0o755)
+	}
+	was := rename
+	defer func() { rename = was }()
+	rename = func(from, to string) error {
+		if from == filepath.Join(dir, "c.exe") {
+			return errors.New("the file is in use")
+		}
+		return was(from, to)
+	}
+	if err := Rollback(dir); err == nil {
+		t.Fatal("it says that it went back")
+	}
+	for name, want := range map[string]string{"a.exe": "v2 a", "a.exe.previous": "v1 a", "b.txt": "<missing>", "b.txt.previous": "v1 b", "c.exe": "v2 c", "c.exe.previous": "v1 c"} {
+		if got := read(t, filepath.Join(dir, name)); got != want {
+			t.Errorf("%s holds %q, want %q", name, got, want)
+		}
+	}
+	rename = was
+	if err := Rollback(dir); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, c := read(t, filepath.Join(dir, "a.exe")), read(t, filepath.Join(dir, "b.txt")), read(t, filepath.Join(dir, "c.exe")); a != "v1 a" || b != "v1 b" || c != "v1 c" {
+		t.Errorf("after the second try: %q %q %q", a, b, c)
 	}
 }

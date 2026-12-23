@@ -478,8 +478,12 @@ func HasPrevious(installDir string) bool {
 	return len(m) > 0
 }
 
+// rename is a variable so that a test can have a file that is in use.
+var rename = os.Rename
+
 // Rollback puts every "name.previous" back in place of "name". The files
-// it displaces are kept as "name.failed" until the next update.
+// it displaces are kept as "name.failed" until the next update. If anything
+// goes wrong part-way, what was already put back is taken out again.
 func Rollback(installDir string) error {
 	prev, err := filepath.Glob(filepath.Join(installDir, "*"+previousSuffix))
 	if err != nil {
@@ -488,19 +492,31 @@ func Rollback(installDir string) error {
 	if len(prev) == 0 {
 		return errors.New("there is no earlier version to go back to")
 	}
+	var done []string
+	undo := func() {
+		for i := len(done) - 1; i >= 0; i-- {
+			cur := done[i]
+			rename(cur, cur+previousSuffix)
+			rename(cur+".failed", cur)
+		}
+	}
 	for _, p := range prev {
 		cur := strings.TrimSuffix(p, previousSuffix)
 		if err := os.Remove(cur + ".failed"); err != nil && !os.IsNotExist(err) {
-			os.Rename(cur+".failed", fmt.Sprintf("%s.stale-%d", cur, time.Now().UnixNano()))
+			rename(cur+".failed", fmt.Sprintf("%s.stale-%d", cur, time.Now().UnixNano()))
 		}
 		if _, err := os.Stat(cur); err == nil {
-			if err := os.Rename(cur, cur+".failed"); err != nil {
+			if err := rename(cur, cur+".failed"); err != nil {
+				undo()
 				return err
 			}
 		}
-		if err := os.Rename(p, cur); err != nil {
+		if err := rename(p, cur); err != nil {
+			rename(cur+".failed", cur)
+			undo()
 			return err
 		}
+		done = append(done, cur)
 	}
 	return nil
 }
@@ -549,9 +565,14 @@ type State struct {
 	DBBackup string `json:"dbBackup"`
 	// SchemaBefore is the database layout the earlier version used. Going
 	// back only needs the backup if the newer version changed it.
-	SchemaBefore int    `json:"schemaBefore"`
-	Result       string `json:"result"` // "pending", "ok", "failed", "undone"
-	Problem      string `json:"problem,omitempty"`
+	SchemaBefore int `json:"schemaBefore"`
+	// Result is "pending", "ok" or "failed". Going back is written down as
+	// "failed" too, with WentBack beside it: the versions one can go back to
+	// know only that one as a reason not to install the version again.
+	// (Versions up to v0.3.1 wrote "undone" when they went back.)
+	Result   string `json:"result"`
+	Problem  string `json:"problem,omitempty"`
+	WentBack bool   `json:"wentBack,omitempty"`
 }
 
 func statePath(dataDir string) string { return filepath.Join(dataDir, "update-state.json") }
@@ -591,11 +612,14 @@ func RestoreDatabase(backup, dbPath string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		return err
+	if _, err = io.Copy(dst, src); err == nil {
+		err = dst.Sync() // all of it is on the disk before it takes the other's name
 	}
-	if err := dst.Close(); err != nil {
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	// The write-ahead files belong to the database being replaced.

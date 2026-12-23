@@ -1,0 +1,249 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Going back to the version before, when an update has changed the
+// database's layout.
+//
+// The version before cannot read the new layout, so the copy that was made
+// just before the update takes the database's place. That copy may be weeks
+// old, and what the household has decided since must not be undone with it:
+// a phone that was signed out stays out, the password in use stays in use,
+// somebody added gets in and somebody taken out does not. (The versions one
+// can go back to have no way of putting any of that right again.) So the
+// copy is given the people, the sign-ins and the settings of the database it
+// replaces, and what has been watched, before it takes its place.
+//
+// The database is exchanged before the program's files are. In between, and
+// if the power goes at that very moment, the newer program finds a database
+// of the earlier layout, which it knows how to bring up to date. The other
+// way round the earlier program would find one that it cannot read.
+
+// carried is what is taken over from the database now in use ("since") into
+// the copy from before the update ("main"). In place of a table's name in
+// braces stand the columns that the table has in both. Films are not carried
+// over: how they are told apart and grouped differs from version to version,
+// and the earlier version looks through the folders by itself when it starts.
+var carried = []string{
+	// The people. Whoever has been taken out goes with everything that was
+	// kept for them.
+	`DELETE FROM users WHERE id NOT IN (SELECT id FROM since.users)`,
+	`UPDATE users SET ({users}) = (SELECT {users} FROM since.users n WHERE n.id = users.id)`,
+	`INSERT INTO users({users}) SELECT {users} FROM since.users WHERE id NOT IN (SELECT id FROM users)`,
+	// Their sign-ins, with those that have ended, and what each device said
+	// it can play.
+	`DELETE FROM sessions`,
+	`INSERT INTO sessions({sessions}) SELECT {sessions} FROM since.sessions`,
+	`INSERT INTO device_reports({device_reports}) SELECT {device_reports} FROM since.device_reports`,
+	// The settings: among them whether versions may install by themselves,
+	// and the key that links to films are signed with.
+	`DELETE FROM settings`,
+	`INSERT INTO settings({settings}) SELECT {settings} FROM since.settings`,
+	// The folders. (Each has its own id for a path for a moment, so that two
+	// that have changed places are not in each other's way.)
+	`DELETE FROM libraries WHERE id NOT IN (SELECT id FROM since.libraries)`,
+	`DELETE FROM item_fts WHERE item_id NOT IN (SELECT id FROM items)`,
+	`UPDATE libraries SET path = id`,
+	`UPDATE libraries SET ({libraries}) = (SELECT {libraries} FROM since.libraries n WHERE n.id = libraries.id)`,
+	`INSERT INTO libraries({libraries}) SELECT {libraries} FROM since.libraries WHERE id NOT IN (SELECT id FROM libraries)`,
+	// What has been watched and chosen, for every film the copy knows. What
+	// the copy says of a film that has left the library since stays.
+	`DELETE FROM progress WHERE item_id IN (SELECT id FROM since.items)`,
+	`INSERT INTO progress({progress}) SELECT {progress} FROM since.progress WHERE item_id IN (SELECT id FROM items)`,
+	`DELETE FROM prefs`,
+	`INSERT INTO prefs({prefs}) SELECT {prefs} FROM since.prefs`,
+	`DELETE FROM track_memory WHERE scope_id IN (SELECT id FROM since.items)`,
+	`INSERT INTO track_memory({track_memory}) SELECT {track_memory} FROM since.track_memory WHERE scope_id IN (SELECT id FROM items)`,
+}
+
+// carriedTables are the tables that carried names in braces.
+var carriedTables = []string{"users", "sessions", "device_reports", "settings", "libraries", "progress", "prefs", "track_memory"}
+
+// between is called after each step of GoBack. Tests look at what a power
+// cut at that moment would leave behind.
+var between = func(step string) {}
+
+// GoBack puts the copy from before the last update in the database's place,
+// with everything above carried over into it. The database must be closed.
+//
+// It returns where the replaced database is kept, which is beside the other
+// copies. When it returns an error, the database in use is the one it was,
+// and nothing is left of the attempt.
+func GoBack(dataDir, copied string) (kept string, err error) {
+	path := filepath.Join(dataDir, FileName)
+	if _, err := os.Stat(copied); err != nil {
+		return "", fmt.Errorf("the copy of the accounts and of what has been watched that was made before the update is not there any more, and the earlier version cannot read the newer one: %w", err)
+	}
+	// First everything is brought together in the one file. What was written
+	// last may still be in a file of its own beside it, which would be left
+	// behind when the file gets another name.
+	if err := oneFile(path); err != nil {
+		return "", carryFailed(err)
+	}
+	between("in one file")
+	ready := path + ".going-back"
+	os.Remove(ready) // left by an attempt that ended half-way
+	defer os.Remove(ready)
+	if err := copyFile(copied, ready); err != nil {
+		return "", carryFailed(err)
+	}
+	between("copied")
+	if err := carryOver(path, ready); err != nil {
+		return "", carryFailed(err)
+	}
+	between("carried over")
+	if kept, err = keepAs(path, dataDir); err != nil {
+		return "", carryFailed(err)
+	}
+	between("kept")
+	// This is the one moment that counts. Before it there is the database as
+	// it was, after it the one for the earlier version, and never neither.
+	if err := rename(ready, path); err != nil {
+		os.Remove(kept)
+		return "", carryFailed(err)
+	}
+	settleFolder(dataDir)
+	between("exchanged")
+	return kept, nil
+}
+
+// ComeBack undoes GoBack: the database it replaced is put in place again.
+// It is for when the program's own files could not be exchanged.
+func ComeBack(dataDir, kept string) error {
+	defer settleFolder(dataDir)
+	return rename(kept, filepath.Join(dataDir, FileName))
+}
+
+// carryFailed says in plain words why going back did not go through.
+func carryFailed(err error) error {
+	switch {
+	case Cause(err) == Full || diskFull(err):
+		return fmt.Errorf("the disk that Local Media keeps its own files on is full. Make some room on it and try again. (%w)", err)
+	case Cause(err) == Busy:
+		return fmt.Errorf("another program is using %s. Try again in a moment. (%w)", theFile, err)
+	}
+	return fmt.Errorf("the passwords and sign-ins in use now could not be carried over to it, and without them old passwords, and devices that have been signed out, would work again. (%w)", err)
+}
+
+// oneFile works everything that was written last into the database's own
+// file, so that nothing belongs to it but that file.
+func oneFile(path string) error {
+	d, err := once(path, "mode=rw&_pragma=busy_timeout(10000)")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if found := state(d); found != whole {
+		return fmt.Errorf("the database in use cannot be read as it should be (%d)", found)
+	}
+	var mode string
+	if err := d.QueryRow(`PRAGMA journal_mode=DELETE`).Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "delete" {
+		return errors.New("another program is still using the database")
+	}
+	if err := d.Close(); err != nil {
+		return err
+	}
+	return settle(path)
+}
+
+// carryOver takes over into the file ready what has been decided and
+// watched in the database at path, all of it or none, and checks the result.
+func carryOver(path, ready string) error {
+	// Nothing is written beside the file: it is thrown away if this fails.
+	d, err := once(ready, "mode=rw&_pragma=foreign_keys(1)&_pragma=journal_mode(MEMORY)")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if _, err := d.Exec(`ATTACH ? AS since`, address(path, "mode=ro")); err != nil {
+		return err
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	columns := []string{}
+	for _, table := range carriedTables {
+		var both sql.NullString
+		if err := tx.QueryRow(`SELECT group_concat(name, ', ') FROM pragma_table_info(?1, 'main')
+		  WHERE name IN (SELECT name FROM pragma_table_info(?1, 'since'))`, table).Scan(&both); err != nil {
+			return err
+		}
+		if both.String == "" {
+			return fmt.Errorf("there is no %s in both", table)
+		}
+		columns = append(columns, "{"+table+"}", both.String)
+	}
+	named := strings.NewReplacer(columns...)
+	for i, step := range carried {
+		if _, err := tx.Exec(named.Replace(step)); err != nil {
+			return fmt.Errorf("step %d: %w", i+1, err)
+		}
+	}
+	var strays int
+	if err := tx.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&strays); err != nil {
+		return err
+	}
+	if strays > 0 {
+		return fmt.Errorf("%d rows would point to nothing", strays)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if err := d.Close(); err != nil {
+		return err
+	}
+	if err := settle(ready); err != nil {
+		return err
+	}
+	if !isGood(ready) {
+		return errors.New("what was made is not good")
+	}
+	return nil
+}
+
+// keepAs gives the database a second name among the copies, where it stays
+// when another takes its place. Where the disk cannot give a file two names,
+// it is copied.
+func keepAs(path, dataDir string) (string, error) {
+	dir := filepath.Join(dataDir, backupDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	for at := time.Now().UTC(); ; at = at.Add(time.Second) {
+		kept := filepath.Join(dir, fmt.Sprintf("localmedia-schema%d-%s.db", SchemaVersion(), at.Format(stampStyle)))
+		if _, err := os.Lstat(kept); err == nil {
+			continue
+		}
+		if os.Link(path, kept) == nil {
+			settleFolder(dir)
+			return kept, nil
+		}
+		if err := copyFile(path, kept); err != nil {
+			os.Remove(kept)
+			return "", err
+		}
+		return kept, nil
+	}
+}
+
+// settleFolder waits until the names in a folder have reached the disk.
+// Windows does that by itself, and does not let it be asked for.
+func settleFolder(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		f.Sync()
+		f.Close()
+	}
+}

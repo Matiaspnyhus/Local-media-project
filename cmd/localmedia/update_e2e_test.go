@@ -116,6 +116,7 @@ type updateStatus struct {
 	Available, LastResult, LastProblem string
 	Current, LastTo, WhyNot, Problem   string
 	CanUndo, Installing                bool
+	LastChecked                        int64
 }
 
 func TestUpdateGoBackAndABrokenUpdate(t *testing.T) {
@@ -248,7 +249,9 @@ func TestUpdateGoBackAndABrokenUpdate(t *testing.T) {
 	}
 	s.waitVersion("v1.0.0", 90*time.Second)
 	stillWatched("after going back to v1.0.0")
-	if st := status(); st.LastResult != "undone" || st.CanUndo {
+	// ("failed", because the published versions leave a version alone only
+	// after that. See wentBack in goback.go.)
+	if st := status(); st.LastResult != "failed" || !strings.Contains(st.LastProblem, "You went back from version v1.1.0") || st.CanUndo {
 		t.Fatalf("after going back: %+v", st)
 	}
 
