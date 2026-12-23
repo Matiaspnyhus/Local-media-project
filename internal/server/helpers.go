@@ -315,7 +315,11 @@ func (s *Server) runSubtitleJob(ctx context.Context, job *subtitleJob, path stri
 	from := path
 	var text []byte
 	if beside {
-		if text = twoByteText(path); text != nil {
+		text, _ = orLeave(ctx, func() ([]byte, error) { return twoByteText(path), nil })
+		if ctx.Err() != nil {
+			return
+		}
+		if text != nil {
 			from = "pipe:0"
 		}
 	}
@@ -541,17 +545,45 @@ func (f cutFilm) beingWritten(was cutFilm) bool {
 // headOf stands for what a file begins with. That stays the same while the
 // rest is being written, and is another in every film. It is "" for a file
 // that is too short to tell, or cannot be read.
+func headOf(closing context.Context, path string) string {
+	head, _ := orLeave(closing, func() (string, error) { return readHead(path), nil })
+	return head
+}
+
+// orLeave does something that waits for the disk a film is on. A read that
+// the program makes itself cannot be called off: on a disk that does not
+// answer it does not end. ffprobe can be stopped, but there are disks on which
+// even that has to wait for the read it is at. So when the program closes
+// (when closing ends), do is given a moment to end, and is then left to
+// itself. Otherwise the program could not be closed, nor be updated, until the
+// disk answered.
 //
-// A read on a disk that does not answer cannot be called off. When ctx ends
-// it is left to itself, so that the program can be closed all the same.
-func headOf(ctx context.Context, path string) string {
-	head := make(chan string, 1)
-	go func() { head <- readHead(path) }()
+// What is left may still go on for a while. It must not touch anything of the
+// server's.
+func orLeave[T any](closing context.Context, do func() (T, error)) (T, error) {
+	var none T
+	if closing.Err() != nil {
+		return none, closing.Err() // nothing new is begun
+	}
+	type answer struct {
+		what T
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		what, err := do()
+		done <- answer{what, err}
+	}()
 	select {
-	case h := <-head:
-		return h
-	case <-ctx.Done():
-		return ""
+	case a := <-done:
+		return a.what, a.err
+	case <-closing.Done():
+	}
+	select {
+	case a := <-done:
+		return a.what, a.err
+	case <-time.After(2 * time.Second):
+		return none, closing.Err()
 	}
 }
 
@@ -697,7 +729,9 @@ func (s *Server) grid(ctx context.Context, fileID, path string, size, mtime, dur
 func (s *Server) plainCuts(ctx context.Context, path string, durationMs int64) hls.Grid {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return plainGrid(hls.PlainCuts(ctx, s.ffprobe, path, durationMs), durationMs)
+	ffprobe := s.ffprobe
+	g, _ := orLeave(s.ctx, func() (hls.Grid, error) { return hls.PlainCuts(ctx, ffprobe, path, durationMs), nil })
+	return plainGrid(g, durationMs)
 }
 
 // findCuts finds the cuts for one state of a file: by the list there is of
@@ -794,7 +828,8 @@ func (s *Server) searchCuts(fileID, library, stamp, path string, film cutFilm, d
 	select {
 	case places <- struct{}{}:
 		ctx, cancel := context.WithTimeout(s.ctx, cutSearchLimit)
-		g, err = hls.FindCuts(ctx, s.ffprobe, path, durationMs)
+		ffprobe := s.ffprobe
+		g, err = orLeave(s.ctx, func() (hls.Grid, error) { return hls.FindCuts(ctx, ffprobe, path, durationMs) })
 		cancel()
 		<-places
 		if err == nil && !usableGrid(g) {
