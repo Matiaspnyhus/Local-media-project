@@ -172,22 +172,22 @@ func TestViewersOwnMarks(t *testing.T) {
 		}
 	}
 	length := 100 * minute
-	do(SaveReport(d, "ann", "film", Report{30 * minute, length, minute}))
-	do(SaveReport(d, "bo", "film", Report{10 * minute, length, minute}))
+	do(saveReport(d, "ann", "film", Report{30 * minute, length, minute}))
+	do(saveReport(d, "bo", "film", Report{10 * minute, length, minute}))
 	is("ann", " film:30m")
 	// Watched: no longer in the middle of it. Nobody else's mark changes.
 	do(SetWatched(d, "ann", "film", true))
 	is("ann", " film:w")
 	is("bo", " film:10m")
 	// Watching it again, and taking that out of "Continue watching".
-	do(SaveReport(d, "ann", "film", Report{40 * minute, length, minute}))
+	do(saveReport(d, "ann", "film", Report{40 * minute, length, minute}))
 	is("ann", " film:w40m")
 	do(ForgetPlace(d, "ann", "film"))
 	is("ann", " film:w")
 	do(ForgetPlace(d, "bo", "film"))
 	is("bo", "")
 	// Not watched after all; and a place outlives the tick.
-	do(SaveReport(d, "ann", "film", Report{40 * minute, length, minute}))
+	do(saveReport(d, "ann", "film", Report{40 * minute, length, minute}))
 	do(SetWatched(d, "ann", "film", false))
 	is("ann", " film:40m")
 	do(SetWatched(d, "ann", "film", true))
@@ -197,7 +197,7 @@ func TestViewersOwnMarks(t *testing.T) {
 	// A season and a show are all their episodes.
 	do(SetWatched(d, "ann", "s1", true))
 	is("ann", " s1e1:w s1e2:w s1e3:w")
-	do(SaveReport(d, "ann", "s2e2", Report{5 * minute, 20 * minute, minute}))
+	do(saveReport(d, "ann", "s2e2", Report{5 * minute, 20 * minute, minute}))
 	do(SetWatched(d, "ann", "s1e2", false))
 	is("ann", " s1e1:w s1e3:w s2e2:5m")
 	do(ForgetPlace(d, "ann", "show"))
@@ -215,7 +215,7 @@ func TestViewersOwnMarks(t *testing.T) {
 			t.Errorf("an item that does not exist: %v", err)
 		}
 	}
-	if err := SaveReport(d, "ann", "nothing", Report{30 * minute, length, minute}); err == nil {
+	if err := saveReport(d, "ann", "nothing", Report{30 * minute, length, minute}); err == nil {
 		t.Error("a place in an item that does not exist was saved")
 	}
 }

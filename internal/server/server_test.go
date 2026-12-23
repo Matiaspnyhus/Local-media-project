@@ -451,17 +451,26 @@ func TestStreamCannotLeaveTheLibraryFolder(t *testing.T) {
 	os.Symlink(secret, filepath.Join(e.media, "trick.mp4"))
 
 	id := e.firstItem(c, "clip")
-	var sid string
+	var sid, fileID string
 	e.s.db.QueryRow(`SELECT id FROM sessions LIMIT 1`).Scan(&sid)
+	e.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, id).Scan(&fileID)
+	// Play makes no link to a file it cannot open, so this one is made here,
+	// the way Play does it.
+	exp := time.Now().Add(time.Hour).Unix()
+	link := "/stream/" + fileID + "?e=" + strconv.FormatInt(exp, 10) + "&s=" + sid + "&g=" + auth.SignLink(e.s.linkKey, fileID, exp, sid)
+	if w := e.do("GET", link, remote, nil, nil); w.Code != 200 {
+		t.Fatalf("the link does not work at all: %d %s", w.Code, w.Body)
+	}
 	for _, rel := range []string{"../secret.txt", "trick.mp4", "/etc/passwd", "Films/../../secret.txt"} {
 		if _, err := e.s.db.Exec(`UPDATE files SET rel_path=? WHERE version_id IN (SELECT id FROM versions WHERE item_id=?)`, rel, id); err != nil {
 			t.Fatal(err)
 		}
-		var p playOut
-		decode(t, e.do("POST", "/api/items/"+id+"/play", remote, c, nil), &p)
-		w := e.do("GET", p.URL, remote, nil, nil)
-		if w.Code == 200 || strings.Contains(w.Body.String(), "private") {
-			t.Errorf("rel_path %q escaped the library: %d %q", rel, w.Code, w.Body)
+		for what, w := range map[string]*httptest.ResponseRecorder{
+			"Play": e.do("POST", "/api/items/"+id+"/play", remote, c, nil), "a link": e.do("GET", link, remote, nil, nil),
+		} {
+			if w.Code == 200 || strings.Contains(w.Body.String(), "private") {
+				t.Errorf("rel_path %q escaped the library through %s: %d %q", rel, what, w.Code, w.Body)
+			}
 		}
 	}
 }

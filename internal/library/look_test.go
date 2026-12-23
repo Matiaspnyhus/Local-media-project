@@ -194,6 +194,11 @@ func (h *house) item(p string) string {
 	return id
 }
 
+func saveReport(d *sql.DB, user, item string, r Report) error {
+	_, err := SaveReport(d, user, item, r)
+	return err
+}
+
 // watch lets somebody watch a film to its end.
 func (h *house) watch(user, p string) {
 	h.t.Helper()
@@ -205,7 +210,7 @@ func (h *house) watch(user, p string) {
 // stop lets somebody stop in the middle of a film, at this minute of 100.
 func (h *house) stop(user, p string, minute int64) {
 	h.t.Helper()
-	if err := SaveReport(h.d, user, h.item(p), Report{Place: minute * 60_000, Length: 100 * 60_000, Played: NotSaid}); err != nil {
+	if err := saveReport(h.d, user, h.item(p), Report{Place: minute * 60_000, Length: 100 * 60_000, Played: NotSaid}); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -582,7 +587,7 @@ func TestADriveThatHangs(t *testing.T) {
 			go func() { res, _ := Scan(h.d, h.libs["Films"]); done <- res }()
 			time.Sleep(50 * time.Millisecond)
 			began := time.Now()
-			if err := SaveReport(h.d, "ann", one, Report{Place: 600_000, Length: 6_000_000, Played: NotSaid}); err != nil {
+			if err := saveReport(h.d, "ann", one, Report{Place: 600_000, Length: 6_000_000, Played: NotSaid}); err != nil {
 				t.Error(err)
 			}
 			if took := time.Since(began); took > 200*time.Millisecond {

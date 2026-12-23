@@ -38,15 +38,15 @@ func (s *Server) routeTable() []Route {
 		{"GET", "/api/shows", Session, s.handleShows},
 		{"GET", "/api/shows/{id}", Session, s.handleShow},
 		{"GET", "/api/search", Session, s.handleSearch},
-		{"POST", "/api/items/{id}/play", Session, s.handlePlay},
+		{"POST", "/api/items/{id}/play", Session, s.ifThere(s.handlePlay)},
 		{"GET", "/api/items/{id}/poster", Session, s.handlePoster},
 		{"PUT", "/api/items/{id}/progress", Session, s.handleProgress},
 		{"PUT", "/api/items/{id}/watched", Session, s.handleWatched},
 		{"DELETE", "/api/items/{id}/place", Session, s.handleForgetPlace},
 		{"PUT", "/api/items/{id}/choice", Session, s.handleChoice},
-		{"POST", "/api/items/{id}/open-local", Session, s.handleOpenLocal},
-		{"GET", "/api/items/{id}/handoff", Session, s.handleHandoff},
-		{"GET", "/api/items/{id}/handoff.xspf", Session, s.handleHandoffXSPF},
+		{"POST", "/api/items/{id}/open-local", Session, s.ifThere(s.handleOpenLocal)},
+		{"GET", "/api/items/{id}/handoff", Session, s.ifThere(s.handleHandoff)},
+		{"GET", "/api/items/{id}/handoff.xspf", Session, s.ifThere(s.handleHandoffXSPF)},
 		{"GET", "/api/files/{fileID}/subtitles/{key}", Session, s.handleSubtitle},
 		{"POST", "/api/hls/{token}/stop", Session, s.handleHLSStop},
 		{"GET", "/api/prefs", Session, s.handleGetPrefs},
@@ -60,6 +60,10 @@ func (s *Server) routeTable() []Route {
 		{"GET", "/api/libraries", Owner, s.handleLibraries},
 		{"POST", "/api/libraries", Owner, s.handleAddLibrary},
 		{"POST", "/api/libraries/scan", Owner, s.handleScan},
+		{"GET", "/api/libraries/unreadable", Owner, s.handleUnreadable},
+		{"DELETE", "/api/libraries/{id}", Owner, s.handleRemoveLibrary},
+		{"POST", "/api/libraries/{id}/moved", Owner, s.handleLibraryMoved},
+		{"DELETE", "/api/notices/{id}", Owner, s.handleDismissNotice},
 		{"GET", "/api/support-bundle", Owner, s.handleSupportBundle},
 		{"GET", "/api/settings", Owner, s.handleSettings},
 		{"GET", "/api/update", Owner, s.handleUpdateStatus},
@@ -207,7 +211,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"urls": s.LANURLs()})
+	writeJSON(w, http.StatusOK, map[string]any{"urls": append([]string{}, s.LANURLs()...)}) // never null
 }
 
 // handleQR draws a QR code for one of the server's own home addresses. It
@@ -252,103 +256,6 @@ func clip(s string, n int) string {
 		return s[:n]
 	}
 	return s
-}
-
-func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(`SELECT l.id, l.name, l.path, (SELECT count(*) FROM files f WHERE f.library_id=l.id AND f.missing=0) FROM libraries l ORDER BY l.created_at`)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not read the folders.")
-		return
-	}
-	defer rows.Close()
-	type lib struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Path  string `json:"path"`
-		Files int    `json:"files"`
-	}
-	out := []lib{}
-	for rows.Next() {
-		var l lib
-		rows.Scan(&l.ID, &l.Name, &l.Path, &l.Files)
-		out = append(out, l)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"libraries": out})
-}
-
-func (s *Server) handleAddLibrary(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Folder string `json:"folder"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	id, err := library.Add(s.db, in.Folder)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	res, _ := library.Scan(s.db, id)
-	s.inspectSoon()
-	s.enrichSoon()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "scan": res})
-}
-
-func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	res, err := s.scanAll()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "The scan failed.")
-		return
-	}
-	s.inspectSoon()
-	s.enrichSoon()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "scan": res})
-}
-
-func (s *Server) scanAll() (library.ScanResult, error) {
-	var total library.ScanResult
-	rows, err := s.db.Query(`SELECT id FROM libraries`)
-	if err != nil {
-		return total, err
-	}
-	var libs []string
-	for rows.Next() {
-		var id string
-		rows.Scan(&id)
-		libs = append(libs, id)
-	}
-	rows.Close()
-	for _, id := range libs {
-		res, err := library.Scan(s.db, id)
-		if err != nil {
-			s.log.Printf("scan failed: %v", err)
-			continue
-		}
-		for _, name := range res.LeftOut {
-			s.log.Printf("left out, because its name could not be read: %s", name)
-		}
-		total.Added += res.Added
-		total.Moved += res.Moved
-		total.Missing += res.Missing
-		total.Total += res.Total
-	}
-	return total, nil
-}
-
-// ScanAll rescans every library; main calls it at start-up.
-func (s *Server) ScanAll() {
-	defer s.survive("looking for new files")
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	if res, err := s.scanAll(); err == nil {
-		s.log.Printf("scan: %d video files, %d new, %d moved, %d missing", res.Total, res.Added, res.Moved, res.Missing)
-	}
-	s.inspectSoon()
-	s.enrichSoon()
 }
 
 // handleStream serves the original file with range requests. Its policy is

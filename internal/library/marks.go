@@ -132,28 +132,29 @@ func setMark(q queryer, userID, itemID string, m Mark) error {
 	return err
 }
 
-// SaveReport stores what a report changes.
-func SaveReport(d *sql.DB, userID, itemID string, r Report) error {
+// SaveReport stores what a report changes. It says whether there was
+// anything to store.
+func SaveReport(d *sql.DB, userID, itemID string, r Report) (stored bool, err error) {
 	if r.Played == 0 {
-		return nil // nothing (see After), so nobody has to wait for the database
+		return false, nil // (see After) so nobody has to wait for the database
 	}
 	tx, err := d.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	old, err := markOf(tx, userID, itemID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	m := old.After(r, time.Now().Unix())
 	if m == old {
-		return nil
+		return false, nil
 	}
 	if err := setMark(tx, userID, itemID, m); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 // meant says which items a viewer means when they mark one: a film or an
