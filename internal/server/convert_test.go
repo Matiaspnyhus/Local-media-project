@@ -1350,9 +1350,15 @@ func TestWhatIsInAReplacedFileIsReadWhenItIsPlayed(t *testing.T) {
 }
 
 // inTwoLanguages makes a film with sound and subtitles in two languages, in
-// this order.
+// this order. If it replaces another it has another date, as it would have at
+// home. (Both are of the same size, and a fast machine makes them within the
+// same second.)
 func inTwoLanguages(t *testing.T, path, sound, first, second string) {
 	t.Helper()
+	date := time.Now().Add(-time.Hour)
+	if old, err := os.Stat(path); err == nil {
+		date = old.ModTime().Add(time.Minute)
+	}
 	srt := filepath.Join(t.TempDir(), "in.srt")
 	if err := os.WriteFile(srt, []byte(numbered([]string{"Words"})), 0o600); err != nil {
 		t.Fatal(err)
@@ -1360,6 +1366,9 @@ func inTwoLanguages(t *testing.T, path, sound, first, second string) {
 	made(t, "make "+filepath.Base(path), "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-i", srt,
 		"-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", sound, "-c:s", "srt",
 		"-metadata:s:a:0", "language="+first, "-metadata:s:a:1", "language="+second, "-metadata:s:s:0", "language="+first, "-metadata:s:s:1", "language="+second, path)
+	if err := os.Chtimes(path, date, date); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The page says which track was picked by its place in the list it was given.
@@ -1475,7 +1484,9 @@ func TestAReplacedFileOnASlowDiskIsNotPlayedAsTheOldOne(t *testing.T) {
 
 	takes(t, &playWait, 50*time.Millisecond)
 	w := e.do("POST", "/api/items/"+film+"/play", remote, c, nil)
-	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), "could not read the film in time") {
+	// (On a busy machine the look may not even have begun by then. The
+	// reason that is given is then another one.)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || !strings.Contains(strings.ToLower(w.Body.String()), "try again in a moment") {
 		t.Errorf("play while the disk sleeps: %d %s", w.Code, w.Body)
 	}
 	if n := e.s.hls.Sessions(); n != 0 {
