@@ -413,3 +413,16 @@ func TestAskingForTheCodeWhereThereIsNone(t *testing.T) {
 		t.Errorf("left in the data folder: %v", left)
 	}
 }
+
+// Whoever has forgotten a password may have the name wrong as well. A phone
+// that was turned away for that gets in as soon as there is a new password.
+func TestANewPasswordOnThePCForgivesWrongNamesToo(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	for i := 0; i < loginMaxFails; i++ {
+		e.want("a name that nobody has", 401, e.login(remote, fmt.Sprintf("ovner %d", i), "a good password"))
+	}
+	e.want("the right name after that", 429, e.login(remote, "owner", "a good password"))
+	e.want("a new password on the PC", 200, e.setNewPassword(e.newCode(), "a brand new password"))
+	e.want("the phone, with the new password", 200, e.login(remote, "owner", "a brand new password"))
+}
