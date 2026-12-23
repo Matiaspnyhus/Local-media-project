@@ -19,10 +19,16 @@ import (
 // caption that had all of the line's words would give away what somebody is
 // only about to say.
 //
+// There are more ways to the same end. The outline and the shadow can be
+// taken away, the letters can be given no width or no height, and in a line
+// that is timed to music a syllable has another fill until it is sung,
+// which can be one that is not seen.
+//
 // What is made of these instructions here is what the converter was seen to
 // make of them, odd spellings included (TestFlattenHasWordsWhenTheyAreDrawn
-// compares the two). One way of hiding words is not followed: words that
-// are cut away by a frame drawn round nothing ("\clip") count as seen.
+// compares the two). Words that are cut away by a frame drawn round nothing
+// ("\clip"), turned until they are seen from the side, or hidden by what
+// their style says count as seen: those ways are not followed.
 
 // span is a stretch of time, in thousandths of a second.
 type span struct{ from, to int64 }
@@ -38,104 +44,65 @@ type part struct {
 // not seen at all: it leaves less than a thirtieth of it.
 const unseen = 0xF8
 
-// maxTurns is how often letters can change, while their line is up, before
-// it is no longer followed when they are seen and they are taken for seen.
-// A sign that blinks has some dozens of changes.
+// maxTurns is how many changes of one thing are followed while a line is up.
+// With more than that, it is taken to have been seen up to there. A sign
+// that blinks has some dozens of changes.
 const maxTurns = 60
 
-// turn is a change that takes a while: letters become see-through, or stop
-// being so, from one moment to another.
-type turn struct {
-	span
-	into int
+// thing is one of those that decide whether letters are seen.
+type thing int
+
+const (
+	fill   thing = iota
+	unsung       // the fill, until the syllable it is in is sung
+	outline
+	shadow
+	thickX // how thick the outline is, sideways
+	thickY // and upwards
+	fallsX // how far off the shadow falls, sideways
+	fallsY // and downwards
+	wide   // how wide the letters are
+	high   // and how high
+	things // how many there are
+)
+
+// hiders are the instructions that can take letters out of sight and bring
+// them back: what each is about, and how far gone that is by the number it
+// is given, from 0, not at all, to 255, wholly.
+var hiders = []struct {
+	name  string
+	about []thing
+	gone  func(said string) int
+}{
+	{"alpha", []thing{fill, unsung, outline, shadow}, seeThrough},
+	{"1a", []thing{fill}, seeThrough},
+	{"2a", []thing{unsung}, seeThrough},
+	{"3a", []thing{outline}, seeThrough},
+	{"4a", []thing{shadow}, seeThrough},
+	{"bord", []thing{thickX, thickY}, noSize},
+	{"xbord", []thing{thickX}, noSize},
+	{"ybord", []thing{thickY}, noSize},
+	{"shad", []thing{fallsX, fallsY}, noSize},
+	{"xshad", []thing{fallsX}, noShift},
+	{"yshad", []thing{fallsY}, noShift},
+	{"fscx", []thing{wide}, noSize},
+	{"fscy", []thing{high}, noSize},
 }
 
-// through is how far something is seen through, from 0, not at all, to 255,
-// wholly: at first, and after each of the turns it takes.
-type through struct {
-	first int
-	turns []turn
-	lost  bool // there were too many turns; it is taken for seen
-}
-
-func (a through) at(when float64) float64 {
-	if a.lost {
+// noSize is for what is there if it is larger than nothing.
+func noSize(said string) int {
+	if readNumber(said) > 0 {
 		return 0
 	}
-	v := float64(a.first)
-	for _, t := range a.turns {
-		switch {
-		case when <= float64(t.from): // it has not begun
-		case when >= float64(t.to):
-			v = float64(t.into)
-		default:
-			v += (float64(t.into) - v) * (when - float64(t.from)) / float64(t.to-t.from)
-		}
+	return 255
+}
+
+// noShift is for the shadow, which can fall to either side.
+func noShift(said string) int {
+	if readNumber(said) != 0 {
+		return 0
 	}
-	return v
-}
-
-// fading is the instruction that has everything after it fade in and out:
-// as far see-through as the first of three numbers says up to one moment,
-// turning into the second up to another, and from a third to a fourth into
-// the last.
-type fading struct {
-	set     bool
-	through [3]float64
-	at      [4]int64
-}
-
-func (f fading) hides(when float64) bool {
-	between := func(i int, a, b float64) float64 {
-		return a + (b-a)*(when-float64(f.at[i]))/float64(f.at[i+1]-f.at[i])
-	}
-	v := f.through[2]
-	switch {
-	case !f.set:
-		return false
-	case when < float64(f.at[0]):
-		v = f.through[0]
-	case when < float64(f.at[1]):
-		v = between(0, f.through[0], f.through[1])
-	case when < float64(f.at[2]):
-		v = f.through[1]
-	case when < float64(f.at[3]):
-		v = between(2, f.through[1], f.through[2])
-	}
-	return v >= unseen
-}
-
-// look is how letters are drawn, as far as that decides whether they are
-// seen. A line begins with the zero value: the look its style gives it,
-// which is taken to be one that can be seen.
-type look struct {
-	fill, outline, shadow through
-	noOutline, noShadow   bool // there is none, so it cannot be seen either
-	fade                  fading
-}
-
-func (l *look) hides(when float64) bool {
-	return l.fill.at(when) >= unseen &&
-		(l.noOutline || l.outline.at(when) >= unseen) &&
-		(l.noShadow || l.shadow.at(when) >= unseen) ||
-		l.fade.hides(when)
-}
-
-// turn follows an instruction that says how far something is seen through.
-// said is what stands after its name. over is the time the change takes, if
-// the instruction is one of those in "\t(...)", which say what the letters
-// turn into; otherwise it holds at once. (So it does without a number, which
-// means "as the style has it", even in "\t(...)".)
-func (a *through) turn(said string, over *span) {
-	value := seeThrough(said)
-	switch {
-	case over == nil || strings.Trim(said, ") \t") == "":
-		*a = through{first: value}
-	case len(a.turns) >= maxTurns:
-		a.lost = true
-	default:
-		a.turns = append(a.turns, turn{*over, value})
-	}
+	return 255
 }
 
 // seeThrough reads how far something is to be seen through: "&HFF&", two
@@ -153,11 +120,279 @@ func seeThrough(said string) int {
 	return n
 }
 
-// turnTime reads the times in front of the instructions in "\t(...)". There
-// are two, or two and a third number that says how even the change is, or
-// none, which means for as long as the line is up. (The second can be 0,
-// which means until its end.) ok is false for more numbers than that, with
-// which the converter leaves all of it.
+// turn is a change that takes a while: something goes, or comes back, from
+// one moment to another.
+type turn struct {
+	span
+	into int
+}
+
+// course is how far gone something is while a line is up, from 0 to 255: at
+// first, and after each of the turns it takes. The zero value has it there
+// all the time.
+type course struct {
+	first  int
+	turns  []turn
+	gone   []span // when it is not seen, by the two above
+	wholly []span // when there is nothing of it left at all
+}
+
+func (c *course) at(when float64) float64 {
+	v := float64(c.first)
+	for _, t := range c.turns {
+		switch {
+		case when <= float64(t.from): // it has not begun
+		case when >= float64(t.to):
+			v = float64(t.into)
+		default:
+			v += (float64(t.into) - v) * (when - float64(t.from)) / float64(t.to-t.from)
+		}
+	}
+	return v
+}
+
+// follow works out when something is gone, for a line that is up for dur.
+func (c *course) follow(dur int64) {
+	c.gone, c.wholly = nil, nil
+	cuts := make([]int64, 0, 2*len(c.turns)+1)
+	for _, t := range c.turns {
+		cuts = append(cuts, t.from, t.to)
+	}
+	divide(cuts, dur, func(s span, middle float64) {
+		v := c.at(middle)
+		if v >= unseen {
+			c.gone = join(c.gone, s)
+		}
+		if v >= 255 {
+			c.wholly = join(c.wholly, s)
+		}
+	})
+}
+
+// look is how letters are drawn, as far as that decides whether they are
+// seen. A line begins with the look its style gives it, which is taken to be
+// one that can be seen: that is the zero value.
+type look struct {
+	of    [things]course
+	fade  []span // when everything is faded out
+	fades bool   // there was an instruction for that; a second does not count
+
+	// In a line timed to music: how the syllable at this place is ("k", "kf"
+	// or "ko"), when it is sung, and for how long.
+	timing      string
+	sung, lasts int64
+	timed       bool // a number was given, so it is meant
+}
+
+// follow has the look be as an instruction says, for a line that is up for
+// dur. over is the time the change takes, if the instruction is one of those
+// in "\t(...)", which say what the letters turn into; otherwise it holds at
+// once. It reports whether the instruction is one that has to do with
+// whether letters are seen.
+func (l *look) follow(tag string, over *span, dur int64) bool {
+	for _, h := range hiders {
+		said, ok := strings.CutPrefix(tag, h.name)
+		if !ok {
+			continue
+		}
+		said = argument(said)
+		for _, t := range h.about {
+			c := &l.of[t]
+			switch {
+			case said == "":
+				// Without a number it is as the style has it, and that at
+				// once, even in "\t(...)".
+				*c = course{}
+				continue
+			case over == nil:
+				*c = course{first: h.gone(said)}
+			case len(c.turns) >= maxTurns:
+				*c = course{turns: []turn{{*over, h.gone(said)}}}
+			default:
+				c.turns = append(c.turns, turn{*over, h.gone(said)})
+			}
+			c.follow(dur)
+		}
+		return true
+	}
+	switch {
+	case strings.HasPrefix(tag, "fsc"):
+		l.of[wide], l.of[high] = course{}, course{} // back to the size of the style
+	case strings.HasPrefix(tag, "fad"):
+		if gone, ok := readFade(tag, dur); ok && !l.fades {
+			l.fade, l.fades = gone, true
+		}
+	case strings.HasPrefix(tag, "r"):
+		l.of = [things]course{} // "\r": everything back to what the style says
+	case strings.HasPrefix(tag, "k"), strings.HasPrefix(tag, "K"):
+		l.sing(tag)
+	default:
+		return false
+	}
+	return true
+}
+
+// sing follows an instruction that times a syllable to music. It is sung
+// when the ones before it have been, for as long as the instruction says, in
+// hundredths of a second (for a second, if it does not say). Only "\kt" is
+// another matter: it says when the next syllable is sung.
+func (l *look) sing(tag string) {
+	kind := tag[:1]
+	if strings.HasPrefix(tag, "kf") || strings.HasPrefix(tag, "ko") || strings.HasPrefix(tag, "kt") {
+		kind = tag[:2]
+	}
+	said := strings.TrimSpace(argument(tag[len(kind):]))
+	ms := int64(readNumber(said) * 10)
+	if said == "" {
+		ms = 1000
+	} else if said[0] >= '0' && said[0] <= '9' {
+		l.timed = true
+	}
+	switch kind {
+	case "kt":
+		if said == "" {
+			ms = 0
+		}
+		l.sung, l.lasts = ms, 0
+		return
+	case "K":
+		kind = "kf" // the older name for it
+	}
+	l.timing, l.sung, l.lasts = kind, l.sung+l.lasts, ms
+}
+
+// gone says when letters drawn this way are not seen, in a line that is up
+// for dur. For letters that always are it is nil.
+func (l *look) gone(dur int64) []span {
+	gone := func(t thing) []span { return l.of[t].gone }
+	body, edge := gone(fill), gone(outline)
+	if l.timing != "" && (body != nil || gone(unsung) != nil) {
+		// Up to when it is sung a syllable has the one fill, and then the
+		// other. With "\kf" the second goes over it from one side to the
+		// other while it is sung, and both are seen.
+		until := l.sung
+		if l.timing == "kf" {
+			until += l.lasts
+		}
+		body = both(either(gone(unsung), stretch(until, dur, dur)), either(body, stretch(0, l.sung, dur)))
+		if l.timing == "ko" {
+			edge = either(edge, stretch(0, l.sung, dur)) // it has its outline only then
+		}
+	}
+	if body != nil {
+		thin := both(gone(thickX), gone(thickY))
+		edge = either(edge, thin)
+		shade := either(gone(shadow), both(gone(fallsX), gone(fallsY)))
+		if thin != nil && l.timing != "kf" && l.timing != "ko" {
+			// Without an outline, letters throw no shadow if their fill is
+			// wholly gone. If it is all but gone they do, which makers of
+			// signs know: "\1a&HFE&" is how they have a shadow by itself.
+			shade = either(shade, both(thin, l.of[fill].wholly))
+		}
+		body = both(body, both(edge, shade))
+	}
+	return either(body, either(l.fade, either(gone(wide), gone(high))))
+}
+
+// stretch is what there is from one moment to another in the time that a line
+// is up for dur, if there is anything.
+func stretch(from, to, dur int64) []span {
+	if from, to = max(from, 0), min(to, dur); from < to {
+		return []span{{from, to}}
+	}
+	return nil
+}
+
+// divide cuts the time that a line is up at the given moments and calls do
+// for each of the parts, with the moment in its middle. Between two moments
+// at which something changes, the middle stands for all of the part: of what
+// is only going, or coming, half is there.
+func divide(cuts []int64, dur int64, do func(s span, middle float64)) {
+	cuts = append(cuts, dur)
+	slices.Sort(cuts)
+	last := int64(0)
+	for _, cut := range cuts {
+		if cut = min(cut, dur); cut > last {
+			do(span{last, cut}, float64(last+cut)/2)
+			last = cut
+		}
+	}
+}
+
+// join adds a stretch of time to a list of which none begins later.
+func join(list []span, s span) []span {
+	if n := len(list) - 1; n >= 0 && list[n].to >= s.from {
+		list[n].to = max(list[n].to, s.to)
+		return list
+	}
+	return append(list, s)
+}
+
+// both is when two things are the case at once, given when each of them is.
+func both(a, b []span) (list []span) {
+	for len(a) > 0 && len(b) > 0 {
+		if s := (span{max(a[0].from, b[0].from), min(a[0].to, b[0].to)}); s.from < s.to {
+			list = append(list, s)
+		}
+		if a[0].to < b[0].to {
+			a = a[1:]
+		} else {
+			b = b[1:]
+		}
+	}
+	return list
+}
+
+// either is when at least one of two things is the case.
+func either(a, b []span) (list []span) {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	for len(a) > 0 || len(b) > 0 {
+		next := &a
+		if len(a) == 0 || len(b) > 0 && b[0].from < a[0].from {
+			next = &b
+		}
+		list, *next = join(list, (*next)[0]), (*next)[1:]
+	}
+	return list
+}
+
+// rest is when something is not the case while a line is up for dur.
+func rest(a []span, dur int64) (list []span) {
+	last := int64(0)
+	for _, s := range a {
+		if s.from > last {
+			list = append(list, span{last, s.from})
+		}
+		last = s.to
+	}
+	if last < dur || len(a) == 0 {
+		list = append(list, span{last, dur})
+	}
+	return list
+}
+
+// argument is what an instruction is given, out of what stands after its
+// name. It can stand in brackets. (What comes after it there does no harm,
+// as a number is read as far as it is one. A bracket at the end can belong
+// to the "\t(...)" that the instruction is in. Spaces in front are left where
+// they are: before "&HFF&" they matter.)
+func argument(said string) string {
+	if _, inside, ok := strings.Cut(said, "("); ok {
+		said = strings.TrimLeft(inside, " \t")
+	}
+	return strings.TrimRight(said, ") \t")
+}
+
+// turnTime reads the times in front of the instructions in "\t(...)", given
+// what stands after its bracket. There are two, or two and a third number
+// that says how even the change is, or none, which means for as long as the
+// line is up. (The second can be 0, which means until its end.) ok is false
+// for more numbers than that, with which the converter leaves all of it.
 func turnTime(said string, dur int64) (over span, ok bool) {
 	numbers := strings.Split(said, ",")
 	numbers = numbers[:len(numbers)-1] // the last is what comes after the last comma: the instructions
@@ -174,62 +409,84 @@ func turnTime(said string, dur int64) (over span, ok bool) {
 	return span{}, false
 }
 
-// readFade reads what stands after "\fad" or "\fade". Only the long form,
-// with seven numbers, can hide words for longer than it takes to fade in.
-func readFade(said string) (f fading) {
-	inside, ok := strings.CutPrefix(strings.TrimLeft(said, "e"), "(")
-	numbers := strings.Split(strings.TrimRight(inside, ") \t"), ",")
-	if !ok || len(numbers) != 7 {
-		return fading{}
+// readFade reads the instruction that has everything after it fade in and
+// out, and says when it is all gone. Only the long form, with seven numbers,
+// can hide words for longer than it takes to fade in: as far see-through as
+// the first of three says up to one moment, turning into the second up to
+// another, and from a third to a fourth into the last.
+func readFade(tag string, dur int64) (gone []span, ok bool) {
+	_, inside, _ := strings.Cut(tag, "(")
+	inside, _, _ = strings.Cut(inside, ")")
+	numbers := strings.Split(inside, ",")
+	if len(numbers) != 7 {
+		return nil, false
 	}
-	f.set = true
-	for i := range f.through {
-		f.through[i] = readNumber(numbers[i])
+	var through [3]float64
+	for i := range through {
+		through[i] = float64(int(readNumber(numbers[i])) & 0xFF)
 	}
-	for i := range f.at {
-		f.at[i] = int64(readNumber(numbers[3+i]))
+	at := make([]int64, 4, 5)
+	for i := range at {
+		at[i] = int64(readNumber(numbers[3+i]))
 	}
-	return f
+	f0, f1, f2, f3 := float64(at[0]), float64(at[1]), float64(at[2]), float64(at[3])
+	divide(at, dur, func(s span, when float64) {
+		v := through[2]
+		switch {
+		case when < f0:
+			v = through[0]
+		case when < f1:
+			v = through[0] + (through[1]-through[0])*(when-f0)/(f1-f0)
+		case when < f2:
+			v = through[1]
+		case when < f3:
+			v = through[1] + (through[2]-through[1])*(when-f2)/(f3-f2)
+		}
+		if v >= unseen {
+			gone = join(gone, s)
+		}
+	})
+	return gone, true
 }
 
-// readNumber reads a number as the converter does: what cannot be read is 0.
+// readNumber reads the number that a text begins with, as the converter
+// does: as far as it is one. One that cannot be read is 0, and so is one
+// that the converter has no room for.
 func readNumber(s string) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil || v != v || v > 1e9 || v < -1e9 {
+	s = strings.TrimSpace(s)
+	end := 0
+	sign := func() {
+		if end < len(s) && (s[end] == '-' || s[end] == '+') {
+			end++
+		}
+	}
+	digits := func() bool {
+		from := end
+		for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+			end++
+		}
+		return end > from
+	}
+	sign()
+	whole := digits()
+	if end < len(s) && s[end] == '.' {
+		end++
+		whole = digits() || whole
+	}
+	if !whole {
+		return 0
+	}
+	if number := end; end < len(s) && (s[end] == 'e' || s[end] == 'E') {
+		end++
+		if sign(); !digits() {
+			end = number
+		}
+	}
+	v, err := strconv.ParseFloat(s[:end], 64)
+	if err != nil || v >= 1<<31 || v < -1<<31 {
 		return 0
 	}
 	return v
-}
-
-// seen says when letters drawn this way are seen in a line that is up for
-// dur.
-func (l *look) seen(dur int64) (list []span) {
-	cuts := []int64{dur}
-	for _, a := range []through{l.fill, l.outline, l.shadow} {
-		for _, t := range a.turns {
-			cuts = append(cuts, t.from, t.to)
-		}
-	}
-	if l.fade.set {
-		cuts = append(cuts, l.fade.at[:]...)
-	}
-	slices.Sort(cuts)
-	// Between two such moments they are seen all of the time or not at all.
-	last := int64(0)
-	for _, cut := range cuts {
-		if cut = min(cut, dur); cut <= last {
-			continue
-		}
-		if !l.hides(float64(last+cut) / 2) {
-			if n := len(list); n > 0 && list[n-1].to == last {
-				list[n-1].to = cut
-			} else {
-				list = append(list, span{last, cut})
-			}
-		}
-		last = cut
-	}
-	return list
 }
 
 // fill puts a line's words into it, given the pieces they are in, for a line
@@ -292,14 +549,21 @@ func tidy(text string) string {
 // before the last of them is there, so it is seen from then on, and until
 // the last of them has gone.
 func byWords(pieces []part) (out []part) {
-	const most = 5000 // letters that come up by themselves; far beyond any sign
+	const (
+		most    = 5000 // letters that come up by themselves; far beyond any sign
+		longest = 500  // bytes in a word; far beyond any word
+	)
 	for _, p := range pieces {
 		n := len(out) - 1
 		if n < 0 || n > most || !splits(out[n].text, p.text) {
 			out = append(out, p)
 			continue
 		}
-		begins := len(wholeWords(out[n].text, out[n].text+p.text))
+		begins := len(strings.TrimRightFunc(out[n].text, inWord))
+		if len(out[n].text)-begins > longest {
+			out = append(out, p)
+			continue
+		}
 		ends := strings.IndexFunc(p.text, func(r rune) bool { return !inWord(r) })
 		if ends < 0 {
 			ends = len(p.text)
