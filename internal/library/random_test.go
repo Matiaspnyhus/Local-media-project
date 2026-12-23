@@ -323,7 +323,9 @@ func randomLife(t *testing.T, seed uint64) {
 				continue
 			}
 			h.watch("ann", p)
-			watched[files[p].content] = true
+			for _, c := range family(files[p].content) {
+				watched[c] = true // also of a copy that has been moved since
+			}
 			for _, q := range together(p) {
 				files[q] = file{files[q].content, true, q, ""}
 				watched[files[q].content] = true
