@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -57,6 +58,7 @@ type answer struct {
 	WaitMs int    // how long it takes over it
 	Hang   bool   // it says that and never ends
 	Touch  string // a file it makes first, for a test that waits for it
+	Leaves bool   // it ends, but leaves another program behind that has hold of its output
 	Work   bool   // it says that, and then does what it was asked to do
 	Out    string
 	Flood  int     // so many bytes of output
@@ -87,6 +89,8 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		case "victim":
 			victim(s)
+		case "left behind":
+			hang(s.Log)
 		}
 		os.Exit(0)
 	}
@@ -157,6 +161,15 @@ func (s standIn) pretend(args []string) {
 		for left := a.Flood; left > 0; left -= 1 << 16 {
 			if _, err := os.Stdout.Write(make([]byte, 1<<16)); err != nil {
 				os.Exit(1)
+			}
+		}
+		if a.Leaves {
+			set, _ := json.Marshal(standIn{How: "left behind", Log: a.Touch})
+			other := exec.Command(os.Args[0])
+			other.Env, other.Dir = append(os.Environ(), standInVar+"="+string(set)), os.TempDir()
+			other.Stdout, other.Stderr = os.Stdout, os.Stderr
+			if err := other.Start(); err != nil {
+				os.Exit(97)
 			}
 		}
 		switch {

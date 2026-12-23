@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -122,6 +123,21 @@ func TestOneThatCannotBeKilled(t *testing.T) {
 		t.Errorf("%+v after %v", e, took)
 	}
 	left.Load().Kill() // it is a real one, and ours
+}
+
+// Something else can have hold of a process's output when it has ended, and then
+// the output has no end. What has come by then has to do.
+func TestOutputHeldByAnother(t *testing.T) {
+	here := filepath.Join(t.TempDir(), "here")
+	exe := standIn{How: "pretend", Rules: []answer{{Has: []string{"parent"}, Out: "one\n", Said: "[error] the last word", Touch: here, Leaves: true}}}.use(t)
+	e := usual().process(context.Background(), t.TempDir(), proc{exe: exe, args: []string{"parent"}, whole: 30 * time.Second})
+	os.Remove(here) // with that the other one ends as well
+	if e.how != endedOK || e.exit == nil || *e.exit != 0 || e.bytes != 4 || len(e.said.lines()) != 1 {
+		t.Errorf("%+v, %q", e, e.said.lines())
+	}
+	if e.took < drainLimit || e.took > 20*time.Second {
+		t.Errorf("it took %v, and the output was held longer than that", e.took)
+	}
 }
 
 func TestSleepIsNoticed(t *testing.T) {
