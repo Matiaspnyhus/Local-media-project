@@ -295,7 +295,7 @@ func TestChangingTheFoldersWhileADriveHangs(t *testing.T) {
 		}
 		return nil
 	})
-	defer close(released)
+	defer func() { close(released); nothingStuck(t) }()
 	held := false
 	change := func(do func() error) error {
 		held = true

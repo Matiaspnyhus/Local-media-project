@@ -184,6 +184,16 @@ func (s *Server) lookIfDue() {
 	}
 }
 
+// inspectIn notes in how long a file is due again that could not be opened,
+// and that none is if that is 0.
+func (k *keeper) inspectIn(next time.Duration) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.inspectAt = (time.Time{}); next > 0 {
+		k.inspectAt = k.now().Add(next + time.Second)
+	}
+}
+
 func (k *keeper) unreadDue(id string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
