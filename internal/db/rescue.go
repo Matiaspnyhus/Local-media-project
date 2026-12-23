@@ -64,9 +64,10 @@ func rescue(into *sql.DB, path string, now time.Time) (read string) {
 		return ReadNone
 	}
 	defer from.Close()
-	var one int
-	from.QueryRow(`SELECT 1 FROM sqlite_schema`).Scan(&one) // where the list of tables is damaged, only the first question fails
-	r := &rescuer{tx: tx, from: from, now: now.Unix(), latest: latest(path, now), until: time.Now().Add(time.Minute),
+	// Where the list of tables is damaged, only the first question fails.
+	var tables int
+	from.QueryRow(`SELECT count(*) FROM sqlite_schema`).Scan(&tables)
+	r := &rescuer{tx: tx, from: from, now: now.Unix(), latest: latest(path, now), until: time.Now().Add(30 * time.Second),
 		elsewhere: map[string][]mark{}}
 	switch {
 	case r.all() != nil || tx.Commit() != nil || r.lost && r.found == 0:
@@ -94,7 +95,7 @@ type rescuer struct {
 	from   *sql.DB // the damaged one
 	now    int64
 	latest int64
-	until  time.Time       // a failing drive can take seconds over every answer
+	until  time.Time       // a failing drive can take seconds over every answer, and the program has to start
 	users  map[string]bool // those the copy knows
 	films  map[string]bool // and episodes, by their ids: those the copy knows
 	joins  *sql.Stmt       // see join
@@ -365,7 +366,9 @@ func (r *rescuer) each(table, columns string, use func(v []any) error) (whole bo
 				if err = rows.Scan(into...); err != nil {
 					break
 				}
-				if at := number(v[0]); at >= next {
+				// The numbers follow each other closely. One that is far off
+				// is part of what is spoilt, and not where to go on from.
+				if at := number(v[0]); at >= next && at-next < 1_000_000 {
 					next, failed = at+1, 0
 				}
 				if bad := use(v[1:]); errors.Is(bad, errSenseless) {
@@ -384,6 +387,9 @@ func (r *rescuer) each(table, columns string, use func(v []any) error) (whole bo
 			return whole, nil
 		}
 		whole = false
+		if why := Cause(err); why != Damaged && why != Failing {
+			break // there is no such table, for one
+		}
 		next++
 	}
 	return false, nil
