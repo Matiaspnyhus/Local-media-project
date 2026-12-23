@@ -892,6 +892,17 @@ func TestAFilmWhoseSoundIsFoundNowhere(t *testing.T) {
 	}
 }
 
+// putAway waits until everything a stand-in has sent has been put away and
+// more is waited for. Only then does the manager ask what it takes up, and on
+// a slow disk that can be several looks later.
+func putAway(t *testing.T, m *Manager, token string, sent ...[]byte) {
+	t.Helper()
+	all := int64(len(bytes.Join(sent, nil)))
+	running(t, m, token, "what it sent has been put away", func(s *session, r *run) bool {
+		return r.took.Load() == all && r.waits.Load()
+	})
+}
+
 // A film whose picture has next to no key frames is one piece, and ffmpeg
 // keeps a piece in memory until it is whole. It is ended before it fills
 // the PC's memory, and whoever waits is told.
@@ -909,7 +920,7 @@ func TestAFilmThatWouldFillTheMemoryIsGivenUp(t *testing.T) {
 	token := m.Open(spec)
 	got, _ := asking(t, m, token, 1)
 	a := <-came
-	running(t, m, token, "what it sent has been taken", func(s *session, r *run) bool { return s.header != nil })
+	putAway(t, m, token, standInMuteHeader(), standInMute(3003))
 	looked(t, m)
 	a.do(toGrow, []byte{50})
 	looked(t, m)
@@ -976,7 +987,7 @@ func TestWhatAConverterNeedsAnywayIsNotCounted(t *testing.T) {
 				t.Fatal("nothing of what was sent has been taken")
 			}
 		}
-		running(t, m, token, "what it sent has been taken", func(s *session, r *run) bool { return s.header != nil })
+		putAway(t, m, token, standInMuteHeader(), standInMute(3003))
 		looked(t, m)
 		a.do(toGrow, []byte{120})
 		looked(t, m)

@@ -291,7 +291,20 @@ func stage(t *testing.T, play func(a *actor)) (*Manager, func() string) {
 		fmt.Fprintf(&logged, format+"\n", a...)
 	}
 	t.Cleanup(m.Close)
-	return m, func() string { mu.Lock(); defer mu.Unlock(); return logged.String() }
+	text := func() string { mu.Lock(); defer mu.Unlock(); return logged.String() }
+	return m, func() string {
+		// Whoever waits is told first, and the line about it is written right
+		// after that (see Manager.flush). So the log is read when nothing has
+		// come to it for a moment.
+		for was := text(); ; {
+			time.Sleep(20 * time.Millisecond)
+			is := text()
+			if is == was {
+				return is
+			}
+			was = is
+		}
+	}
 }
 
 // listen calls met with every connection made to the address it returns,
