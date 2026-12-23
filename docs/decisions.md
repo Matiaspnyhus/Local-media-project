@@ -380,3 +380,16 @@ What it said the first time (run of 463906a): the browser test passed all its st
 - *The screen for a film that cannot be played has to be photographed with another film.* It used an HDR film, which a Mac plays as it is.
 
 It is Safari's engine on a Mac, not an iPhone: the phone's own full-screen player, its touch controls and its memory limits are still only the owner's to check.
+
+## 2026-12-23: What a published version leaves behind is kept as test data
+
+Several pieces of this round change the database and the answers the page gets. An installed copy updates itself over what is on the PC, so each of them could quietly lose what somebody has watched, sign everybody out, or stop another program on the PC that reads the library. Nothing tested that against a real earlier version: the tests started from sample databases written by hand.
+
+`internal/server/testdata/left-by` now holds what v0.3.0 and v0.3.1 really leave behind: their database after three people's devices signed in and watched a few made-up films, and a list of the places, the marks, and the fields of every answer their page asks for. `internal/server/left_by_test.go` starts the present version on it and demands that
+- every place, mark and sign-in is there: at once, after two looks at the library, and after another start;
+- everything another program on the PC reads from the database is where it was, and its sign-in still works. What it reads may be added to and never changed;
+- every answer the older page asks for still has every field, of the same kind. A page that was open during the update keeps running until it is loaded again, so its reports are also tried.
+
+Four faults planted on purpose were all noticed (a field renamed, a length sent as text, a step of the database that loses marks, sign-ins that run out). `GET /api/folders` is left out of the list: no published page asks for it.
+
+**When a version is published:** run `left-by.py` in that folder with the published program (its first lines say how) and add the version to the list in the test.
