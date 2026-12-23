@@ -165,6 +165,13 @@ jobs:
           # With this set, a test that needs the converter fails instead of
           # being skipped when the converter is missing.
           echo "LM_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+      - name: Fetch the source of the version people have, to try going back to it
+        # (The test builds it and goes back to it from this one. Without the
+        # source it would be left out, so here it has to be there.)
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v0.3.1
+          echo "LM_REQUIRE_RELEASED=1" >> "$GITHUB_ENV"
       - name: Go checks
         run: |
           go vet ./...
@@ -232,6 +239,13 @@ jobs:
         with:
           name: LocalMedia-Windows
           path: package
+      - name: Fetch the source of the version people have, to try going back to it
+        # (The test builds it and goes back to it from this one. Without the
+        # source it would be left out, so here it has to be there.)
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v0.3.1
+          echo "LM_REQUIRE_RELEASED=1" >> "$GITHUB_ENV"
       - name: Go tests on Windows, converting with the very ffmpeg.exe that is shipped
         shell: pwsh
         run: |
@@ -405,6 +419,13 @@ jobs:
           echo "LOCALMEDIA_FFMPEG=$RUNNER_TEMP/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
           echo "LOCALMEDIA_FFPROBE=$RUNNER_TEMP/ffmpeg/ffprobe" >> "$GITHUB_ENV"
           echo "LM_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+      - name: Fetch the source of the version people have, to try going back to it
+        # (The test builds it and goes back to it from this one. Without the
+        # source it would be left out, so here it has to be there.)
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v0.3.1
+          echo "LM_REQUIRE_RELEASED=1" >> "$GITHUB_ENV"
       - name: Go tests on macOS
         run: go test -timeout 30m ./...
       - uses: actions/download-artifact@v4
