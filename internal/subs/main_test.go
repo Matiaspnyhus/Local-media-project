@@ -37,6 +37,9 @@ import (
 //	streamed: the same as phone, with the list of what the file holds at
 //	        its beginning (as files made for playing over a network have
 //	        it), so that it can still be opened when its end is missing.
+//	pieces: the same again, cut into pieces of a second each, as films are
+//	        that are sent over a network: such a file can only be read from
+//	        one piece to the next.
 //	live:   6 seconds with a styled track, as a program that records what
 //	        is being broadcast writes it: the file does not say how large
 //	        or how long it is.
@@ -250,6 +253,10 @@ func madeFilm(t *testing.T, tl Tools, name string) string {
 		p = in(name + ".mp4")
 		recipe = join(both("6"), []string{"-i", in("b.srt"), "-map", "0:v", "-map", "1:a", "-map", "2:s"}, h264,
 			[]string{"-c:a", "aac", "-b:a", "64k", "-c:s", "mov_text", "-movflags", "+faststart", p})
+	case "pieces":
+		p = in(name + ".mp4")
+		recipe = join(both("6"), []string{"-i", in("b.srt"), "-map", "0:v", "-map", "1:a", "-map", "2:s"}, h264,
+			[]string{"-c:a", "aac", "-b:a", "64k", "-c:s", "mov_text", "-movflags", "+frag_keyframe+empty_moov", "-g", "24", p})
 	case "live":
 		// ffmpeg cannot go back in what it hands over piece by piece, so
 		// the places where an MKV file says how large and how long it is
@@ -369,8 +376,10 @@ const (
 	// What the stand-in for ffprobe says a file holds, if not standInFilm.
 	standInFilmVar = "LM_SUBS_STANDIN_FILM"
 	// A file to which the stand-in for ffmpeg adds a line each time it is
-	// run: the files it was asked to write.
+	// run: the names of the files it was asked to write.
 	standInLogVar = "LM_SUBS_STANDIN_LOG"
+	// A file that grows for as long as a stand-in that hangs is there.
+	standInAliveVar = "LM_SUBS_STANDIN_ALIVE"
 )
 
 func standInTools(t *testing.T, how string) Tools {
@@ -380,6 +389,9 @@ func standInTools(t *testing.T, how string) Tools {
 		t.Fatal(err)
 	}
 	t.Setenv(standInVar, how)
+	// A Go program looks once a second at how many processors it may use,
+	// which is reading, and one that hangs is to do none.
+	t.Setenv("GODEBUG", "updatemaxprocs=0")
 	return Tools{FFmpeg: self, FFprobe: self}
 }
 
@@ -407,37 +419,80 @@ const standInFilm = `{"format": {"start_time": "0.000000", "duration": "100.0000
  {"codec_type": "attachment", "tags": {"filename": "Some.ttf", "mimetype": "font/ttf"}}]}`
 
 // A file the stand-in may be asked to write, as this package names them.
-var standInOutput = regexp.MustCompile(`^(s[0-9]+\.ass|t[0-9]+\.(mks|vtt)|p[0-9]+\.(sup|mks)|fonts/f[0-9]+)$`)
+var standInOutput = regexp.MustCompile(`^(s[0-9]+\.mks|t[0-9]+\.(mks|raw|txt)|p[0-9]+\.mks|fonts/f[0-9]+)$`)
 
 // standIn behaves as ffprobe when it is asked to describe a file, and
 // otherwise as ffmpeg: it writes every file it is asked for into the
-// folder it was started in (for standInFilm those are s0.ass, p2.sup,
-// fonts/f0 and t1.mks, the text track as ffmpeg copies one out), says on
-// its clock that it has read 0, 10, 50, 99.9 and 100.5 seconds, and ends.
-// how changes one thing about that:
+// folder it was started in (for standInFilm those are s0.mks, t1.mks and
+// p2.mks, the three tracks as ffmpeg copies them out, and fonts/f0), says
+// on its clock that it has read 0, 10, 50, 99.9 and 100.5 seconds, and
+// ends. how changes one thing about that:
 //
 //	ok           nothing
-//	hang         after the first two times on the clock it never ends
 //	fail         it complains about the film by its full path and ends badly
-//	cut-sup, cut-ass, cut-txt, cut-font
-//	             that file is cut short (the font: is empty), and it ends well
-//	no-sup, no-txt
-//	             that file is not written, and it ends well
+//	cut:FILES    those files (with commas between them) are cut short, and
+//	             it ends well
+//	cut-once:FILES
+//	             the same in its first run only, and not in later ones (it
+//	             needs the list of runs to count them by)
+//	gone:FILES   those files are not written, and it ends well
+//	empty:FILES  those files are written and have nothing in them, and it
+//	             ends well
 //	odd-txt      what it writes for the text track is whole but not text,
 //	             and it ends well
 //	short:WORDS  it says WORDS as ffmpeg says what troubles it, stops
 //	             reading at 50 seconds, and ends well
 //	whole:WORDS  it says WORDS, reads to the end, and ends well
-//	bad:FILES    whenever it is asked for one of FILES (with commas between
-//	             them) it ends as ffmpeg does over damaged data, half-way
+//	bad:FILES    whenever it is asked for one of FILES it ends as ffmpeg
+//	             does over damaged data, half-way
+//	bad-N:FILES  the same, but it ends with status N
+//	mute:MAPS    it will not begin when it is told to follow one of the
+//	             tracks in MAPS (by the names it is given them by, with
+//	             commas between them)
 //	statuses:N,N its first run ends with the first status, its second with
 //	             the second, and so on; the last goes for all later runs
 //	             (it needs the list of runs to count them by)
+//	hang         after the first two times on the clock it never ends
+//	hang-probe   the same as ffprobe: it never says anything
+//	hang-held:MS after the first two times on the clock it hangs, and leaves
+//	             behind a program that keeps its output open for so long
+//	busy:MS      after the first two times on the clock it says nothing for
+//	             so long, but keeps reading (its own program file)
+//	round        it says the first two times on its clock over and over
 func standIn(how string) {
 	how, words, _ := strings.Cut(how, ":")
+	badStatus := 183 // "invalid data found"
+	if n, ok := strings.CutPrefix(how, "bad-"); ok {
+		how = "bad"
+		badStatus, _ = strconv.Atoi(n)
+	}
 	args := os.Args[1:]
+	pause := func() { // MS
+		ms, _ := strconv.Atoi(words)
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
+	if how == "held" {
+		pause()
+		os.Exit(0)
+	}
+	hang := func() {
+		alive := os.Getenv(standInAliveVar)
+		for {
+			if alive == "" {
+				time.Sleep(time.Hour)
+			}
+			if f, err := os.OpenFile(alive, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				f.WriteString(".")
+				f.Close()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	for _, a := range args {
 		if a == "-print_format" {
+			if how == "hang-probe" {
+				hang()
+			}
 			film := os.Getenv(standInFilmVar)
 			if film == "" {
 				film = standInFilm
@@ -446,11 +501,17 @@ func standIn(how string) {
 			os.Exit(0)
 		}
 	}
-	var filmPath string
+	var filmPath, mapped, followed string
 	var asked []string
 	for i, a := range args {
 		if a == "-i" && i+1 < len(args) {
 			filmPath = args[i+1]
+		}
+		if a == "-map" && i+1 < len(args) {
+			mapped = args[i+1]
+		}
+		if a == "pipe:1" {
+			followed = mapped
 		}
 		if standInOutput.MatchString(a) {
 			asked = append(asked, a)
@@ -465,6 +526,10 @@ func standIn(how string) {
 			os.Exit(2)
 		}
 	}
+	if how == "mute" && slices.Contains(strings.Split(words, ","), followed) {
+		fmt.Fprintln(os.Stderr, "[mkvtimestamp_v2 @ 0x1] sample rate not set\n[out#0/mkvtimestamp_v2 @ 0x1] Could not write header (incorrect codec parameters ?): Invalid argument")
+		os.Exit(234)
+	}
 	sup, err := substest.PGS(1920, 1080, twoCaptions)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -475,32 +540,31 @@ func standIn(how string) {
 		switch {
 		case strings.HasPrefix(name, "fonts/"):
 			files[name] = fontA
-		case strings.HasSuffix(name, ".ass"):
-			files[name] = []byte(strings.ReplaceAll(script, "\n", "\r\n"))
-		case strings.HasSuffix(name, ".vtt"):
-			files[name] = []byte("WEBVTT\n\n00:00.500 --> 00:01.500\nFirst plain line\n\n")
-		case strings.HasSuffix(name, ".sup"):
-			files[name] = sup
-		case strings.HasPrefix(name, "t"):
-			files[name] = textMKS("S_TEXT/UTF8", textCaption{500, 1000, "First plain line"})
+		case strings.HasPrefix(name, "s"):
+			files[name] = copyOfScript(script)
+		case strings.HasPrefix(name, "p"):
+			files[name] = copyOfDisc(sup)
+		case strings.HasSuffix(name, ".raw"):
+			files[name] = []byte("\x00\x10First plain line")
+		case strings.HasSuffix(name, ".txt"):
+			files[name] = []byte("#tb 0: 1/1000\n0, 500, 500, 1000, 18, 0x0\n")
 		default:
-			files[name] = textMKS("S_VOBSUB", textCaption{2000, 1500, "a picture"})
+			files[name] = textMKS("S_TEXT/UTF8", textCaption{500, 1000, "First plain line"})
 		}
 	}
-	switch how {
-	case "cut-sup":
-		files["p2.sup"] = sup[:len(sup)-7]
-	case "cut-ass":
-		files["s0.ass"] = files["s0.ass"][:len(files["s0.ass"])-9]
-	case "cut-txt":
-		files["t1.mks"] = files["t1.mks"][:len(files["t1.mks"])-5]
-	case "cut-font":
-		files["fonts/f0"] = nil
-	case "no-sup":
-		delete(files, "p2.sup")
-	case "no-txt":
-		delete(files, "t1.mks")
-	case "odd-txt":
+	for _, name := range strings.Split(words, ",") {
+		b, there := files[name]
+		switch {
+		case !there:
+		case how == "cut", how == "cut-once" && run == 0:
+			files[name] = b[:len(b)-5]
+		case how == "empty":
+			files[name] = nil
+		case how == "gone":
+			delete(files, name)
+		}
+	}
+	if how == "odd-txt" {
 		files["t1.mks"] = textMKS("S_HDMV/PGS", textCaption{500, 1000, "PG and what follows it on a disc"})
 	}
 	for name, content := range files {
@@ -509,19 +573,46 @@ func standIn(how string) {
 			os.Exit(2)
 		}
 	}
-	fmt.Println("# timecode format v2")
-	fmt.Println(0)
-	fmt.Println(10000)
+	tell := func(clock any) {
+		if followed != "" {
+			fmt.Println(clock)
+		}
+	}
+	tell("# timecode format v2")
+	tell(0)
+	tell(10000)
+	self, _ := os.Executable()
 	switch how {
 	case "hang":
+		hang()
+	case "hang-held":
+		held := exec.Command(self)
+		held.Env = append(os.Environ(), standInVar+"=held:"+words)
+		held.Stdout = os.Stdout
+		if err := held.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		hang()
+	case "busy":
+		ms, _ := strconv.Atoi(words)
+		for began := time.Now(); time.Since(began) < time.Duration(ms)*time.Millisecond; time.Sleep(5 * time.Millisecond) {
+			if f, err := os.Open(self); err == nil {
+				f.Read(make([]byte, 4096))
+				f.Close()
+			}
+		}
+	case "round":
 		for {
-			time.Sleep(time.Hour)
+			tell(0)
+			tell(10000)
+			time.Sleep(time.Millisecond)
 		}
 	case "fail":
 		fmt.Fprintf(os.Stderr, "Error opening input file %s.\nError opening input files: Invalid data found when processing input\n", filmPath)
 		os.Exit(3)
 	}
-	fmt.Println(50000)
+	tell(50000)
 	switch how {
 	case "bad":
 		for _, name := range asked {
@@ -529,7 +620,7 @@ func standIn(how string) {
 				// What the converter that ships says of a disc's track
 				// with a piece that is not whole.
 				fmt.Fprintln(os.Stderr, "[sup @ 0x561c1ae74480] Not enough data, skipping 1262 bytes\n[out#2/sup @ 0x561c1aeb1740] Error muxing a packet")
-				os.Exit(183)
+				os.Exit(badStatus)
 			}
 		}
 	case "statuses":
@@ -546,17 +637,17 @@ func standIn(how string) {
 			os.Exit(0)
 		}
 	}
-	fmt.Println(99900)
+	tell(99900)
 	// The last piece of sound often ends a little after the film is said
 	// to: that is still not "finished".
-	fmt.Println(100500)
+	tell(100500)
 	os.Exit(0)
 }
 
-// A text track as ffmpeg copies it out of a film: a small Matroska file
-// with one track, whose captions each have a time, a length and their
-// words. Written by hand here, so that tests can put into one what ffmpeg
-// would not write on purpose.
+// A track as ffmpeg copies it out of a film: a small Matroska file with one
+// track, whose captions each have a time, a length and their words (or
+// whatever else such a track's captions are). Written by hand here, so that
+// tests can put into one what ffmpeg would not write on purpose.
 
 type textCaption struct {
 	startMs, lengthMs int64
@@ -582,17 +673,65 @@ func number(v int64) []byte { return binary.BigEndian.AppendUint64(nil, uint64(v
 
 // textMKS writes the file for a track in the given format ("S_TEXT/UTF8"
 // for the commonest), with one cluster for each caption.
-func textMKS(codec string, captions ...textCaption) []byte {
+func textMKS(codec string, captions ...textCaption) []byte { return copyMKS(codec, "", captions...) }
+
+// copyMKS is the same for a track with a heading, which says things that go
+// for the whole of it.
+func copyMKS(codec, heading string, captions ...textCaption) []byte {
+	about := [][]byte{element(0xD7, []byte{1}), element(0x83, []byte{0x11}), element(idCodecID, []byte(codec))}
+	if heading != "" {
+		about = append(about, element(idCodecPrivate, []byte(heading)))
+	}
 	parts := [][]byte{
 		element(idInfo, element(idTimeScale, number(1000000))),
-		element(idTracks, element(idTrackEntry, element(0xD7, []byte{1}), element(0x83, []byte{0x11}), element(idCodecID, []byte(codec)))),
+		element(idTracks, element(idTrackEntry, about...)),
 	}
 	for _, c := range captions {
 		// A block: track 1, no time of its own beyond its cluster's, no
 		// marks, and the words.
 		block := append([]byte{0x81, 0, 0, 0}, c.words...)
-		parts = append(parts, element(idCluster, element(idClusterTime, number(c.startMs)),
-			element(idBlockGroup, element(idBlock, block), element(idBlockLength, number(c.lengthMs)))))
+		group := [][]byte{element(idBlock, block)}
+		if c.lengthMs > 0 {
+			group = append(group, element(idBlockLength, number(c.lengthMs)))
+		}
+		parts = append(parts, element(idCluster, element(idClusterTime, number(c.startMs)), element(idBlockGroup, group...)))
 	}
 	return append(element(idEBML, element(0x4282, []byte("matroska"))), element(idSegment, parts...)...)
+}
+
+// copyOfScript takes a script apart as a film does: what goes for all of it
+// is the track's heading, and each line is a caption, with its place in the
+// script and without its times.
+func copyOfScript(script string) []byte {
+	var heading strings.Builder
+	var captions []textCaption
+	for _, line := range strings.SplitAfter(script, "\n") {
+		value, ok := strings.CutPrefix(line, "Dialogue: ")
+		if !ok {
+			heading.WriteString(line)
+			continue
+		}
+		f := strings.SplitN(strings.TrimRight(value, "\r\n"), ",", 4)
+		start, _ := assTime(f[1])
+		end, _ := assTime(f[2])
+		captions = append(captions, textCaption{start, end - start, fmt.Sprintf("%d,%s,%s", len(captions), f[0], f[3])})
+	}
+	return copyMKS("S_TEXT/ASS", heading.String(), captions...)
+}
+
+// copyOfDisc puts the pieces of a ".sup" file into the form a film has them
+// in: those that are shown at the same moment in one caption, without the
+// letters and the times in front of each.
+func copyOfDisc(sup []byte) []byte {
+	var captions []textCaption
+	for len(sup) >= 13 {
+		ms := int64(binary.BigEndian.Uint32(sup[2:6])) / 90
+		n := 13 + int(binary.BigEndian.Uint16(sup[11:13]))
+		if len(captions) == 0 || captions[len(captions)-1].startMs != ms {
+			captions = append(captions, textCaption{startMs: ms})
+		}
+		captions[len(captions)-1].words += string(sup[10:n])
+		sup = sup[n:]
+	}
+	return copyMKS("S_HDMV/PGS", "", captions...)
 }

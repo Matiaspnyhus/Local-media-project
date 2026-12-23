@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -94,6 +95,9 @@ type extraction struct {
 	// reported is the last percentage that was passed on, so that the next
 	// is always higher, also when the film has to be read more than once.
 	reported int
+	// wait is how long is waited for a program or a drive that hangs. Tests
+	// set it, so as not to have to wait for minutes.
+	wait patience
 	// prepared, when set, is called with the working folder when it is
 	// ready and ffmpeg has not been started. Only tests set it: it lets
 	// them put something in ffmpeg's way.
@@ -105,8 +109,7 @@ type extraction struct {
 type job struct {
 	forms []form // one for each subtitle track, in order; formNone for a track that is left
 	fonts []int  // which attachments are written out
-	// fontsLeft is how many more might have been fonts, in a film that has
-	// more attachments than are taken.
+	// fontsLeft is how many more might have been fonts and are not taken.
 	fontsLeft int
 	clock     clock
 	// through has the film read to its end even when no track is taken
@@ -115,7 +118,7 @@ type job struct {
 }
 
 // only is the same job for some of the tracks.
-func (j job) only(tracks []int) job {
+func (j job) only(tracks ...int) job {
 	few := job{forms: make([]form, len(j.forms)), fonts: j.fonts, clock: j.clock}
 	for _, n := range tracks {
 		few.forms[n] = j.forms[n]
@@ -125,7 +128,10 @@ func (j job) only(tracks []int) job {
 
 // plan decides what is taken from a film.
 func plan(f inventory) job {
-	j := job{clock: f.clock}
+	j := job{}
+	if len(f.clocks) > 0 {
+		j.clock = f.clocks[0]
+	}
 	for n, t := range f.tracks {
 		form := formOf(t.Codec)
 		if n >= maxTracks {
@@ -133,11 +139,13 @@ func plan(f inventory) job {
 		}
 		j.forms = append(j.forms, form)
 	}
+	var together int64
 	for k, a := range f.attachments {
 		switch {
 		case !a.mayBeFont():
-		case len(j.fonts) < maxFonts:
+		case len(j.fonts) < maxFonts && fontFits(a.size, together):
 			j.fonts = append(j.fonts, k)
+			together += a.size
 		default:
 			j.fontsLeft++
 		}
@@ -156,11 +164,27 @@ func (j job) outputs() int {
 	return n
 }
 
+// reads says whether the film is read, and not just opened: without a
+// track to take out, only its fonts are wanted, and those are written by
+// the time reading begins.
+func (j job) reads() bool { return j.outputs() > 0 || j.through }
+
 // runs says whether there is anything for ffmpeg to do.
 func (j job) runs() bool {
 	// ffmpeg wants something to write. With no track to take out, that is
 	// the clock alone; with no sound or picture either there is nothing.
-	return j.outputs() > 0 || len(j.fonts) > 0 && j.clock != clockNone
+	return j.outputs() > 0 || len(j.fonts) > 0 && j.clock.kind != clockNone
+}
+
+// files are the names of all that ffmpeg writes for the job.
+func (j job) files() (names []string) {
+	for _, k := range j.fonts {
+		names = append(names, fontFile(k))
+	}
+	for n, f := range j.forms {
+		names = append(names, f.made(n)...)
+	}
+	return names
 }
 
 // args builds the ffmpeg command line for one film. All of it but the
@@ -186,39 +210,51 @@ func (j job) args(film string) []string {
 		if f == formNone {
 			continue
 		}
-		a = append(a, "-map", "0:s:"+strconv.Itoa(n))
-		switch f {
-		case formASS:
-			a = append(a, "-c", "copy", "-f", "ass")
-		case formVTT:
-			a = append(a, "-c", "webvtt", "-f", "webvtt")
-		case formSUP:
-			a = append(a, "-c", "copy", "-f", "sup")
-		case formTXT, formMKS:
-			// A Matroska file would also be given the film's title and
-			// chapters, which have no business in a subtitle track.
-			a = append(a, "-c", "copy", "-map_metadata", "-1", "-map_chapters", "-1", "-f", "matroska")
+		track := []string{"-map", "0:s:" + strconv.Itoa(n), "-c", "copy"}
+		made := f.made(n)
+		if f == formMOV {
+			// The captions, and a list of when each is shown.
+			a = append(append(a, track...), "-f", "data", made[0])
+			a = append(append(a, track...), "-f", "framecrc", made[1])
+			continue
 		}
-		a = append(a, f.made(n))
+		a = append(a, track...)
+		switch f {
+		case formSUP:
+			// ffmpeg would put the pieces of a caption together that a disc
+			// has one by one, and when one of them is not whole give what
+			// follows the wrong times. That is done here (see discTrack).
+			a = append(a, "-fflags", "-autobsf")
+		case formMKS:
+			// This one is kept as it is, and the film's own title and
+			// chapters have no business in a subtitle track.
+			a = append(a, "-map_metadata", "-1", "-map_chapters", "-1")
+		}
+		// A film need not have a track's captions in order of time. ffmpeg
+		// moves the time of one that comes too late to that of the one
+		// before it, unless told that they are at least to be decoded in
+		// the order they are in: that is what giving each a time for that
+		// does, all of them long before the film begins. Matroska keeps no
+		// such times, and would only move all the others along to make up
+		// for them being so early, hence the last option.
+		a = append(a, "-bsf", "setts=dts=N-1e9", "-avoid_negative_ts", "0", "-f", "matroska", made[0])
 	}
 	// The clock: one more output, which is nothing but the time of each
 	// piece of sound (or picture) as ffmpeg passes it, one number a line,
 	// sent here at once. It says how far the reading has got. ffmpeg's own
 	// progress report cannot be used: with "-copyts" it counts from
 	// whatever time it happened to see first.
-	switch j.clock {
+	switch j.clock.kind {
 	case clockSound:
-		a = append(a, "-map", "0:a:0")
+		a = append(a, "-map", "0:a:"+strconv.Itoa(j.clock.track))
 	case clockPicture:
-		a = append(a, "-map", "0:V:0")
+		a = append(a, "-map", "0:V:"+strconv.Itoa(j.clock.track))
 	default:
 		return a
 	}
 	a = append(a, "-c", "copy")
-	if j.outputs() == 0 && !j.through {
-		// Only fonts are wanted, and those are already written by the time
-		// reading begins: none of the film needs to be read.
-		a = append(a, "-t", "0")
+	if !j.reads() {
+		a = append(a, "-t", "0") // none of the film needs to be read
 	}
 	return append(a, "-f", "mkvtimestamp_v2", "-flush_packets", "1", "pipe:1")
 }
@@ -228,6 +264,9 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		return Result{}, errors.New("ffmpeg is not available")
 	}
 	e.reported = -1
+	if e.wait == (patience{}) {
+		e.wait = usualPatience
+	}
 	dir, err := filepath.Abs(e.dir)
 	if err != nil {
 		return Result{}, err
@@ -263,10 +302,11 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		busyMu.Unlock()
 	}()
 
-	if stopsEarly(film) {
-		return Result{}, fmt.Errorf("%w: its file ends before the film does", ErrNotReadThrough)
+	before, err := e.lookAt(ctx, film, true)
+	if err != nil {
+		return Result{}, err
 	}
-	seen, err := inspect(ctx, e.tools.FFprobe, film)
+	seen, err := inspect(ctx, e.wait, e.tools.FFprobe, film)
 	if err != nil {
 		return Result{}, err
 	}
@@ -297,56 +337,45 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		e.prepared(work)
 	}
 
-	var damaged map[int]bool
 	if j.runs() {
-		err := e.convert(ctx, j, seen, film, work)
-		if j.outputs() > 0 && dataFault(err) {
-			damaged, err = e.salvage(ctx, j, seen, film, work, err)
+		err := e.take(ctx, j, seen, film, work, &res)
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		// What was read has to have been one and the same film from
+		// beginning to end. While a film is still being copied to its place,
+		// its file is there and only part of what is in it. (This comes
+		// before whatever went wrong in the reading, which it explains.)
+		if after, lerr := e.lookAt(ctx, film, false); lerr != nil {
+			return Result{}, lerr
+		} else if after != before {
+			return Result{}, fmt.Errorf("%w: its file changed while it was being read", ErrNotReadThrough)
 		}
 		if err != nil {
 			return Result{}, err
 		}
 	}
-
-	// ffmpeg says it is done. Each file is now looked at: it has to be
-	// there and whole, and it gives up the facts that are kept about it.
 	var ready []string
-	for n := range res.Tracks {
-		t := &res.Tracks[n]
-		f := j.forms[n]
-		if f == formNone {
-			continue
+	for _, t := range res.Tracks {
+		if t.Done {
+			ready = append(ready, t.File)
 		}
-		if damaged[n] {
-			t.Damaged = true
-			continue
-		}
-		name := f.file(n)
-		facts, size, err := check(f, work, n)
-		if errors.Is(err, errNotText) {
-			// A track that calls itself text and is not: left out, like a
-			// track ffmpeg could make nothing of.
-			t.Damaged = true
-			continue
-		}
-		if err != nil {
-			return Result{}, fmt.Errorf("subtitle track %d was not written whole: %w", n, err)
-		}
-		t.File, t.Size, t.FirstMs, t.Width, t.Height, t.Done = name, size, facts.FirstMs, facts.Width, facts.Height, true
-		ready = append(ready, name)
 	}
+	var together int64
 	for _, k := range j.fonts {
-		name := fontFile(k)
-		size, font, err := checkFont(filepath.Join(work, filepath.FromSlash(name)), seen.attachments[k])
+		a := seen.attachments[k]
+		size, is, err := checkFont(filepath.Join(work, filepath.FromSlash(fontFile(k))), a, together)
 		if err != nil {
 			return Result{}, fmt.Errorf("font %d was not written whole: %w", k, err)
 		}
-		if !font {
-			continue
+		switch is {
+		case fontKept:
+			res.Fonts = append(res.Fonts, Font{K: k, File: fontFile(k), Size: size, Name: clip(a.name), Mime: clip(a.mime)})
+			ready = append(ready, fontFile(k))
+			together += size
+		case fontLeftOut:
+			res.FontsLeftOut++
 		}
-		a := seen.attachments[k]
-		res.Fonts = append(res.Fonts, Font{K: k, File: name, Size: size, Name: clip(a.name), Mime: clip(a.mime)})
-		ready = append(ready, name)
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -372,6 +401,87 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		e.progress(100)
 	}
 	return res, nil
+}
+
+// fileIs is what a film's file was like when it was looked at.
+type fileIs struct {
+	size    int64
+	changed int64 // when it was last changed, in billionths of a second
+}
+
+// lookAt looks at the film's file, before and after it is read. With judge
+// set it is also asked whether the file can be all of the film (see
+// unfinished). A file that is not there, or is no ordinary file, is not
+// judged: ffprobe says better what is wrong with it.
+func (e *extraction) lookAt(ctx context.Context, film string, judge bool) (fileIs, error) {
+	is, err := inTime(ctx, e.wait.look, func(context.Context) (fileIs, error) {
+		st, err := os.Stat(film)
+		if err != nil || !st.Mode().IsRegular() {
+			return fileIs{}, nil
+		}
+		is := fileIs{size: st.Size(), changed: st.ModTime().UnixNano()}
+		if judge {
+			if why := stopsEarly(film); why != "" {
+				return is, fmt.Errorf("%w: %s", ErrNotReadThrough, why)
+			}
+		}
+		return is, nil
+	})
+	if err != nil && ctx.Err() != nil {
+		return is, ctx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("%w: the drive it is on does not answer", ErrNotReadThrough)
+	}
+	return is, err
+}
+
+// take has the film read and writes the file of every track in the working
+// folder, and says in res what became of each.
+func (e *extraction) take(ctx context.Context, j job, seen inventory, film, work string, res *Result) error {
+	damaged, err := e.read(ctx, &j, seen, film, work)
+	if err != nil {
+		return err
+	}
+	// ffmpeg says it is done. Each track's file is now written from what it
+	// copied, which has to be there and whole. Nothing that is wrong with
+	// one track keeps the others from being written.
+	for n := range res.Tracks {
+		t := &res.Tracks[n]
+		f := j.forms[n]
+		if f == formNone {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if damaged[n] {
+			t.Damaged = true
+			continue
+		}
+		made, err := f.finish(work, n)
+		if errors.Is(err, errNotWhole) {
+			// ffmpeg ended well, and what it wrote of this track is not
+			// whole. That should not happen, so it is not put down to the
+			// track before it has happened again, with nothing else going on.
+			again := e.convert(ctx, j.only(n), seen, film, work)
+			if again == nil {
+				made, err = f.finish(work, n)
+			} else if !unexplained(again) {
+				return again
+			}
+		}
+		if errors.Is(err, errNotWhole) || errors.Is(err, errNotUsable) {
+			t.Damaged = true
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("the file of subtitle track %d could not be written: %w", n, err)
+		}
+		t.File, t.Size, t.Lost, t.Done = f.file(n), made.size, made.lost, true
+		t.FirstMs, t.Width, t.Height = made.FirstMs, made.Width, made.Height
+	}
+	return nil
 }
 
 // ownFile matches the name of every file a finished folder can hold
@@ -432,26 +542,82 @@ func (s *stopped) Error() string {
 
 func (s *stopped) Unwrap() error { return s.err }
 
-// dataFault says whether ffmpeg ended the way it does when something in
-// the film is not in order: with the status that stands for "invalid data
-// found", or the one for "too many captions could not be read". (Out of
-// disk space, a film that is not there, being stopped: those end with
-// other numbers, and are no reason to look for a damaged track.)
+// unexplained says whether ffmpeg ended in a way that something in the film
+// may be the cause of. That is any bad ending but those that say of
+// themselves what they come from: a full disk, a file that is not there or
+// may not be read, a drive that fails, or being stopped by somebody.
 //
-// "Invalid data" is a negative number inside ffmpeg. As a status, Linux
-// and macOS keep its lowest eight bits (183) and Windows all 32.
-func dataFault(err error) bool {
+// ffmpeg ends with the number of what went wrong. Inside it that is a
+// negative number, of which Linux and macOS keep the lowest eight bits and
+// Windows all 32: "no space left", -28, comes out as 228 or as 4,294,967,268.
+func unexplained(err error) bool {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		return false
 	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		// It did not end by itself: it crashed, which a film can bring
+		// about, or it was stopped.
+		switch status.Signal() {
+		case syscall.SIGSEGV, syscall.SIGABRT, syscall.SIGBUS, syscall.SIGFPE, syscall.SIGILL:
+			return true
+		}
+		return false
+	}
 	code := exit.ExitCode()
-	return code == 183 || uint32(code) == 0xBEBBB1B7 || code == 69
+	// Not there, input or output error, not allowed, file too large, no
+	// space, a drive that may not be written to, and over quota.
+	for _, reason := range []int{2, 5, 13, 27, 28, 30, 122} {
+		if code == 256-reason || uint32(code) == uint32(-reason) {
+			return false
+		}
+	}
+	return code != 255 // what it ends with when it is asked to stop
+}
+
+// read has ffmpeg read the film for a job. It returns which tracks nothing
+// could be made of; ffmpeg's copies of all the others are then in the
+// working folder.
+//
+// What ffmpeg is told to follow the reading by can be at fault itself: a
+// recording can announce a sound track and never send any of it, and then
+// ffmpeg gives up before it has begun. So when a reading fails, that is
+// tried first, by itself, which takes no reading; and if it is so, the next
+// best thing is followed, or in the end nothing. j is changed accordingly.
+func (e *extraction) read(ctx context.Context, j *job, seen inventory, film, work string) (damaged map[int]bool, err error) {
+	for clocks := seen.clocks; ; {
+		err = e.convert(ctx, *j, seen, film, work)
+		if !unexplained(err) {
+			return nil, err
+		}
+		if j.clock.kind == clockNone {
+			break
+		}
+		clockAlone := job{forms: make([]form, len(j.forms)), clock: j.clock}
+		cerr := e.convert(ctx, clockAlone, seen, film, work)
+		if cerr == nil {
+			break
+		}
+		if !unexplained(cerr) {
+			return nil, cerr
+		}
+		j.clock, clocks = clock{}, clocks[1:]
+		if len(clocks) > 0 {
+			j.clock = clocks[0]
+		}
+		if !j.runs() {
+			return nil, err
+		}
+	}
+	if j.outputs() == 0 {
+		return nil, err
+	}
+	return e.salvage(ctx, *j, seen, film, work, err)
 }
 
 // salvage is what is done when ffmpeg gave up on a film because something
-// in it is damaged. One damaged track stops the whole pass; ffmpeg has no
-// way of leaving just that one out, and what it says does not name the
+// in it is damaged. One damaged track can stop the whole pass; ffmpeg has
+// no way of leaving just that one out, and what it says does not name the
 // track in any form to rely on. So the film is read again for half the
 // tracks at a time, and a half that fails is halved again, until each
 // damaged track has failed in a reading of its own. Those are returned;
@@ -483,12 +649,12 @@ func (e *extraction) salvage(ctx context.Context, j job, seen inventory, film, w
 		// (A single track is always read for, whatever is known: a track
 		// is not blamed for what was only seen to go wrong in company.)
 		if !fails || len(group) == 1 {
-			err := e.convert(ctx, j.only(group), seen, film, work)
+			err := e.convert(ctx, j.only(group...), seen, film, work)
 			switch {
 			case err == nil:
 				through = true
 				return true, nil
-			case !dataFault(err):
+			case !unexplained(err):
 				return false, err
 			case len(group) == 1:
 				damaged[group[0]] = true
@@ -508,10 +674,10 @@ func (e *extraction) salvage(ctx context.Context, j job, seen inventory, film, w
 		return nil, err
 	}
 	if !through {
-		if j.clock == clockNone {
+		if j.clock.kind == clockNone {
 			return nil, first // nothing to tell by how far a reading gets
 		}
-		none := j.only(nil)
+		none := j.only()
 		none.through = true
 		if err := e.convert(ctx, none, seen, film, work); err != nil {
 			if ctx.Err() != nil {
@@ -525,29 +691,50 @@ func (e *extraction) salvage(ctx context.Context, j job, seen inventory, film, w
 
 // convert runs ffmpeg and follows its clock.
 func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, work string) error {
-	cmd := exec.CommandContext(ctx, e.tools.FFmpeg, j.args(film)...)
+	cmd := exec.Command(e.tools.FFmpeg, j.args(film)...)
 	cmd.Dir = work
 	hideWindow(cmd)
-	// Should anything keep ffmpeg's output open after it has been stopped,
-	// it is not waited for for ever.
-	cmd.WaitDelay = 10 * time.Second
+	// Should anything keep ffmpeg's output open after it has ended, it is
+	// not waited for for ever.
+	cmd.WaitDelay = e.wait.stop
 	said := &heard{}
 	cmd.Stderr = said
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("the converter could not be started: %w", err)
-	}
-	reading := j.outputs() > 0 || j.through // otherwise only fonts are fetched, and none of the film is read
-	reachedMs, timed := e.follow(out, seen, reading)
-	err = cmd.Wait()
+	var reachedMs int64
+	var timed bool
+	var passed tally
+	files, reported := j.files(), e.reported
+	err = e.wait.attend(ctx, cmd, e.wait.most(seen.durationMs),
+		func(say func(int)) {
+			reachedMs, timed = follow(io.TeeReader(out, &passed), seen, j.reads(), reported, say)
+		},
+		func(percent int) {
+			e.reported = percent
+			if e.progress != nil {
+				e.progress(percent)
+			}
+		},
+		func() int64 { // whether ffmpeg gets anywhere
+			total := passed.n.Load() + said.total()
+			for _, name := range files {
+				if st, err := os.Stat(filepath.Join(work, filepath.FromSlash(name))); err == nil {
+					total += st.Size()
+				}
+			}
+			return total
+		})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
 		return &stopped{err: err, said: pathless(said.String(), film)}
+	}
+	if err != nil {
+		return err
 	}
 	// ffmpeg ends well even when it could not read the film to its end: it
 	// says what stopped it and makes do with what it has, and every file
@@ -558,14 +745,19 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 	}
 	// Its wording for that has changed before and will again. So a
 	// complaint of any kind counts as that one if the reading also stopped
-	// well short of the length the film says it has.
+	// well short of the length the film says it has, or the track that is
+	// followed, if the film says how long that is.
 	//
 	// The clock alone is not gone by. A film can be shorter than it says
 	// without anything being wrong with it: its length is that of its
 	// longest track, a single stray caption far past the end among them,
 	// and the clock is only one of its tracks.
-	if reading && timed && seen.durationMs > 0 && said.String() != "" {
-		if short := seen.durationMs - (reachedMs - seen.startMs); short > max(10000, seen.durationMs/50) {
+	lengthMs := j.clock.lengthMs
+	if lengthMs <= 0 {
+		lengthMs = seen.durationMs
+	}
+	if j.reads() && timed && lengthMs > 0 && said.String() != "" {
+		if short := lengthMs - (reachedMs - seen.startMs); short > max(10000, lengthMs/50) {
 			return fmt.Errorf("%w: reading stopped %d seconds before the end: %s", ErrNotReadThrough, short/1000, pathless(said.String(), film))
 		}
 	}
@@ -573,10 +765,11 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 }
 
 // follow reads the clock to its end, which is when ffmpeg closes it, and
-// passes on how far through the film it has got. The numbers are the times
-// of the film's own clock in thousandths of a second. It returns the
-// latest of them, if there was one.
-func (e *extraction) follow(out io.Reader, seen inventory, reading bool) (reachedMs int64, timed bool) {
+// says how far through the film it has got, each time that is more than
+// what was reported before. The numbers are the times of the film's own
+// clock in thousandths of a second. It returns the latest of them, if there
+// was one.
+func follow(out io.Reader, seen inventory, reading bool, reported int, say func(percent int)) (reachedMs int64, timed bool) {
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
 		ms, err := strconv.ParseInt(strings.TrimSpace(lines.Text()), 10, 64)
@@ -586,14 +779,13 @@ func (e *extraction) follow(out io.Reader, seen inventory, reading bool) (reache
 		if !timed || ms > reachedMs {
 			reachedMs, timed = ms, true
 		}
-		if e.progress == nil || !reading || seen.durationMs <= 0 {
+		if !reading || seen.durationMs <= 0 {
 			continue // still read, so that ffmpeg is never kept waiting
 		}
 		// 100 is kept for "finished and in place".
-		percent := int(min(max((ms-seen.startMs)*100/seen.durationMs, 0), 99))
-		if percent > e.reported {
-			e.reported = percent
-			e.progress(percent)
+		if percent := int(min(max((ms-seen.startMs)*100/seen.durationMs, 0), 99)); percent > reported {
+			reported = percent
+			say(percent)
 		}
 	}
 	// Whatever is left if a line was too long to be one of these.
@@ -601,153 +793,28 @@ func (e *extraction) follow(out io.Reader, seen inventory, reading bool) (reache
 	return reachedMs, timed
 }
 
-// check looks at what ffmpeg wrote for track n in the working folder. It
-// returns what the track's file says about the track and the file's size,
-// or an error if it is missing or not complete. The file is also made sure
-// to be on the disk and not just on its way there, so that a full disk is
-// found out now.
-func check(f form, work string, n int) (PictureFacts, int64, error) {
-	facts := PictureFacts{FirstMs: -1}
-	path := filepath.Join(work, f.file(n))
-	if f == formTXT {
-		// The track's file is yet to be written, from ffmpeg's copy.
-		first, size, err := textTrack(filepath.Join(work, f.made(n)), path)
-		facts.FirstMs = first
-		return facts, size, err
-	}
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return facts, 0, err
-	}
-	defer file.Close()
-	if err := file.Sync(); err != nil {
-		return facts, 0, err
-	}
-	st, err := file.Stat()
-	if err != nil {
-		return facts, 0, err
-	}
-	switch f {
-	case formSUP:
-		facts, err = readSUP(file, true)
-	case formMKS:
-		facts, err = readMKS(file, st.Size(), true)
-	case formASS:
-		// A styled track ends with a caption, which ffmpeg ends with the
-		// end of a line, or with whatever the film's script had after its
-		// captions, which ffmpeg 6.1 writes as it finds it, line end or
-		// none. So a file that stops without a line end is cut short if
-		// what it stops in is a caption.
-		//
-		// (One kind of script is turned away wrongly by this, with ffmpeg
-		// 6.1 only: one whose own last line, after its captions, is
-		// itself written like a caption and has no line end. The
-		// converter that ships ends that line, and all is well.)
-		facts.FirstMs, err = firstLine(file, st.Size(), assStart, func(last []byte) bool {
-			return bytes.HasPrefix(last, []byte("Dialogue:")) || bytes.HasPrefix([]byte("Dialogue:"), last)
-		})
-	case formVTT:
-		var head [6]byte
-		if _, err := file.ReadAt(head[:], 0); err != nil || string(head[:]) != "WEBVTT" {
-			return facts, 0, errNotWhole
-		}
-		// Every line of WebVTT that ffmpeg writes is ended.
-		facts.FirstMs, err = firstLine(file, st.Size(), vttStart, func([]byte) bool { return true })
-	}
-	return facts, st.Size(), err
-}
+// fontIs is what became of an attachment that was written out.
+type fontIs int
 
-// firstLine goes through a text file line by line and returns the earliest
-// time that at gives for any of them, or -1. If the file's last line has no
-// line end, cut is asked whether a file may not stop there, given the
-// line's beginning; if so the file is not whole.
-func firstLine(file *os.File, size int64, at func(line []byte) (int64, bool), cut func(last []byte) bool) (int64, error) {
-	first := int64(-1)
-	if size == 0 {
-		return first, nil // a track with nothing in it, not even a heading
-	}
-	var end [1]byte
-	if _, err := file.ReadAt(end[:], size-1); err != nil {
-		return first, err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return first, err
-	}
-	br := bufio.NewReaderSize(file, 64<<10)
-	var last []byte
-	for {
-		// A line may be far longer than the buffer (a drawing can run to
-		// hundreds of thousands of characters). Its beginning is all that
-		// is looked at; the rest is passed over.
-		line, more, err := br.ReadLine()
-		if err == io.EOF {
-			if end[0] != '\n' && cut(last) {
-				return first, errNotWhole
-			}
-			return first, nil
-		}
-		if err != nil {
-			return first, err
-		}
-		if ms, ok := at(line); ok && (first < 0 || ms < first) {
-			first = ms
-		}
-		last = append(last[:0], line[:min(len(line), 64)]...)
-		for more && err == nil {
-			_, more, err = br.ReadLine()
-		}
-	}
-}
-
-// assStart reads the time a line of a styled track begins to be shown.
-// ffmpeg writes every one the same way: "Dialogue: 0,0:00:01.00,...".
-func assStart(line []byte) (int64, bool) {
-	rest, ok := bytes.CutPrefix(line, []byte("Dialogue:"))
-	if !ok {
-		return 0, false
-	}
-	fields := bytes.SplitN(rest, []byte(","), 3)
-	if len(fields) < 3 {
-		return 0, false
-	}
-	return assTime(string(fields[1]))
-}
-
-var vttCue = regexp.MustCompile(`^((?:\d+:)?\d{2}:\d{2}\.\d{3})[ \t]+-->`)
-
-// vttStart reads the time from a line of WebVTT that gives a caption's
-// times: "00:01.000 --> 00:04.000".
-func vttStart(line []byte) (int64, bool) {
-	m := vttCue.FindSubmatch(line)
-	if m == nil {
-		return 0, false
-	}
-	var total int64
-	clock, frac, _ := strings.Cut(string(m[1]), ".")
-	for _, p := range strings.Split(clock, ":") {
-		v, err := strconv.ParseInt(p, 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		total = total*60 + v
-	}
-	f, err := strconv.ParseInt(frac, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return total*1000 + f, true
-}
+const (
+	fontNot     fontIs = iota // it is no font
+	fontKept                  // it is, and is kept
+	fontLeftOut               // it may be, and is not kept: it is not whole, or there is too much of it
+)
 
 // checkFont looks at an attachment that was written out. Fonts are kept;
 // anything else is removed again, since it was only written to find out.
-// An attachment that is not there at all had nothing in it.
-func checkFont(path string, a attachment) (size int64, font bool, err error) {
+// together is how large the fonts are that have been kept already.
+func checkFont(path string, a attachment, together int64) (size int64, is fontIs, err error) {
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, false, nil
+		if a.size > 0 {
+			return 0, fontLeftOut, nil
+		}
+		return 0, fontNot, nil // there was nothing in it
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, fontNot, err
 	}
 	var head [4]byte
 	n, _ := io.ReadFull(file, head[:])
@@ -757,15 +824,19 @@ func checkFont(path string, a attachment) (size int64, font bool, err error) {
 	}
 	file.Close()
 	if err != nil {
-		return 0, false, err
+		return 0, fontNot, err
 	}
+	switch {
 	// What the file begins with decides. A film's word for it is taken
 	// only where the beginning is not one this package knows: there are
 	// more kinds of font file than are listed here.
-	if st.Size() == 0 || !looksLikeFont(head[:n]) && !a.claimsFont() {
-		return 0, false, os.Remove(path)
+	case st.Size() == 0 && a.size == 0, st.Size() > 0 && !looksLikeFont(head[:n]) && !a.claimsFont():
+		return 0, fontNot, os.Remove(path)
+	// ffmpeg does not notice when it could not write all of a font.
+	case a.size > 0 && st.Size() != a.size, !fontFits(st.Size(), together):
+		return 0, fontLeftOut, os.Remove(path)
 	}
-	return st.Size(), true, nil
+	return st.Size(), fontKept, nil
 }
 
 // index is the file that is written last.
@@ -850,6 +921,7 @@ func sized(dir, name string, size int64) bool {
 // not be read.
 type heard struct {
 	mu     sync.Mutex
+	n      int64 // how much it was in all
 	b      []byte
 	cut    bool   // the beginning has been dropped
 	line   []byte // the line that is being written
@@ -866,6 +938,7 @@ var readFailures = []string{"error during demuxing", "error retrieving a packet 
 func (h *heard) Write(p []byte) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.n += int64(len(p))
 	h.b = append(h.b, p...)
 	if len(h.b) > 4096 {
 		h.b, h.cut = h.b[len(h.b)-4096:], true
@@ -905,6 +978,12 @@ func (h *heard) readFailure() string {
 	defer h.mu.Unlock()
 	h.look() // a last line that was not ended
 	return h.failed
+}
+
+func (h *heard) total() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.n
 }
 
 func (h *heard) String() string {

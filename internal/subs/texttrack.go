@@ -1,9 +1,9 @@
 package subs
 
 import (
-	"errors"
-	"io"
-	"os"
+	"bytes"
+	"encoding/binary"
+	"sort"
 	"strings"
 )
 
@@ -12,166 +12,199 @@ import (
 // no more than a remark, each one that is not: a film put together from an
 // old subtitle file lost its lines with accented letters that way, and
 // when too few of a track's captions could be read ffmpeg gave up on the
-// whole film, its other tracks included.
+// whole film, its other tracks included. A caption that does not say how
+// long it stays it drops without even a remark.
 //
-// So ffmpeg only copies such a track out, caption by caption as the film
-// holds it, into a small Matroska file in the working folder, and the
-// WebVTT file is written from that here. Nothing is lost on the way, and a
-// caption in the old Western European encoding is read as that.
-//
-// (This goes for the text formats MKV files hold. The one MP4 files have
-// is not text but a form of its own that only ffmpeg reads; such a track is
-// still converted by ffmpeg.)
+// So the WebVTT file is written here, from ffmpeg's copy of the track (see
+// copies.go). Nothing is lost on the way: a caption in the old Western
+// European encoding is read as that, and one that does not say how long it
+// stays is shown until the next one comes, or for a few seconds.
 
-// caption is one caption of a text track as the film holds it.
-type caption struct {
-	startMs, endMs int64
-	words          []byte
+const (
+	// maxTextBytes is the most a text track is read for. A film's whole
+	// dialogue is a few hundred thousand bytes; this is what the program
+	// has always allowed one subtitle.
+	maxTextBytes = 32 << 20
+	// openEndMs is the longest that a caption stays that does not say how
+	// long it is to.
+	openEndMs = 5000
+)
+
+// textTrack writes the WebVTT file for a text track from ffmpeg's copy of
+// it. count is how many bytes of words it has taken so far.
+type textTrack struct {
+	cues  []vttCaption
+	count int64
+	lost  int
 }
 
-// maxTextBytes is the most a text track is read for. A film's whole
-// dialogue is a few hundred thousand bytes; this is what the program has
-// always allowed one subtitle.
-const maxTextBytes = 32 << 20
-
-// errNotText means a track that calls itself text holds more than any text
-// track does, or was copied out as something that is not text.
-var errNotText = errors.New("this is not a text track")
-
-// textTrack writes the WebVTT file for a text track from the copy of it
-// that ffmpeg made. It returns when the first caption is shown (-1 if there
-// is none) and the size of what it wrote.
-func textTrack(from, to string) (firstMs, size int64, err error) {
-	in, err := os.Open(from)
-	if err != nil {
-		return -1, 0, err
+// add takes in a caption whose words are these lines.
+func (t *textTrack) add(c caption, lines []string) error {
+	if t.count += int64(len(c.data)); t.count > maxTextBytes {
+		return errNotUsable
 	}
-	st, err := in.Stat()
-	if err != nil {
-		in.Close()
-		return -1, 0, err
-	}
-	codec, list, err := readTextTrack(in, st.Size())
-	in.Close()
-	if err != nil {
-		return -1, 0, err
-	}
-	lines := srtLines
-	switch codec {
-	case "S_TEXT/UTF8", "S_TEXT/ASCII":
-	case "D_WEBVTT/SUBTITLES", "S_TEXT/WEBVTT":
-		lines = vttLines
+	switch {
+	case len(lines) == 0: // nothing to show
+	case c.startMs == noTime:
+		t.lost++
 	default:
-		return -1, 0, errNotText
+		t.cues = append(t.cues, vttCaption{startMs: c.startMs, endMs: c.startMs + c.lengthMs, lines: lines})
 	}
-	cues := make([]vttCaption, 0, len(list))
-	for _, c := range list {
-		cues = append(cues, vttCaption{startMs: c.startMs, endMs: c.endMs, lines: lines(c.words)})
+	return nil
+}
+
+// writeTo writes the file.
+func (t *textTrack) writeTo(path string) (facts, error) {
+	// Those that do not say how long they stay do so until the next one
+	// comes.
+	starts := make([]int64, len(t.cues))
+	for i, c := range t.cues {
+		starts[i] = c.startMs
 	}
-	file, firstMs := vttFile(cues)
-	// Written and made sure to be on the disk, so that a full disk is
-	// found out now.
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+	for i := range t.cues {
+		if c := &t.cues[i]; c.endMs <= c.startMs {
+			c.endMs = c.startMs + openEndMs
+			if next := sort.Search(len(starts), func(k int) bool { return starts[k] > c.startMs }); next < len(starts) {
+				c.endMs = min(c.endMs, starts[next])
+			}
+		}
+	}
+	file, firstMs := vttFile(t.cues)
+	out, err := makeFile(path)
 	if err != nil {
-		return -1, 0, err
+		return noFacts, err
 	}
 	_, err = out.Write(file)
-	if err == nil {
-		err = out.Sync()
+	made := noFacts
+	if made.size, err = out.finish(err); err != nil {
+		return noFacts, err
 	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	return firstMs, int64(len(file)), err
+	made.FirstMs, made.lost = firstMs, t.lost
+	return made, nil
 }
 
-// readTextTrack reads every caption from a Matroska file that holds one
-// text track, as ffmpeg writes it: its captions in groups ("clusters"),
-// each caption with its time, counted from its cluster's, and how long it
-// stays. It also returns the name of the track's format.
+// writeText writes the WebVTT file for a text track of an MKV file, or of
+// any other but an MP4 file.
+func writeText(from, to string) (facts, error) {
+	in, length, err := openCopy(from)
+	if err != nil {
+		return noFacts, err
+	}
+	defer in.Close()
+	// Which format it is in decides how its words are read.
+	formats := map[string]func([]byte) []string{"S_TEXT/UTF8": srtLines, "S_TEXT/ASCII": srtLines,
+		"D_WEBVTT/SUBTITLES": vttLines, "S_TEXT/WEBVTT": vttLines}
+	var t textTrack
+	about, err := readCopy(in, length, func(about *mksAbout, c caption) error {
+		lines := formats[about.codec]
+		if lines == nil {
+			return errNotUsable
+		}
+		return t.add(c, lines(c.data))
+	})
+	if err != nil {
+		return noFacts, err
+	}
+	if formats[about.codec] == nil {
+		return noFacts, errNotUsable // the same, for a track without captions
+	}
+	return t.writeTo(to)
+}
+
+// writeMovText writes the WebVTT file for the text track of an MP4 file,
+// from the two files it is copied out as: raw holds the captions, list
+// their times (see readRaw).
+func writeMovText(raw, list, to string) (facts, error) {
+	in, length, err := openCopy(raw)
+	if err != nil {
+		return noFacts, err
+	}
+	defer in.Close()
+	times, _, err := openCopy(list)
+	if err != nil {
+		return noFacts, err
+	}
+	defer times.Close()
+	var t textTrack
+	if err := readRaw(in, length, times, func(c caption) error {
+		lines, whole := movLines(c.data)
+		if !whole {
+			t.lost++
+		}
+		return t.add(c, lines)
+	}); err != nil {
+		return noFacts, err
+	}
+	return t.writeTo(to)
+}
+
+// movLines turns one caption of an MP4 file's text track into the lines of
+// a WebVTT caption. The caption is the length of its words, the words, and
+// after them perhaps a few boxes about how they are to look; the one that
+// says which of them are bold, italic or underlined is gone by. It is not
+// whole if its words are not all there; what is there of them is still
+// returned.
 //
-// The file must be whole, as when a picture track is checked (see
-// readMKS).
-func readTextTrack(r io.ReaderAt, length int64) (codec string, list []caption, err error) {
-	id, size, data, err := ebmlHeader(r, 0)
-	if err != nil || id != idEBML || size == unknownSize {
-		return "", nil, errNotWhole
+// (A caption without words stands for a stretch of the film without one.
+// But one that says it has no words, and then has something that is not a
+// box either, is what an empty place in a film's file looks like: zeros
+// where its words were.)
+func movLines(b []byte) (lines []string, whole bool) {
+	if len(b) == 0 {
+		return nil, true
 	}
-	id, size, data, err = ebmlHeader(r, data+size)
-	if err != nil || id != idSegment || size == unknownSize || size != length-data {
-		return "", nil, errNotWhole
+	if len(b) < 2 {
+		return nil, false
 	}
-	about := mksAbout{scale: 1000000}
-	var total int64
-	for off := data; off < length; {
-		id, size, body, err := ebmlHeader(r, off)
-		if err != nil || size == unknownSize || size > length-body {
-			return "", nil, errNotWhole
+	n := int(binary.BigEndian.Uint16(b))
+	words := b[2:]
+	if n > len(words) {
+		return srtLines(words), false
+	}
+	words, rest := words[:n], words[n:]
+	whole = !bytes.Contains(bytes.TrimSuffix(words, []byte{0}), []byte{0, 0})
+	text := []rune(string(captionText(words)))
+	// Each entry of the box: from which character to before which one, a
+	// font's number, the marks, a size and a colour.
+	at := map[int]string{}
+	for len(rest) >= 8 {
+		size := int(binary.BigEndian.Uint32(rest))
+		if size < 8 || size > len(rest) {
+			break
 		}
-		switch id {
-		case idInfo, idTracks:
-			if size > 4<<20 {
-				return "", nil, errNotText
-			}
-			b := make([]byte, size)
-			if _, err := r.ReadAt(b, body); err != nil {
-				return "", nil, errNotWhole
-			}
-			about.read(b)
-		case idCluster:
-			if total += size; total > maxTextBytes {
-				return "", nil, errNotText
-			}
-			b := make([]byte, size)
-			if _, err := r.ReadAt(b, body); err != nil {
-				return "", nil, errNotWhole
-			}
-			var clusterTime int64
-			whole := true
-			inOrder := ebmlChildren(b, func(id uint32, v []byte) {
-				var c caption
-				switch id {
-				case idClusterTime:
-					clusterTime = int64(ebmlUint(v))
-					return
-				case idSimpleBlock:
-					// A caption that does not say how long it stays, which
-					// ffmpeg does not write. It would never be shown.
-					rel, words, ok := blockParts(v)
-					if !ok {
-						whole = false
-						return
-					}
-					c = caption{startMs: clusterTime + rel, endMs: clusterTime + rel, words: words}
-				case idBlockGroup:
-					found := false
-					if !ebmlChildren(v, func(id uint32, v []byte) {
-						switch id {
-						case idBlock:
-							if rel, words, ok := blockParts(v); ok {
-								c.startMs, c.words, found = clusterTime+rel, words, true
-							}
-						case idBlockLength:
-							c.endMs = int64(ebmlUint(v))
-						}
-					}) || !found {
-						whole = false
-						return
-					}
-					c.endMs += c.startMs
-				default:
-					return
+		box := rest[8:size]
+		if string(rest[4:8]) == "styl" && len(box) >= 2 {
+			for box = box[2:]; len(box) >= 12; box = box[12:] {
+				from, to := int(binary.BigEndian.Uint16(box)), int(binary.BigEndian.Uint16(box[2:]))
+				if from >= to || to > len(text) {
+					continue
 				}
-				c.startMs, c.endMs = c.startMs*about.scale/1000000, c.endMs*about.scale/1000000
-				list = append(list, c)
-			})
-			if !whole || !inOrder {
-				return "", nil, errNotWhole
+				for i, tag := range []string{"b", "i", "u"} {
+					if box[6]&(1<<i) != 0 {
+						// One tag inside the other, so those that end where
+						// others begin come first there.
+						at[from] += "<" + tag + ">"
+						at[to] = "</" + tag + ">" + at[to]
+					}
+				}
 			}
 		}
-		off = body + size
+		rest = rest[size:]
 	}
-	return about.codec, list, nil
+	if n == 0 && len(rest) > 0 {
+		return nil, false
+	}
+	if len(at) == 0 {
+		return srtLines([]byte(string(text))), whole
+	}
+	var out strings.Builder
+	for i, r := range text {
+		out.WriteString(at[i])
+		out.WriteRune(r)
+	}
+	out.WriteString(at[len(text)])
+	return srtLines([]byte(out.String())), whole
 }
 
 // srtLines turns the words of one caption of a SubRip or plain text track
@@ -183,7 +216,7 @@ func readTextTrack(r io.ReaderAt, length int64) (codec string, list []caption, e
 // borrowed from styled tracks ("{\an8}" puts a line at the top). What is
 // left is written so that no "<" or "&" in it means anything to WebVTT.
 func srtLines(words []byte) []string {
-	text := modern(words)
+	text := string(captionText(words))
 	var b strings.Builder
 	for i := 0; i < len(text); {
 		switch c := text[i]; c {
@@ -248,7 +281,7 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 // two lines that are not words (a name for it, and where on the screen to
 // put it), and the rest is written as WebVTT already.
 func vttLines(words []byte) []string {
-	text := modern(words)
+	text := string(captionText(words))
 	for skip := 0; skip < 2; skip++ {
 		_, rest, found := strings.Cut(text, "\n")
 		if !found {
@@ -262,11 +295,12 @@ func vttLines(words []byte) []string {
 }
 
 // ownLines splits text into its lines and leaves out the empty ones: in
-// WebVTT an empty line ends the caption.
+// WebVTT an empty line ends the caption. Characters that stand for no
+// letter are left out too.
 func ownLines(text string) []string {
 	var lines []string
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.TrimSpace(oneLine(line)); line != "" {
 			lines = append(lines, line)
 		}
 	}
