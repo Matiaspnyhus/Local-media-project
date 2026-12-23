@@ -25,8 +25,9 @@ type PictureFacts struct {
 	LastMs  int64 `json:"last,omitempty"`
 	// ContainerStartMs is where the file's clock starts, which is the start
 	// of whichever of its tracks starts first: ffmpeg counts from there when
-	// it is told where to jump to. EndMs is where the file ends: that start
-	// plus the length the file states, or 0 if it states none.
+	// it is told where to jump to, and from zero, as here, when the file does
+	// not say. EndMs is where the file ends, going by the length it states,
+	// or 0 if it states none.
 	ContainerStartMs int64 `json:"containerStart"`
 	EndMs            int64 `json:"end,omitempty"`
 	// RateNum/RateDen is the frame rate, as one of the usual rates: the one
@@ -83,6 +84,11 @@ func lasts(bits uint64, n int) bool {
 // wherever the time falls and shows nothing until a key frame comes by.
 func (f PictureFacts) Indexed() bool {
 	return strings.Contains(f.Format, "matroska") || strings.Contains(f.Format, "mp4")
+}
+
+// matroska reports whether the file is of the kind that MKV and WebM are.
+func (f PictureFacts) matroska() bool {
+	return strings.Contains(f.Format, "matroska")
 }
 
 // The lead-in: how long before a chunk the converter is started, so that
@@ -293,12 +299,22 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 		return f, 0, errors.New("the file does not say when its picture starts")
 	}
 	f.StartMs = start
-	f.ContainerStartMs, ok = millis(p.Format.StartTime)
-	if !ok {
-		f.ContainerStartMs = start
-	}
+	// The start of the file's own clock is left at zero when ffprobe cannot
+	// tell it. ffmpeg cannot either, then, and takes the place it is told to
+	// jump to for a time on that clock, as it stands.
+	f.ContainerStartMs, _ = millis(p.Format.StartTime)
 	if d, ok := millis(p.Format.Duration); ok && d > 0 {
 		f.EndMs = f.ContainerStartMs + d
+		if f.matroska() && d > start {
+			// What ffmpeg writes into a Matroska file for its length is where
+			// it ends, counted from zero. That is the length as well when the
+			// clock starts at zero, and hours more when it does not. (Other
+			// programs do write the length: see ProbePicture.)
+			f.EndMs = min(f.EndMs, d)
+		}
+		if f.EndMs <= start {
+			f.EndMs = start + d
+		}
 	}
 	if d, ok := millis(s.Duration); ok && d > 0 {
 		pictureEnd = start + d
@@ -475,6 +491,11 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 			break
 		}
 		to = from
+	}
+	if f.matroska() && f.ContainerStartMs > 0 && f.EndMs > 0 && f.LastMs >= f.EndMs {
+		// The picture goes on after what was taken for the end of the file,
+		// counted from zero: whatever wrote this file did note its length.
+		f.EndMs += f.ContainerStartMs
 	}
 	// Which sound tracks are still going when the picture ends: the ones
 	// with sound in the last few seconds before its last frame, or after it.

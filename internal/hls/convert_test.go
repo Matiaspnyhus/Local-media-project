@@ -136,6 +136,19 @@ func convertSpec(t *testing.T, ffprobe, src string) (Spec, PictureFacts) {
 	return Spec{Path: src, Grid: g, AudioTrack: 0, Convert: &c}, facts
 }
 
+// runFfmpeg runs ffmpeg and returns what it writes to its output. Whatever
+// it has to say is a mistake.
+func runFfmpeg(t *testing.T, ffmpeg string, in []byte, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command(ffmpeg, append([]string{"-hide_banner", "-v", "error"}, args...)...)
+	var out, said bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &out, &said
+	if err := cmd.Run(); err != nil || said.Len() > 0 {
+		t.Fatalf("%v %.2000s\nfrom ffmpeg %.2000q", err, said.String(), args)
+	}
+	return out.Bytes()
+}
+
 // eventually waits for ok to become true, for as long as a busy machine
 // might need to convert a few seconds of a small film.
 func eventually(ok func() bool) bool {
