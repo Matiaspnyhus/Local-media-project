@@ -94,9 +94,10 @@ type Manager struct {
 	// IdleStop is how long after the last request ffmpeg is stopped.
 	// Forget is how long after it a session is forgotten altogether.
 	IdleStop, Forget time.Duration
-	// Ahead is how many chunks past the last one asked for ffmpeg may get
-	// before it is made to wait, and Behind how many already-watched chunks
-	// are kept. Together they bound the disk space one viewer uses.
+	// Ahead is how many chunks past the viewer ffmpeg may get before it is
+	// made to wait, and Behind how many already-watched chunks are kept.
+	// Together they bound the disk space one viewer uses. (After a jump it
+	// can be twice as much for a moment: see session.kept.)
 	Ahead, Behind int
 	// ConvertAhead and ConvertBehind are the same two bounds for a film
 	// whose picture is converted, in seconds of film: its chunks are
@@ -143,24 +144,31 @@ type Manager struct {
 //     request that was in the gap when the session was closed finds the
 //     mark when it gets the lock back.
 type session struct {
-	spec    Spec
-	dir     string
-	gen     int // each ffmpeg run writes into its own folder
-	run     *run
+	spec Spec
+	dir  string
+	gen  int // each ffmpeg run writes into its own folder
+	run  *run
+	// kept is the run before this one, if the viewer was watching what it
+	// had made and has been given nothing by a later one yet. It is over,
+	// but its chunks are still there: a jump may be given up as quickly as
+	// it was asked for, and then the viewer goes on where they were.
+	kept *run
+	// asks holds every request that is being waited with.
+	asks    map[*ask]struct{}
 	lastReq time.Time
 	// turn says in what order sessions were last used: a higher number is
 	// more recent. The clock cannot say: on Windows it moves in steps of
 	// several milliseconds, and sessions used within one step would tie.
 	turn    uint64
-	lastSeg int
 	starts  int
 	halting chan struct{} // not nil while a stop is in progress; closed when it is done
 	gone    bool          // closed for good
 	// quietFrom is the earliest chunk at which ffmpeg, started with the
 	// sound, found no sound left in the film (0 if that has not happened).
 	// Runs started there or later carry the picture alone. header is the
-	// header of the first run that carried the sound, which is the one a
-	// player must be given whatever is running: see wait.
+	// header of the first run that carried the sound. It is the one a player
+	// is given, whatever is running: a player goes by the header it has, and
+	// that of a run without the sound says that the film has none.
 	quietFrom int
 	header    []byte
 	// edit is what the first run's header gave as the tick of the picture's
@@ -174,12 +182,25 @@ type session struct {
 	said map[string]bool
 }
 
+// An ask is one request for as long as it is being waited with. Its player
+// may give it up at any moment, for another place in the film or because it
+// has waited long enough. From then on it counts for nothing: what was once
+// asked for does not say where the viewer is.
+type ask struct {
+	ctx   context.Context
+	n     int  // the chunk asked for, or -1 for the header
+	run   *run // the run that was last started for it, if any
+	again bool // that one broke off, and one more try has been made
+}
+
+func (a *ask) live() bool { return a.ctx.Err() == nil }
+
 // A converted picture's bounds are kept in seconds, and here turned into
 // numbers of chunks for the session's own step. For an untouched picture
 // the numbers are the manager's, as they always were.
 
-// ahead is how many chunks past the last one asked for ffmpeg may get
-// before it is made to wait.
+// ahead is how many chunks past the viewer ffmpeg may get before it is made
+// to wait.
 func (m *Manager) ahead(s *session) int {
 	if c := s.spec.Convert; c != nil {
 		return max(1, m.ConvertAhead/int(max(c.step(), 1)))
@@ -204,7 +225,8 @@ type run struct {
 	first   int           // the chunk this run was started for
 	low     int           // the lowest chunk still on disk
 	next    int           // chunks low..next-1 are complete
-	header  bool          // the header is complete
+	last    int           // the chunk its viewer was last given; first-1 if none yet
+	gone    bool          // its chunks are no longer on the disk, though nothing here removed them
 	quiet   bool          // the film has sound but this run leaves it out
 	ended   bool          // ffmpeg reached the end of the film
 	stop    chan struct{} // closed to make the reader give up
@@ -225,6 +247,17 @@ func (r *run) alive() bool {
 		return false
 	default:
 		return true
+	}
+}
+
+// going reports whether anything more is to be expected of the run: it has
+// neither ended nor been told to.
+func (r *run) going() bool {
+	select {
+	case <-r.stop:
+		return false
+	default:
+		return r.alive()
 	}
 }
 
@@ -253,9 +286,6 @@ func (r *run) complete() bool {
 }
 
 func (r *run) file(n int) string {
-	if n < 0 {
-		return filepath.Join(r.dir, "init.mp4")
-	}
 	return filepath.Join(r.dir, "seg-"+strconv.Itoa(n)+".m4s")
 }
 
@@ -318,7 +348,7 @@ func (m *Manager) end(token string, s *session) {
 
 // touch notes that a session was used just now. The caller holds the lock.
 func (m *Manager) touch(s *session) {
-	s.lastReq = time.Now()
+	s.lastReq = m.clock()
 	m.turns++
 	s.turn = m.turns
 }
@@ -365,7 +395,7 @@ func (m *Manager) Open(spec Spec) string {
 		// Too late: the token is as good as any other unknown one.
 		return token
 	}
-	s := &session{spec: spec, dir: filepath.Join(m.root, token)}
+	s := &session{spec: spec, dir: filepath.Join(m.root, token), asks: map[*ask]struct{}{}}
 	m.touch(s)
 	m.sessions[token] = s
 	return token
@@ -514,170 +544,203 @@ func (m *Manager) reach(s *session) int {
 	return max(1, 2*m.ReadRate/SegmentSeconds)
 }
 
+// patience is how long a request is waited with.
+const patience = 30 * time.Second
+
+// wait answers a request for chunk n, or for the header if n is -1.
 func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error) {
-	deadline := time.Now().Add(30 * time.Second)
-	launched := false
-	again := false      // this request has started a run that broke off once more
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.sessions[token]
+	if s == nil {
+		return nil, ErrNoSession
+	}
+	a := &ask{ctx: ctx, n: n}
+	s.asks[a] = struct{}{}
+	defer delete(s.asks, a)
+	deadline := m.clock().Add(patience)
 	var unreadable *run // the run whose file for this request could not be read
 	for {
-		m.mu.Lock()
-		s := m.sessions[token]
-		if s == nil {
-			m.mu.Unlock()
+		if s.gone {
 			return nil, ErrNoSession
 		}
 		m.touch(s)
 		if n >= len(s.spec.Grid.Cuts) {
-			m.mu.Unlock()
 			return nil, ErrPastEnd
 		}
-		if n >= 0 {
-			s.lastSeg = n
+		if n < 0 && s.header != nil {
+			return s.header, nil
+		}
+		if r := s.holder(n); r != nil {
+			var b []byte
+			var err error
+			m.unlocked(func() { b, err = os.ReadFile(r.file(n)) })
+			if err == nil {
+				m.handed(s, r, a)
+				return b, nil
+			}
+			// If the file is not there, look again: a restart may have
+			// removed it in the meantime, and then there is a new run to
+			// look at. If the same run still says it has the file and the
+			// disk says otherwise, something outside this program removed it
+			// (a second copy of the program clearing the folder as it
+			// starts, a cleaning tool), and waiting will not bring it back.
+			r.gone = r == unreadable
+			unreadable = r
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			// Whoever asked has stopped waiting (a player that jumps about
+			// drops one request for the next), so the converter is left
+			// where it is for the request that is wanted.
+			return nil, err
 		}
 		if stopping := s.halting; stopping != nil {
 			// Its ffmpeg is being stopped at this moment, for another
 			// request or because nobody was watching. Look again when that
 			// is done; what this request needs depends on what comes next.
-			m.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-stopping:
-			}
+			m.unlocked(func() {
+				select {
+				case <-ctx.Done():
+				case <-stopping:
+				}
+			})
 			continue
 		}
+		at, err := m.next(s, a)
+		if err == nil && at >= 0 {
+			err = m.launch(s, a, at)
+		}
+		if err == nil && m.clock().After(deadline) {
+			err = errors.New("the converter did not produce this part in time")
+		}
+		if err != nil {
+			if s.news(err) {
+				m.unlocked(func() { m.Log("%s", err) })
+			}
+			return nil, err
+		}
 		r := s.run
-		alive := r != nil && r.alive()
-		if n < 0 && r != nil && r.quiet && s.header != nil {
-			// What is running leaves the sound out, and its header says the
-			// film has none. A player goes by the header it is given, so it
-			// gets the one an earlier run made, with the sound in it.
-			b := s.header
-			m.mu.Unlock()
-			return b, nil
-		}
-		lost := false
-		if r != nil && (n < 0 && r.header && !r.quiet || n >= r.low && n < r.next) {
-			if r != unreadable {
-				p := r.file(n)
-				m.mu.Unlock()
-				// Read outside the lock. If the file is not there, go round
-				// again: a restart may have removed it in the meantime, and
-				// then there is a new run to look at.
-				if b, err := os.ReadFile(p); err == nil {
-					return b, nil
-				}
-				unreadable = r
-				continue
+		m.unlocked(func() {
+			select {
+			case <-ctx.Done():
+			case <-r.stop:
+			case <-r.exited:
+			case <-time.After(30 * time.Millisecond):
 			}
-			// The same run still says it has the file, and the disk says
-			// otherwise. Something outside this program removed it (a second
-			// copy of the program clearing the folder as it starts, a
-			// cleaning tool), and waiting will not bring it back.
-			lost = true
-		}
-		// ffmpeg sends nothing until it has the first piece of every track.
-		// Started with the sound at a point where the sound track has
-		// already ended (in many films it stops a little before the picture
-		// does), it reads to the end of the film and has sent nothing: it
-		// ends having made no chunk, or says it cannot write the header.
-		dry := r != nil && !alive && !r.quiet && s.spec.AudioTrack >= 0 && r.first > 0 && r.next == r.first &&
-			n >= r.first && n < r.first+m.reach(s) &&
-			(r.ended || strings.Contains(r.stderr.String(), "Cannot write moov atom before"))
-		startAt := -1
-		switch {
-		case lost:
-			// Make it again from here; the run's other files are likely
-			// gone as well.
-			startAt = n
-			if n < 0 {
-				startAt = r.first
-			}
-		case dry:
-			// Start again here with the picture alone, which is what a
-			// viewer who plays through to this point gets too, and remember
-			// it for the next jump. This request may start ffmpeg twice.
-			if s.quietFrom == 0 || r.first < s.quietFrom {
-				s.quietFrom = r.first
-			}
-			startAt, launched = n, false
-		case launched && !again && r != nil && !alive && r.first == n && r.why != nil && errors.Is(r.why, errBrokeOff):
-			// The run this request started had begun to send the chunk, and
-			// died: not the film's fault, most likely, but something on the
-			// PC. Try once more before anybody is told.
-			startAt, launched, again = n, false, true
-		case n < 0:
-			// The header was asked for and nothing is running: start at the
-			// top, or where the stopped run began. The same when what is
-			// running leaves the sound out and no run has yet made a header
-			// with the sound in it.
-			if r == nil || r.quiet {
-				startAt = 0
-			} else if !alive && !r.header {
-				startAt = r.first
-			}
-		case r == nil || n < r.low || n >= r.next+m.reach(s) || !alive && !r.ended:
-			// Not started, behind this run, too far ahead of it, or the run
-			// was stopped: start ffmpeg at this chunk.
-			startAt = n
-		case !alive && n >= r.next:
-			// The run finished and this chunk never appeared: the film is
-			// shorter than its stated length.
-			m.mu.Unlock()
-			return nil, ErrPastEnd
-		}
-		if startAt >= 0 {
-			if launched {
-				// This request already started ffmpeg once. Either it failed,
-				// or another request has since moved it.
-				var err error = ErrSuperseded
-				switch {
-				case lost:
-					err = s.spec.lost()
-				case r != nil && !alive && r.first == startAt && r.why != nil:
-					err = r.why
-				}
-				return nil, m.fail(s, err)
-			}
-			if err := ctx.Err(); err != nil {
-				// Whoever asked has stopped waiting (a player that jumps
-				// about drops one request for the next), so the converter
-				// is left where it is for the request that is wanted.
-				m.mu.Unlock()
-				return nil, err
-			}
-			launched = true
-			if err := m.launch(ctx, s, startAt); err != nil {
-				return nil, m.fail(s, err)
-			}
-		}
-		var exited chan struct{}
-		if s.run != nil {
-			exited = s.run.exited
-		}
-		m.mu.Unlock()
-		if time.Now().After(deadline) {
-			return nil, errors.New("the converter did not produce this part in time")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-exited:
-			time.Sleep(20 * time.Millisecond)
-		case <-time.After(30 * time.Millisecond):
-		}
+		})
 	}
 }
 
-// fail returns the error a request is answered with, once the log has been
-// told of it. The caller holds the lock, and does so no longer afterwards.
-func (m *Manager) fail(s *session, err error) error {
-	news := s.news(err)
+// unlocked lets go of the lock while f is at work.
+func (m *Manager) unlocked(f func()) {
 	m.mu.Unlock()
-	if news {
-		m.Log("%s", err)
+	defer m.mu.Lock()
+	f()
+}
+
+// holder returns the run that has chunk n on the disk, or nil.
+func (s *session) holder(n int) *run {
+	for _, r := range []*run{s.run, s.kept} {
+		if r != nil && !r.gone && n >= r.low && n < r.next {
+			return r
+		}
 	}
-	return err
+	return nil
+}
+
+// handed notes that a request has been given its chunk of run r. If somebody
+// is there to take it, that is where the viewer is now, and what the run
+// before this one had made is no longer needed. The caller holds the lock;
+// it is let go of while that is removed.
+func (m *Manager) handed(s *session, r *run, a *ask) {
+	if r != s.run || !a.live() {
+		return
+	}
+	r.last = a.n
+	if old := s.kept; old != nil {
+		s.kept = nil
+		m.unlocked(func() { os.RemoveAll(old.dir) })
+	}
+}
+
+// leads returns the first of the chunks somebody waits for that lead up to
+// chunk n, each within reach of the one before it; often that is n itself.
+// A player may ask for several chunks in a row at once, and the later ones
+// may be looked at first: they are made by one run, from the first of them.
+func (m *Manager) leads(s *session, n int) int {
+	for more := true; more; {
+		more = false
+		for b := range s.asks {
+			if b.n >= 0 && b.n < n && n-b.n < m.reach(s) && b.live() {
+				n, more = b.n, true
+			}
+		}
+	}
+	return n
+}
+
+// next says what has to happen before a request can be answered that nothing
+// on the disk answers: at is the chunk ffmpeg is to be started at for it, or
+// -1 if what is running will do and it only has to wait. The caller holds
+// the lock.
+func (m *Manager) next(s *session, a *ask) (at int, err error) {
+	r := s.run
+	going := r != nil && r.going() && !r.gone
+	from := m.leads(s, a.n)
+	// ffmpeg sends nothing until it has the first piece of every track.
+	// Started with the sound at a point where the sound track has already
+	// ended (in many films it stops a little before the picture does), it
+	// reads to the end of the film and has sent nothing: it ends having made
+	// no chunk, or says it cannot write the header.
+	dry := r != nil && !going && !r.quiet && s.spec.AudioTrack >= 0 && r.first > 0 && r.next == r.first &&
+		a.n >= r.first && a.n < r.first+m.reach(s) &&
+		(r.ended || strings.Contains(r.stderr.String(), "Cannot write moov atom before"))
+	switch {
+	case dry:
+		// Start again here with the picture alone, which is what a viewer
+		// who plays through to this point gets too, and remember it for the
+		// next jump.
+		if s.quietFrom == 0 || r.first < s.quietFrom {
+			s.quietFrom = r.first
+		}
+		return a.n, nil
+	case a.n < 0 && going && !r.quiet:
+		return -1, nil // every run with the sound in it begins with the header
+	case a.n < 0:
+		at = 0
+	case going && a.n >= r.low && from < r.next+m.reach(s):
+		return -1, nil // it is being made, or soon will be
+	case r != nil && !going && r.ended && a.n >= r.next:
+		// The run finished and this chunk never appeared: the film is
+		// shorter than its stated length.
+		return 0, ErrPastEnd
+	default:
+		// Not started, behind this run, too far ahead of it, or the run was
+		// stopped: start ffmpeg for this chunk.
+		at = from
+	}
+	// One request starts ffmpeg once. If that did not help, either the run
+	// failed, or another request has since moved the converter.
+	switch {
+	case a.run == nil:
+		return at, nil
+	case r == nil:
+		return at, nil // stopped for a jump that was then given up
+	case r != a.run:
+		return 0, ErrSuperseded
+	case !a.again && (r.gone || r.why != nil && errors.Is(r.why, errBrokeOff)):
+		// It had begun to send the chunk and died, or the chunk was gone as
+		// soon as it was made: not the film's fault, most likely, but
+		// something on the PC. Try once more before anybody is told.
+		a.again = true
+		return at, nil
+	case r.gone:
+		return 0, s.spec.lost()
+	case r.why != nil:
+		return 0, r.why
+	}
+	return 0, ErrSuperseded
 }
 
 // args builds the ffmpeg command line for one run.
@@ -744,9 +807,9 @@ func outputArgs(g Grid) []string {
 		"-f", "mp4", "-movflags", "+frag_keyframe+delay_moov+default_base_moof+frag_discont", "pipe:1"}
 }
 
-// launch starts a fresh run at startSeg for the request ctx belongs to. The
-// caller holds the lock; it is released while the old run stops.
-func (m *Manager) launch(ctx context.Context, s *session, startSeg int) error {
+// launch starts a fresh run at startSeg for a request. The caller holds the
+// lock; it is released while the old run stops.
+func (m *Manager) launch(s *session, a *ask, startSeg int) error {
 	if c := s.spec.Convert; c != nil {
 		if err := c.fits(s.spec.Grid); err != nil {
 			return s.spec.notStarted(err)
@@ -758,17 +821,16 @@ func (m *Manager) launch(ctx context.Context, s *session, startSeg int) error {
 	if s.gone {
 		return ErrNoSession // closed meanwhile: nothing may be started for it
 	}
-	if err := ctx.Err(); err != nil {
+	if err := a.ctx.Err(); err != nil {
 		return err // given up meanwhile: the next request starts what it needs
 	}
-	os.RemoveAll(s.dir) // one run's chunks are never mixed with another's
 	s.gen++
 	spec := s.spec
 	quiet := spec.AudioTrack >= 0 && s.quietFrom > 0 && startSeg >= s.quietFrom
 	if quiet {
 		spec.AudioTrack = -1 // no sound is left from here on: see wait
 	}
-	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: m.clock(), first: startSeg, low: startSeg, next: startSeg, quiet: quiet,
+	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: m.clock(), first: startSeg, low: startSeg, next: startSeg, last: startSeg - 1, quiet: quiet,
 		stop: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{}}
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
 		return s.spec.notStarted(unwritten("its folder", err))
@@ -785,7 +847,7 @@ func (m *Manager) launch(ctx context.Context, s *session, startSeg int) error {
 	}
 	r.cmd = cmd
 	r.wait = sync.OnceFunc(func() { cmd.Wait() })
-	s.run = r
+	s.run, a.run = r, r
 	s.starts++
 	s.pace.restart()
 	m.live[r] = struct{}{}
@@ -867,7 +929,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 		m.mu.Lock()
 		r.next = cur + 1
 		// Chunks well behind the viewer are not kept.
-		for r.low < s.lastSeg-m.behind(s) && r.low < cur {
+		for r.low < r.last-m.behind(s) && r.low < cur {
 			os.Remove(r.file(r.low))
 			r.low++
 		}
@@ -932,15 +994,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			}
 			header = append(append(header, raw...), body...)
 			if typ == "moov" {
-				err := os.WriteFile(r.file(-1)+".tmp", header, 0o600)
-				if err == nil {
-					err = os.Rename(r.file(-1)+".tmp", r.file(-1))
-				}
-				if err != nil {
-					return unwritten("the header", err)
-				}
 				m.mu.Lock()
-				r.header = true
 				if !r.quiet && s.header == nil {
 					s.header = header
 				}
@@ -1086,13 +1140,26 @@ func (m *Manager) hold(s *session, r *run, seg int) error {
 // far enough ahead of the viewer, or so that a film nobody may finish is
 // not read, or converted, at the full speed of the PC. For that a run may
 // make Burst seconds of film at once and then ReadRate seconds for each
-// second of the clock. The chunk the viewer asked for last and the one
-// after it are never left for later. The caller holds the lock.
+// second of the clock.
+//
+// The viewer is at the chunk they were last given of this run, or at the one
+// they are waiting for. That one and the one after it are never left for
+// later. A run nobody has been given anything of, and nobody waits for (they
+// asked for the header only, or have given up the jump it was started for),
+// makes no more than its first two chunks. The caller holds the lock.
 func (m *Manager) early(s *session, r *run, seg int) bool {
-	if seg <= s.lastSeg+1 {
-		return false
+	at := r.last
+	for a := range s.asks {
+		if a.n > at && a.n < r.next+m.reach(s) && a.live() {
+			at = a.n
+		}
 	}
-	if seg > s.lastSeg+m.ahead(s) {
+	switch {
+	case at < r.first:
+		return seg > r.first+1
+	case seg <= at+1:
+		return false
+	case seg > at+m.ahead(s):
 		return true
 	}
 	made := time.Duration(s.spec.Grid.Cuts[seg]-s.spec.Grid.Cuts[r.first]) * time.Millisecond
@@ -1102,7 +1169,9 @@ func (m *Manager) early(s *session, r *run, seg int) bool {
 // halt stops the session's ffmpeg, if any, and waits for it to be gone.
 // The caller holds the lock; it is released while waiting. When halt
 // returns the lock is held again, the session has no run, and no other
-// stop is in progress for it.
+// stop is in progress for it. What the run had made is removed from the
+// disk, unless the viewer was watching it: then it is kept for a while (see
+// session.kept). If the disk would not take a chunk, the room is needed.
 func (m *Manager) halt(s *session) {
 	for s.halting != nil {
 		// Someone else is stopping it: wait for them, then look again.
@@ -1116,6 +1185,9 @@ func (m *Manager) halt(s *session) {
 		return
 	}
 	s.run = nil
+	if r.last >= r.first && !r.gone {
+		s.kept = r
+	}
 	done := make(chan struct{})
 	s.halting = done
 	r.kill()
@@ -1128,6 +1200,15 @@ func (m *Manager) halt(s *session) {
 	m.mu.Lock()
 	s.halting = nil
 	close(done)
+	if full := (*notWritten)(nil); r.why != nil && errors.As(r.why, &full) {
+		s.kept = nil
+	}
+	found, _ := os.ReadDir(s.dir)
+	for _, f := range found {
+		if dir := filepath.Join(s.dir, f.Name()); s.kept == nil || dir != s.kept.dir {
+			os.RemoveAll(dir)
+		}
+	}
 }
 
 func (m *Manager) janitor() {
@@ -1141,18 +1222,23 @@ func (m *Manager) janitor() {
 		case <-t.C:
 		}
 		m.mu.Lock()
-		now := time.Now()
 		for token, s := range m.sessions {
-			idle := now.Sub(s.lastReq)
+			idle := m.clock().Sub(s.lastReq)
+			for a := range s.asks {
+				if a.live() {
+					idle = 0
+				}
+			}
 			switch {
 			case idle > m.Forget:
 				m.end(token, s)
-			case idle > m.IdleStop && s.run != nil:
+			case idle > m.IdleStop && (s.run != nil || s.kept != nil):
 				// Nobody is watching: stop, and give the disk space back. A
 				// request that arrives while ffmpeg stops waits for that, so
 				// what it then starts is not swept away here.
 				m.halt(s)
 				if !s.gone {
+					s.kept = nil
 					os.RemoveAll(s.dir)
 				}
 			}
