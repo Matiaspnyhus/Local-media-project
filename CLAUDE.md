@@ -16,6 +16,7 @@ Owner's answers so far (2026-11-11):
 - The owner's support bundle of 2026-11-12 came from a test build of 11 November (database schema 4, version shown as the branch name), not from v0.3.0. Test builds never update themselves, so the owner still has to install v0.3.0 by hand once. That bundle showed the older build starting cleanly on the data of the first build (one sign-in, one folder, one video file, no errors).
 - Music is wanted (2026-12-23), so M7 stays in the plan. How much there is, and in what kind of files, is not known yet.
 - Not yet answered: everything else under "Questions about your setup" in PLAN.md (defaults apply), plus the TMDB key (item 9) and the app's name (item 10). Of question 1, the PC is answered (Windows, see above).
+- The owner wants the work to stop at a good point (2026-12-23). What had been begun by then is finished: checking it, repairing it and putting it in go on. No piece that had not been begun is started until the owner says to go on. Not begun: lessons per device and measured speeds; grouping and look-ups in the library; the first day on Windows; out-of-the-ordinary films in the converter; subtitles put into the picture; what an ordinary evening needs; the page's half of all repairs; the design for music.
 - No TV for now (2026-12-23), so nothing is ordered around one; but sending a film from the phone to a TV is wanted ("would be nice"). Design: `docs/design/casting.md`. No part of it can be proven on a real TV until the owner has one at hand.
 
 Working rules:
