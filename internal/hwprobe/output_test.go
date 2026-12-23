@@ -279,6 +279,27 @@ func TestSpeedOver(t *testing.T) {
 			t.Errorf("%s: %v", name, *v)
 		}
 	}
+	// Ten frames, then nothing for ten seconds, then ten more: 15 frames in ten
+	// seconds are a sixteenth of playing speed. Measured in between, that is no
+	// speed at all.
+	var halting []arrival
+	for n := range int64(20) {
+		halting = append(halting, arrival{frame: n, atMs: 700.5 + float64(n/5%2) + float64(n/10)*10000})
+	}
+	if v := speedOver(halting, 1700, 5700); v != nil {
+		t.Errorf("%v where nothing came", *v)
+	}
+	if v := speedIn(halting, 1700, 5700); v == nil || *v != 0.06 {
+		t.Errorf("%v for one that stood still", v)
+	}
+	if v := speedIn(all, 1500, 5500); v == nil || math.Abs(*v-6) > 0.05 {
+		t.Errorf("%v", v)
+	}
+	for name, few := range map[string][]arrival{"nothing": nil, "one line": all[300:301], "one batch": {{1, 2000, true}, {2, 2000, false}, {3, 2000, false}}} {
+		if v := speedIn(few, 1500, 5500); v != nil {
+			t.Errorf("%s: %v", name, *v)
+		}
+	}
 }
 
 // Where a speed is measured, a key frame was asked for at every third second:

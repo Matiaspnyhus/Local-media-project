@@ -235,6 +235,30 @@ func TestSecondTurn(t *testing.T) {
 		t.Errorf("the film was tried %d times: %+v", n, v)
 	}
 
+	// A second turn is for a PC that is busy. Where two of them did not help, it is
+	// not that: something hangs, and the test must not wait three times as long for
+	// all of it.
+	hangs := answer{Has: []string{"packet=pts_time,dts_time"}, Hang: true}
+	r, commands = tested(t, context.Background(), standIn{Rules: []answer{hangs}}, func(o *Options, b *bench) {
+		decides(o, b)
+		b.limits.list = 100 * time.Millisecond
+	})
+	n = 0
+	for _, c := range commands {
+		if hangs.fits(c) {
+			n++
+		}
+	}
+	made := 0
+	for _, e := range r.Runs {
+		if e.Unread == timeLimit {
+			made++
+		}
+	}
+	if made < 6 || n != made+2 || r.State != stateFinished {
+		t.Errorf("%s: %d films were made, and there were %d tries to list what is in them", r.State, made, n)
+	}
+
 	// If that is not enough either, the card was never tried with such a film, and
 	// that is what is said of it.
 	slow = answer{Has: slow.Has, Hang: true}
@@ -435,6 +459,24 @@ func TestKeyFramesOfALongRun(t *testing.T) {
 	v := Judge(r).Vendors[nvidia]
 	if a := v.Against[nvidiaFull]; !slices.Equal(a["hdr"], []string{notKeys}) || len(a["sdr"]) != 0 || len(v.Against[nvidiaEncode]["hdr"]) != 0 {
 		t.Errorf("%+v", v.Against)
+	}
+}
+
+// Something else has the card to itself for a moment, just while its speed is
+// measured. Then it is slow, and how slow has to be said: a run without a speed
+// would leave the reader with "too slow" and no number.
+func TestStandsStill(t *testing.T) {
+	halts := answer{Has: []string{"-stream_loop", "h264_nvenc"}, Work: true, Stands: 300}
+	r, _ := tested(t, context.Background(), standIn{Rules: []answer{halts}}, decides)
+	for _, path := range pathsOf(nvidia) {
+		for _, film := range judged {
+			if e := find(t, r, path+"/"+film+"/speed"); e.Ended != endedOK || e.Speed == nil || *e.Speed > fastEnough(film) {
+				t.Errorf("%s %s: %s", e.ID, e.Ended, asJSON(t, e.Speed))
+			}
+		}
+	}
+	if v := Judge(r).Vendors[nvidia]; v.Speeds.Ordinary == nil || v.Speeds.HDR == nil {
+		t.Errorf("%s", asJSON(t, v))
 	}
 }
 

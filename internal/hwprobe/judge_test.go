@@ -87,7 +87,7 @@ func fails(e *Entry, how, class string) {
 }
 
 func TestJudge(t *testing.T) {
-	no, slow, half, late := false, 1.4, 0.55, int64(19000)
+	yes, no, slow, half, late := true, false, 1.4, 0.55, int64(19000)
 	type (
 		runs  = func(id string) *Entry
 		likes = func(id string) *Comparison
@@ -135,7 +135,7 @@ func TestJudge(t *testing.T) {
 		{"other times", func(r *Report, run runs, _ likes) { run("nvidia-full/sdr/jump").TimesSame = &no }, wordPassed, wordPassed, against{notTimes}, ""},
 		{"another header", func(r *Report, run runs, _ likes) { run("nvidia-full/hdr/jump").Header = "other" }, wordPassed, wordPassed, against{"", notHeader}, ""},
 		{"another header the second time", func(r *Report, run runs, _ likes) {
-			r.Runs = append(r.Runs, &Entry{ID: "nvidia-encode/sdr/again", Ended: endedOK, Header: "other"})
+			r.Runs = append(r.Runs, &Entry{ID: "nvidia-encode/sdr/again", Ended: endedOK, Header: "other", OrderOK: &yes})
 		}, wordPassed, wordPassed, against{"", "", notHeader}, ""},
 		{"a bad join", func(r *Report, _ runs, like likes) { like("nvidia-full/hdr/jump:join").Lowest = 24 }, wordPassed, wordPassed, against{"", notJoin}, ""},
 		{"a join with a frame too few", func(r *Report, _ runs, like likes) { like("nvidia-full/sdr/jump:join").Frames = 46 }, wordPassed, wordPassed, against{notJoin}, ""},

@@ -3,6 +3,7 @@ package hwprobe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -313,6 +314,35 @@ func TestProgramGoesDownBetweenRuns(t *testing.T) {
 	v := Judge(r)
 	if r.State != stateWentDown || len(r.Runs) != 1 || v.DownWith != "" || v.Vendors[nvidia].Word != wordNotFinished {
 		t.Errorf("%s, %d runs, %+v", r.State, len(r.Runs), v)
+	}
+
+	// A report is written when a run is over, and again when somebody has looked at
+	// what it made. If the program goes down in between, nothing is known of that
+	// film. That is no fault of the film's, and none of the test's.
+	for _, id := range []string{"software/sdr/whole", "software/sdr/jump", "nvidia-encode/sdr/whole", "nvidia-full/sdr/jump"} {
+		r = wellRun()
+		at := slices.IndexFunc(r.Runs, func(e *Entry) bool { return e.ID == id })
+		one := r.Runs[at]
+		r.Runs = append(r.Runs[:at], &Entry{ID: one.ID, Ended: one.Ended, Bytes: 4101})
+		r.Comparisons = slices.DeleteFunc(r.Comparisons, func(c *Comparison) bool {
+			made, _, _ := strings.Cut(c.ID, ":")
+			return !slices.ContainsFunc(r.Runs[:at], func(e *Entry) bool { return e.ID == made })
+		})
+		r.State = stateRunning
+		dir := t.TempDir()
+		if err := errors.Join(begin(dir, r), Recover(dir)); err != nil {
+			t.Fatal(err)
+		}
+		r, _ = Latest(dir)
+		v := Judge(r)
+		if v.DownWith != "" || v.Vendors[nvidia].Word != wordNotFinished || len(v.Notes) != 0 {
+			t.Errorf("right after %s: %+v", id, v)
+		}
+		for path, films := range v.Vendors[nvidia].Against {
+			if words := films["sdr"]; len(words) > 0 && !slices.Equal(words, []string{notMade}) {
+				t.Errorf("right after %s: %q stand against %s", id, words, path)
+			}
+		}
 	}
 }
 
