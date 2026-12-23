@@ -33,6 +33,13 @@ export function episodeNumber(it: Item): string {
 // The PC calls an episode "Episode 4" when nobody has told it a better name.
 export const hasOwnTitle = (it: Item) => !/^Episodes? \d/.test(it.title)
 
+// fullName is a film's name as the PC writes it above the player (Display in
+// routes_library.go), for as long as the PC has not answered yet.
+export function fullName(it: Item): string {
+  if (it.kind !== 'episode') return it.year ? `${it.title} (${it.year})` : it.title
+  return `${it.showTitle} · S${it.season} E${it.episode}${hasOwnTitle(it) ? ` · ${it.title}` : ''}`
+}
+
 export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 // facts puts together a line of small facts, leaving out what is not known.

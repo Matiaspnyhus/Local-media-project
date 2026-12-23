@@ -1,21 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type ApiError, type Item, type Season, type Show } from './api'
-import { Cover } from './covers'
+import { Cover, tight } from './covers'
 import { leavePlace, meet, useArrive } from './memory'
-import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle } from './words'
+import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle, timeLeft } from './words'
 
-// nextEpisode is where to carry on: an episode that was stopped halfway,
-// or else the first unwatched one after the last that was watched. A show
-// nobody has started has none.
-function nextEpisode(seasons: Season[]): string {
-  const all = seasons.flatMap((s) => s.episodes)
-  const halfway = all.find((e) => !e.played && e.positionMs > 0)
-  if (halfway) return halfway.id
+// (Who opened an episode and left it at once has not started it.)
+const started = (it: Item) => !it.played && it.positionMs >= 1000
+
+// nextEpisode is the one to go on with. How far somebody has come is told by
+// the episode furthest into the show that they have seen anything of: if it
+// was stopped halfway it is that one, and if not the one after it. From the
+// end of the show it goes back to whatever was passed over, and a show that
+// nobody has begun, or that is watched from end to end, starts with its
+// first episode. Specials are no step on the way, and are not counted.
+function nextEpisode(seasons: Season[]): Item | undefined {
+  const numbered = seasons.filter((s) => s.number > 0)
+  const all = (numbered.length ? numbered : seasons).flatMap((s) => s.episodes)
   let last = -1
   all.forEach((e, i) => {
-    if (e.played) last = i
+    if (e.played || started(e)) last = i
   })
-  return (last >= 0 && all.slice(last + 1).find((e) => !e.played)?.id) || ''
+  if (last >= 0 && started(all[last])) return all[last]
+  return all[last + 1] || all.find((e) => !e.played) || all[0]
 }
 
 export function ShowPage({
@@ -42,8 +48,16 @@ export function ShowPage({
       .catch((e: ApiError) => (e.status === 401 ? onSignedOut() : setError(e.message)))
   }, [id, onSignedOut])
   useArrive(!!data, heading, data?.show.title || '')
-  const next = data ? nextEpisode(data.seasons) : ''
+  const next = data ? nextEpisode(data.seasons) : undefined
+  // Someone has begun this show and is not through with it, so that its
+  // list says where they are.
+  const underway = !!data && !!next && !next.played && data.seasons.some((s) => s.episodes.some((e) => e.played || started(e)))
   const sh = data?.show
+  const cover = sh && <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} eager />
+  const play = (it: Item, from: string) => {
+    leavePlace(from)
+    onPlay(it.id)
+  }
 
   return (
     <main className="show">
@@ -54,17 +68,20 @@ export function ShowPage({
         <div className="show-page">
           <header className="show-head">
             <div className="show-cover">
-              <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} eager />
+              {/* The cover's own colours, very faint, on the wall around it. */}
+              <span className="wash">{cover}</span>
+              {cover}
             </div>
             <div className="show-words">
-              <h1 ref={heading} tabIndex={-1}>
+              <h1 ref={heading} tabIndex={-1} className={sh.title.length > 40 ? 'long' : undefined} style={tight(sh.title)}>
                 {sh.title}
               </h1>
               <p className="dim">
                 {facts(sh.year, data.seasons.length > 1 && `${data.seasons.length} seasons`, count(sh.episodes, 'episode', 'episodes'), sh.watched > 0 && `${sh.watched} watched`)}
               </p>
+              {next && <PlayNext it={next} season={data.seasons.find((s) => s.episodes.includes(next))!.title} onPlay={() => play(next, 'play-next')} />}
+              {sh.overview && <p className="about">{sh.overview}</p>}
             </div>
-            {sh.overview && <p className="about">{sh.overview}</p>}
           </header>
           <div className="seasons">
             {data.seasons.map((se) => (
@@ -76,14 +93,7 @@ export function ShowPage({
                 <ol className="episodes">
                   {se.episodes.map((it) => (
                     <li key={it.id}>
-                      <Episode
-                        it={it}
-                        next={it.id === next}
-                        onPlay={() => {
-                          leavePlace(`episode:${it.id}`)
-                          onPlay(it.id)
-                        }}
-                      />
+                      <Episode it={it} next={underway && it === next} onPlay={() => play(it, `episode:${it.id}`)} />
                     </li>
                   ))}
                 </ol>
@@ -96,6 +106,49 @@ export function ShowPage({
   )
 }
 
+// PlayNext is the page's main button: one press goes on with the show. Its
+// data-key names the button and not the episode, so that whoever comes back
+// from the player finds the keyboard on it, by then with the episode after.
+function PlayNext({ it, season, onPlay }: { it: Item; season: string; onPlay: () => void }) {
+  const own = hasOwnTitle(it)
+  const time = started(it)
+    ? facts(`Stopped at ${formatTime(it.positionMs)}`, timeLeft(it))
+    : facts(it.durationMs > 0 && formatLength(it.durationMs))
+  return (
+    <div className="next-up">
+      <button className="primary play-next" data-key="play-next" onClick={onPlay}>
+        <span className="play-mark" aria-hidden="true" />
+        {/* Too long for one line, it breaks before the season, and only if
+            that is not enough before the episode. */}
+        <span className="pieces">
+          <span>{started(it) ? 'Carry on with' : 'Play'}</span>{' '}
+          <span>
+            <span>{season} ·</span> <span>{episodeNumber(it)}</span>
+          </span>
+        </span>
+      </button>
+      {(own || time) && (
+        <p>
+          {own && <span className="next-title">{it.title}</span>}
+          {own && time && (started(it) ? <br /> : '\u00a0· ')}
+          {time && <span className="dim">{time}</span>}
+        </p>
+      )}
+      <Progress it={it} />
+      {it.playable === 'no' && <span className="needs">{NEEDS}</span>}
+    </div>
+  )
+}
+
+function Progress({ it }: { it: Item }) {
+  if (!started(it) || !(it.durationMs > 0)) return null
+  return (
+    <span className="progress" aria-hidden="true">
+      <span style={{ width: Math.min(100, (it.positionMs / it.durationMs) * 100) + '%' }} />
+    </span>
+  )
+}
+
 function SeasonSoFar({ episodes }: { episodes: Item[] }) {
   const seen = episodes.filter((e) => e.played).length
   if (!seen) return null
@@ -104,7 +157,6 @@ function SeasonSoFar({ episodes }: { episodes: Item[] }) {
 
 function Episode({ it, next, onPlay }: { it: Item; next: boolean; onPlay: () => void }) {
   const own = hasOwnTitle(it)
-  const started = it.positionMs > 0 && !it.played
   return (
     <button className={'episode' + (it.played ? ' seen' : '') + (next ? ' next' : '')} data-key={`episode:${it.id}`} onClick={onPlay}>
       <span className="episode-number" aria-hidden={!own || undefined}>
@@ -113,16 +165,12 @@ function Episode({ it, next, onPlay }: { it: Item; next: boolean; onPlay: () => 
         {own && <span className="visually-hidden">. </span>}
       </span>
       <span className="episode-words">
-        <span className="title">{own ? it.title : episodeNumber(it)}</span>
+        <span className="title" style={tight(it.title)}>{own ? it.title : episodeNumber(it)}</span>
         {it.playable === 'no' && <span className="needs">{NEEDS}</span>}
-        {started && it.durationMs > 0 && (
-          <span className="progress" aria-hidden="true">
-            <span style={{ width: Math.min(100, (it.positionMs / it.durationMs) * 100) + '%' }} />
-          </span>
-        )}
+        <Progress it={it} />
       </span>
       <span className="episode-state">
-        {it.played ? '✓ Watched' : started ? `Stopped at ${formatTime(it.positionMs)}` : next ? 'Watch this next' : ''}
+        {it.played ? '✓ Watched' : started(it) ? `Stopped at ${formatTime(it.positionMs)}` : next ? 'Watch this next' : ''}
       </span>
       <span className="episode-length">{it.durationMs > 0 ? formatLength(it.durationMs) : ''}</span>
     </button>
