@@ -132,13 +132,7 @@ jobs:
           retention-days: 14
       - name: Small copies of the pictures
         if: ${{ !cancelled() }}
-        run: |
-          for f in look/*/*.png; do
-            "$LOCALMEDIA_FFMPEG" -hide_banner -loglevel error -y -i "$f" -vf "scale=trunc(iw*$(case $f in *phone*) echo 0.5;; *) echo 0.6;; esac)/2)*2:-2" -q:v 6 small.jpg < /dev/null || continue
-            echo "PICTURE $f"
-            base64 -b 2000 -i small.jpg
-            echo "END"
-          done
+        run: bash packaging/pictures-into-log.sh "$LOCALMEDIA_FFMPEG"
 
   linux:
     needs: plan
