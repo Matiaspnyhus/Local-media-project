@@ -338,7 +338,7 @@ func (t *tree) become(itemID string, i info) error {
 			return err
 		}
 		if was.showID != "" && was.showID != showID {
-			if err := t.remember(was.showID, showID); err != nil {
+			if err := t.remember(was.showID, showID, ""); err != nil {
 				return err
 			}
 			// Under another name it is not a new show.
@@ -403,22 +403,8 @@ func (t *tree) respell(itemID string, i info) error {
 // carry gives what every viewer has watched of one item to another that
 // holds the same film, with the sound and subtitles they picked for it.
 func (f *forest) carry(from, to string) error {
-	rows, err := f.tx.Query(`SELECT user_id, position_ms, duration_ms, played, updated_at FROM progress WHERE item_id=?`, from)
+	marks, err := marksOf(f.tx, from)
 	if err != nil {
-		return err
-	}
-	marks := map[string]Mark{}
-	for rows.Next() {
-		var user string
-		var m Mark
-		if err := rows.Scan(&user, &m.Place, &m.Length, &m.Watched, &m.At); err != nil {
-			rows.Close()
-			return err
-		}
-		marks[user] = m
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for user, m := range marks {
@@ -426,7 +412,26 @@ func (f *forest) carry(from, to string) error {
 			return err
 		}
 	}
-	return f.remember(from, to)
+	return f.remember(from, to, "")
+}
+
+// marksOf is what every viewer has watched of an item, by viewer.
+func marksOf(q queryer, item string) (map[string]Mark, error) {
+	rows, err := q.Query(`SELECT user_id, position_ms, duration_ms, played, updated_at FROM progress WHERE item_id=?`, item)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	marks := map[string]Mark{}
+	for rows.Next() {
+		var user string
+		var m Mark
+		if err := rows.Scan(&user, &m.Place, &m.Length, &m.Watched, &m.At); err != nil {
+			return nil, err
+		}
+		marks[user] = m
+	}
+	return marks, rows.Err()
 }
 
 func (f *forest) addMark(user, itemID string, m Mark) error {
@@ -438,13 +443,14 @@ func (f *forest) addMark(user, itemID string, m Mark) error {
 }
 
 // remember lets the sound and subtitles picked for one film or show count
-// for another, where nothing has been picked for that one.
-func (f *forest) remember(from, to string) error {
+// for another, where nothing has been picked for that one: those that this
+// viewer picked, or with "" everybody.
+func (f *forest) remember(from, to, user string) error {
 	if from == "" || from == to {
 		return nil
 	}
 	_, err := f.tx.Exec(`INSERT OR IGNORE INTO track_memory(user_id,scope_id,audio_lang,sub_lang,subs_on,updated_at,audio_index,audio_kind,sub_key,sub_kind)
-		SELECT user_id,?,audio_lang,sub_lang,subs_on,updated_at,audio_index,audio_kind,sub_key,sub_kind FROM track_memory WHERE scope_id=?`, to, from)
+		SELECT user_id,?,audio_lang,sub_lang,subs_on,updated_at,audio_index,audio_kind,sub_key,sub_kind FROM track_memory WHERE scope_id=? AND (?='' OR user_id=?)`, to, from, user, user)
 	return err
 }
 
