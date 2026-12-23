@@ -517,9 +517,19 @@ func Cause(err error) string {
 	if !errors.As(err, &e) {
 		return Other
 	}
+	return causeOf(e.Code())
+}
+
+func causeOf(code int) string {
 	// The lowest byte is the kind of error, the rest is detail. The
 	// numbers are SQLite's result codes, which never change.
-	switch e.Code() & 0xff {
+	if code == 4874 {
+		// SQLite counts this among the errors of the disk. But what failed is
+		// making room for the small file that it keeps beside the database,
+		// and that happens when the disk has no room at all.
+		return Full
+	}
+	switch code & 0xff {
 	case 13:
 		return Full
 	case 11, 26:
