@@ -87,6 +87,16 @@ func (g *growing) dated(at time.Time) {
 	}
 }
 
+// date is the date its file has.
+func (g *growing) date() time.Time {
+	g.t.Helper()
+	st, err := os.Stat(g.path)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return st.ModTime()
+}
+
 // played presses Play and says what is wrong if the chunks are not as long as
 // they should be, or the programme has not been read through this many times
 // in all by then.
@@ -483,6 +493,48 @@ func TestSearchesForAFilmThatWasBeingCopiedGiveWay(t *testing.T) {
 	if there.ctx.Err() != nil || h.cutting["film"] != there {
 		t.Error("the search for the film that is there was stopped, or has lost its place")
 	}
+}
+
+// What is known about where to cut a film is used for as long as it is about
+// the film that is there, and no longer.
+func TestWhenAFilmIsSearchedAnew(t *testing.T) {
+	g := newGrowing(t)
+	noted := g.date()
+	g.upTo(40)
+	g.played("the first time", exactChunk, 1)
+	// The file has the date the library noted, and is not finished all the
+	// same: its size is another. (Windows, see above.)
+	g.upTo(50)
+	g.dated(noted)
+	g.played("with more of it there, and the date the library noted", exactChunk, 1)
+	// A file that has become smaller has not grown.
+	g.upTo(35)
+	g.played("with less of it there than when it was searched", exactChunk, 2)
+
+	// A search that failed is forgotten when a later one has not.
+	g.note("fail")
+	g.upTo(75)
+	g.played("with a search that fails", plainChunk, 3)
+	g.unnote("fail")
+	g.upTo(80)
+	g.look()
+	g.played("when the library has seen that it is finished", exactChunk, 4)
+	g.upTo(90)
+	g.played("when it goes on after all", exactChunk, 4)
+
+	// Another film of exactly the same size. (play compares its length with
+	// what is there.)
+	g.look()
+	size := len(g.whole) * 90 / 100
+	another := recorded(t, filepath.Join(t.TempDir(), "another.ts"), "10")
+	if len(another) < size {
+		t.Fatalf("the other film has %d bytes, and should have %d at least", len(another), size)
+	}
+	if err := os.WriteFile(g.path, another[:size], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.dated(noted.Add(-time.Hour))
+	g.played("with another film of the same size in its place", 6, 5)
 }
 
 // Another film of the same name, a little larger, is not the first one

@@ -1457,6 +1457,40 @@ func TestAPickInAReplacedFileIsWhatWasPicked(t *testing.T) {
 	}
 }
 
+// A film whose file has been replaced is not played as the old one was
+// because the disk is slow: until it is known what is in the new file, the
+// viewer is told to try again.
+func TestAReplacedFileOnASlowDiskIsNotPlayedAsTheOldOne(t *testing.T) {
+	e := newConvertEnv(t)
+	path := filepath.Join(e.media, "Changing Film (2003).mkv")
+	inTwoLanguages(t, path, "ac3", "eng", "nor")
+	c := e.setup()
+	settled(t, e)
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	film := e.firstItem(c, "Changing Film")
+	inTwoLanguages(t, path, "ac3", "nor", "eng")
+	asleep := newHeldProgram(t, e.s.ffprobe)
+	asleep.begin("hold")
+	e.s.ffprobe = asleep.Path
+
+	takes(t, &playWait, 50*time.Millisecond)
+	w := e.do("POST", "/api/items/"+film+"/play", remote, c, nil)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), "could not read the film in time") {
+		t.Errorf("play while the disk sleeps: %d %s", w.Code, w.Body)
+	}
+	if n := e.s.hls.Sessions(); n != 0 {
+		t.Errorf("%d conversions were opened", n)
+	}
+	asleep.end("hold")
+	playWait = time.Minute
+	var p playAnswer
+	w = e.do("POST", "/api/items/"+film+"/play", remote, c, nil)
+	decode(t, w, &p)
+	if w.Code != 200 || p.HLS == "" || len(p.Audio) != 2 || p.Audio[0].Language != "no" {
+		t.Errorf("play once it is awake: %d %s", w.Code, w.Body)
+	}
+}
+
 // A picture that is no larger than the setting's frame arrives at its own
 // size, also when it was filmed with the phone held upright. (Fitted by its
 // height, this clip came out 270 by 480, with the answer saying that nothing
