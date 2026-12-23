@@ -20,7 +20,7 @@ type watcher struct {
 	m    *Manager
 	s    *session
 	r    *run
-	took int64     // how much of the output had been taken at the last look
+	took int64     // how much of the output had been taken when it was last looked at
 	over time.Time // since when nothing more is to be expected of the output, and it has not ended
 	at   time.Time // the last look, by the manager's clock
 	// sent is when it last sent something, or was not asked to. got is when
@@ -32,8 +32,11 @@ type watcher struct {
 	was              usage
 	read, made       int64
 	// least is the memory it took up when it had last sent something, and 0
-	// if it has not sent anything yet.
+	// if it has not sent anything yet. More says that it has sent something
+	// since the system last said what it takes up: that cannot be asked at
+	// every look, and what it says next is the new least.
 	least int64
+	more  bool
 	asked time.Time // when the system was last asked what it uses
 }
 
@@ -47,8 +50,7 @@ func (m *Manager) watch(s *session, r *run) {
 			return
 		case <-tick.C:
 			w.ending()
-			w.look()
-			w.took = r.took.Load()
+			w.took = w.look()
 		}
 	}
 }
@@ -69,11 +71,12 @@ func (w *watcher) ending() {
 }
 
 // look finds out what a converter has done since the last look, and ends it
-// if it has to be ended.
-func (w *watcher) look() {
+// if it has to be ended. It returns how much of the output had been taken
+// when it looked: what comes after that is for the next look to find.
+func (w *watcher) look() (took int64) {
 	m, s, r := w.m, w.s, w.r
 	if !r.going() || r.isGone() {
-		return
+		return r.took.Load()
 	}
 	var now usage
 	known, waits := false, r.waits.Load()
@@ -85,12 +88,14 @@ func (w *watcher) look() {
 		}
 		known, w.asked = true, time.Now()
 	}
-	took, made := r.took.Load(), r.made.Load()
+	took = r.took.Load()
+	made := r.made.Load()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer m.flush(s)
 	at := m.clock()
+	w.more = w.more || took != w.took
 	if took != w.took || r.held || w.at.IsZero() || at.Sub(w.at) > napping {
 		w.sent, w.got, w.alive = at, at, at
 	}
@@ -108,21 +113,22 @@ func (w *watcher) look() {
 		if w.alive.Equal(at) {
 			w.was = now
 		}
-		if took != w.took {
-			w.least = now.memory
+		if w.more {
+			w.least, w.more = now.memory, false
 		}
 	}
 	if known || !waits {
 		r.looks++
 	}
 	if r.listens && r.next == r.first && m.back(s, r, r.first) {
-		return // there is sound here: the picture is not to be sent without it
+		return took // there is sound here: the picture is not to be sent without it
 	}
 	if waits { // and is not still busy with what has come
 		w.unheard(now.memory)
 	}
 	w.memory(now.memory)
 	w.silence()
+	return took
 }
 
 // memory ends a converter that takes up more and more of the PC's memory

@@ -927,6 +927,68 @@ func TestAFilmThatWouldFillTheMemoryIsGivenUp(t *testing.T) {
 	}
 }
 
+// What counts is what a converter has taken up since it last sent something,
+// not what it needs anyway: also when it sent that at the very moment it was
+// looked at, or when this program was still busy with it at the next look
+// and could not ask what the converter takes up.
+func TestWhatAConverterNeedsAnywayIsNotCounted(t *testing.T) {
+	const mb = 1 << 20
+	for _, busy := range []bool{true, false} {
+		how := map[bool]string{true: "this program was busy with it", false: "it was just being looked at"}[busy]
+		spec := untouched(standInSpec(t))
+		spec.AudioTrack = -1
+		ready, send, sent := make(chan *actor, 9), make(chan struct{}), make(chan struct{}, 9)
+		m, _ := stage(t, func(a *actor) {
+			a.do(toGrow, []byte{120}) // it needs that much anyway
+			ready <- a
+			<-send
+			a.send(standInMuteHeader(), standInMute(3003))
+			sent <- struct{}{}
+		})
+		m.Memory = 200 * mb
+		byHand(m)
+		begun, goOn := make(chan struct{}, 9), make(chan struct{})
+		if busy {
+			m.inChunk = func(r *run, n int) {
+				begun <- struct{}{}
+				<-goOn
+			}
+		}
+		token := m.Open(spec)
+		got, _ := asking(t, m, token, 1)
+		a := <-ready
+		looked(t, m)
+		if busy {
+			close(send)
+			<-begun
+			looked(t, m) // it has sent something, and cannot be asked about
+			close(goOn)
+		} else {
+			// A look needs the manager's lock, and stops here in the middle.
+			m.mu.Lock()
+			r := m.sessions[token].run
+			time.Sleep(20 * m.lookEvery)
+			close(send)
+			<-sent
+			came := eventually(func() bool { return r.took.Load() > 0 })
+			m.mu.Unlock()
+			if !came {
+				t.Fatal("nothing of what was sent has been taken")
+			}
+		}
+		running(t, m, token, "what it sent has been taken", func(s *session, r *run) bool { return s.header != nil })
+		looked(t, m)
+		a.do(toGrow, []byte{120})
+		looked(t, m)
+		waiting(t, m, token, 1, got, how+", and it has taken 120 MB of 200 since")
+		a.do(toGrow, []byte{120})
+		var told *Trouble
+		if a := <-got; !errors.As(a.err, &told) || !strings.Contains(told.Say, "in its memory") {
+			t.Errorf("%s: who waits is told %v (%+v)", how, a.err, told)
+		}
+	}
+}
+
 // The same with a real converter, and two films of 48 seconds. In one the
 // sound pauses, from 10 seconds to 32. In the other it ends at 10 seconds, but
 // for its last bit, which is stored at the end of the file. The viewer opens
