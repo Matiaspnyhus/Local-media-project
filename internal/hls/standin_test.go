@@ -48,7 +48,8 @@ const (
 	toQuit  = 'x' // end, with this exit status
 	toGrow  = 'm' // take up this many megabytes of memory more
 	toWork  = 'w' // keep the processor busy from now on
-	toBreed = 'g' // start a program of its own that holds on to its outputs and is not ended along with it
+	toBreed = 'g' // start a program of its own that holds on to its outputs; it is not ended along with it, unless the order says so
+	toShut  = 'c' // close its outputs, and stay
 )
 
 // This runs before anything else when the test program starts. The first
@@ -122,10 +123,15 @@ func init() {
 		case toBreed:
 			child := exec.Command(os.Args[0], "-hide_banner", "-offspring")
 			child.Stdout, child.Stderr = os.Stdout, os.Stderr
-			outOfReach(child)
+			if len(o.with) == 0 {
+				outOfReach(child)
+			}
 			if err := child.Start(); err != nil {
 				os.Exit(5)
 			}
+		case toShut:
+			os.Stdout.Close()
+			os.Stderr.Close()
 		}
 		test.Write([]byte{'.'})
 	}
@@ -298,6 +304,7 @@ func (c *handClock) goOn(d time.Duration) { c.at.Add(int64(d)) }
 func byHand(m *Manager) *handClock {
 	c := &handClock{}
 	m.clock = func() time.Time { return time.Unix(1_800_000_000, c.at.Load()) }
+	m.lookEvery = 10 * time.Millisecond // there is no waiting for this clock
 	return c
 }
 
@@ -445,7 +452,7 @@ func TestASessionKeepsItsOwnCopyOfHowToConvert(t *testing.T) {
 	})
 	spec := standInSpec(t)
 	token := m.Open(spec)
-	want := strings.Join(args(spec, 0), " ")
+	want := strings.Join(reporting(args(spec, 0), spec), " ")
 	spec.Convert.W, spec.Convert.Targets[3], spec.Grid.Cuts[3] = 640, 10, 10010
 	if _, err := m.Init(context.Background(), token); err != nil {
 		t.Fatalf("the film whose conversion was changed after it was opened: %v", err)
