@@ -142,14 +142,23 @@ func TestAStormOfJumpsOnAConvertedFilm(t *testing.T) {
 	// chunk after the one last asked for, as a player that has settled
 	// does; the rest are jumps. Most are given up before a chunk could be
 	// made, some are waited for.
+	//
+	// The storm lasts eight seconds. A PC that is busy with other things may
+	// not have finished a single chunk by then, between one jump and the
+	// next, and nothing would have been looked at: it then goes on until one
+	// has come, for three minutes at most.
 	var at atomic.Int64
-	until := time.Now().Add(8 * time.Second)
+	began := time.Now()
+	blowing := func() bool {
+		since := time.Since(began)
+		return since < 8*time.Second || served.Load() == 0 && since < 3*time.Minute
+	}
 	for w := 0; w < 3; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			rng := rand.New(rand.NewSource(int64(w) + 100))
-			for time.Now().Before(until) {
+			for blowing() {
 				k := rng.Intn(last + 1)
 				switch rng.Intn(6) {
 				case 0:
@@ -191,6 +200,7 @@ func TestAStormOfJumpsOnAConvertedFilm(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	lasted := time.Since(began)
 	// The storm is over. One last request, which nobody gives up, is
 	// answered, and the converter is then where that request wants it.
 	for _, k := range []int{17, last, 0} {
@@ -221,7 +231,7 @@ func TestAStormOfJumpsOnAConvertedFilm(t *testing.T) {
 		}
 	}
 	logMu.Unlock()
-	t.Logf("%d chunks handed over, %d of them wrong; ffmpeg was started %d times", served.Load(), wrong.Load(), starts)
+	t.Logf("%d chunks handed over, %d of them wrong; ffmpeg was started %d times; the storm was over after %v", served.Load(), wrong.Load(), starts, lasted.Round(time.Second))
 	if served.Load() == 0 {
 		t.Error("in all that, not one chunk was handed over")
 	}
