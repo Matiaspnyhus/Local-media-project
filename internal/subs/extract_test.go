@@ -734,23 +734,20 @@ func TestAFailedRunLeavesNoResult(t *testing.T) {
 func TestARefusedFilmLeavesNoEarlierResult(t *testing.T) {
 	good := standInTools(t, "ok")
 	films := t.TempDir()
-	// Half of a film that is still being copied to its place.
-	half := append(bytes.Repeat([]byte("the first half "), 100000), make([]byte, 1500000)...)
-	if err := os.WriteFile(filepath.Join(films, "half.mkv"), half, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	over, end := context.WithCancel(context.Background())
 	end()
+	// No program can be started, let alone answer, in a millionth of a second.
+	hasty := patience{tick: time.Second, quiet: 10, blind: 10, look: time.Microsecond, stop: time.Second}
 	for name, c := range map[string]struct {
 		ctx   context.Context
 		tools Tools
-		film  string
+		wait  patience
 		want  error // if it is a certain one
 	}{
-		"part of the film is missing":  {context.Background(), good, "half.mkv", ErrNotReadThrough},
-		"told to stop before it began": {over, good, "whole.mkv", context.Canceled},
-		"no ffmpeg":                    {context.Background(), Tools{FFprobe: good.FFprobe}, "whole.mkv", nil},
-		"no ffprobe":                   {context.Background(), Tools{FFmpeg: good.FFmpeg, FFprobe: filepath.Join(films, "never installed")}, "whole.mkv", nil},
+		"its drive does not answer":    {context.Background(), good, hasty, ErrNotReadThrough},
+		"told to stop before it began": {over, good, usualPatience, context.Canceled},
+		"no ffmpeg":                    {context.Background(), Tools{FFprobe: good.FFprobe}, usualPatience, nil},
+		"no ffprobe":                   {context.Background(), Tools{FFmpeg: good.FFmpeg, FFprobe: filepath.Join(films, "never installed")}, usualPatience, nil},
 	} {
 		dir := filepath.Join(t.TempDir(), "subs")
 		if _, err := Extract(context.Background(), good, "any.mkv", dir, nil); err != nil {
@@ -759,7 +756,7 @@ func TestARefusedFilmLeavesNoEarlierResult(t *testing.T) {
 		if _, err := Load(dir); err != nil {
 			t.Fatal(err)
 		}
-		_, err := Extract(c.ctx, c.tools, filepath.Join(films, c.film), dir, nil)
+		_, err := (&extraction{tools: c.tools, film: filepath.Join(films, "whole.mkv"), dir: dir, wait: c.wait}).run(c.ctx)
 		if err == nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -1079,6 +1076,60 @@ func TestWhatTheReadingIsFollowedBy(t *testing.T) {
 		if len(c.want) > 0 && plan(f).clock != c.want[0] {
 			t.Errorf("%s: the first is not the one that is used", name)
 		}
+	}
+}
+
+// A film says that it is as long as its longest track of any kind. A stray
+// caption hours behind the end, or one that does not say when it goes, makes
+// that far too long, and what goes by it goes wrong: the reports stand still
+// at 0 for all of the film, a reading that never ends is given months, and
+// the wrong track is followed. So the pictures and the sounds are gone by.
+func TestOneStrayCaptionDoesNotMakeAFilmLonger(t *testing.T) {
+	stream := func(kind, more string) string { return `{"codec_type": "` + kind + `", ` + more + `}` }
+	picture := func(length string) string {
+		return stream("video", `"codec_name": "h264", "width": 1920, "height": 1080`+length)
+	}
+	sound := func(length string) string {
+		return stream("audio", `"codec_name": "ac3", "sample_rate": "48000"`+length)
+	}
+	const (
+		says  = `, "duration": "150.000000"`
+		notes = `, "tags": {"DURATION": "00:02:29.500000000"}`
+		stray = `{"codec_type": "subtitle", "codec_name": "subrip", "duration": "4295079.395000"}`
+	)
+	cover := stream("video", `"codec_name": "mjpeg", "width": 600, "disposition": {"attached_pic": 1}`)
+	for name, c := range map[string]struct {
+		said    string
+		streams []string
+		want    int64
+		first   clockKind // what the reading is followed by
+	}{
+		"a stray caption":                       {"4295079.395000", []string{picture(says), sound(notes), stray}, 150000, clockSound},
+		"the sound is the longer":               {"4295079.395000", []string{picture(notes), sound(says), stray}, 150000, clockSound},
+		"with a cover, which has no length":     {"4295079.395000", []string{cover, picture(says), sound(notes), stray}, 150000, clockSound},
+		"no sound":                              {"4295079.395000", []string{picture(says), stray}, 150000, clockPicture},
+		"a film like any other":                 {"150.023000", []string{picture(says), sound(notes)}, 150000, clockSound},
+		"the film does not say how long it is":  {"", []string{picture(says), sound(notes)}, 150000, clockSound},
+		"no track says how long it is":          {"150.023000", []string{picture(""), sound("")}, 150023, clockSound},
+		"one of two tracks does not say it":     {"3000.000000", []string{picture(""), sound(says)}, 3000000, clockPicture},
+		"notes left over from a longer film":    {"10.000000", []string{picture(says), sound(notes)}, 10000, clockSound},
+		"nothing says anything":                 {"", []string{picture(""), sound("")}, 0, clockSound},
+		"subtitles alone":                       {"4295079.395000", []string{stray}, 4295079395, clockNone},
+		"sound that is far shorter than either": {"4295079.395000", []string{picture(says), sound(`, "duration": "20.000000"`), stray}, 150000, clockPicture},
+	} {
+		f, err := parseInspection([]byte(`{"format": {"start_time": "0.000000", "duration": "` + c.said + `"}, "streams": [` + strings.Join(c.streams, ", ") + `]}`))
+		if err != nil || f.lengthMs != c.want || f.durationMs != seconds(c.said) {
+			t.Errorf("%s: taken to be %d ms long, want %d (%v)", name, f.lengthMs, c.want, err)
+		}
+		if got := plan(f).clock.kind; got != c.first {
+			t.Errorf("%s: followed by %d, want %d", name, got, c.first)
+		}
+	}
+	// The stand-in's clock says 0, 10, 50, 99.9 and 100.5 seconds.
+	t.Setenv(standInFilmVar, `{"format": {"start_time": "0.000000", "duration": "36000.000000"}, "streams": [`+sound(`, "duration": "100.000000"`)+`, `+stray+`]}`)
+	_, res, percents := extracted(t, standInTools(t, "ok"), "any.mkv")
+	if !reflect.DeepEqual(percents, []int{0, 10, 50, 99, 100}) || res.DurationMs != 36000000 {
+		t.Errorf("reports: %v, %+v", percents, res)
 	}
 }
 

@@ -46,11 +46,12 @@ var usualPatience = patience{tick: 5 * time.Second, quiet: 36, blind: 120, look:
 // moves: ffmpeg can go round in circles in a file that is damaged in just
 // the wrong way. A film is read far faster than it plays, from anything it
 // could be watched from, so twice its length is ample, and never less than
-// an hour.
-func (p patience) most(durationMs int64) int64 {
+// an hour. (A film can say that it is months long. It is not believed.)
+func (p patience) most(lengthMs int64) int64 {
 	limit := 6 * time.Hour // for a film that does not say how long it is
-	if durationMs > 0 {
-		limit = max(time.Hour, 2*time.Duration(durationMs)*time.Millisecond)
+	if lengthMs > 0 {
+		const day = 24 * time.Hour
+		limit = max(time.Hour, 2*time.Duration(min(lengthMs, day.Milliseconds()))*time.Millisecond)
 	}
 	return int64(limit / p.tick)
 }

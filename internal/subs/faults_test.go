@@ -66,90 +66,168 @@ func firstPart(t *testing.T, path string, share float64) string {
 	return written(t, "cut"+filepath.Ext(path), b[:int(float64(len(b))*share)])
 }
 
-// A film whose file stops half-way. ffmpeg reads what there is and ends as
-// if all were well, with every track written in good form as far as it
-// got. That is not a result: the second half was never read.
+// captionsOf counts the captions in the files of a folder's tracks, all of
+// them together, by the times they are shown at.
+func captionsOf(t *testing.T, dir string, res Result) (count int) {
+	t.Helper()
+	for _, track := range res.Tracks {
+		b := mustRead(t, filepath.Join(dir, track.File))
+		switch filepath.Ext(track.File) {
+		case ".vtt":
+			count += bytes.Count(b, []byte(" --> "))
+		case ".ass":
+			count += bytes.Count(b, []byte("\nDialogue: "))
+		case ".sup":
+			// Each set of pieces that puts a picture up or takes it down.
+			for _, piece := range supPieces(t, b) {
+				if piece[6] == 0x16 {
+					count++
+				}
+			}
+		case ".mks":
+			if _, err := readCopy(bytes.NewReader(b), int64(len(b)), func(*mksAbout, caption) error { count++; return nil }); err != nil {
+				t.Errorf("%s: %v", track.File, err)
+			}
+		}
+	}
+	return count
+}
+
+// lacksItsEnd takes a film out that ends before it should and checks that
+// what there is of it is a result, which says that it is not all: fewer
+// captions than the whole film has, and some. whole is that film, or "" if
+// its captions are not to be compared.
+func lacksItsEnd(t *testing.T, tl Tools, film, whole string) Result {
+	t.Helper()
+	dir, res, percents := extracted(t, tl, film)
+	if !res.EndMissing {
+		t.Errorf("it is not said that the end is missing: %+v", res)
+	}
+	if why := rising(percents); why != "" {
+		t.Error(why)
+	}
+	onlyTheDamagedTrackIsLost(t, dir, res, -1) // and Load gives the same
+	if whole != "" {
+		all, every, _ := extracted(t, tl, whole)
+		if every.EndMissing || every.FileDamaged || every.MissingMs != 0 {
+			t.Errorf("the whole film is said to lack something: %+v", every)
+		}
+		if got, of := captionsOf(t, dir, res), captionsOf(t, all, every); got == 0 || got >= of {
+			t.Errorf("%d captions came out, of the %d in the whole film", got, of)
+		}
+	}
+	return res
+}
+
+// A film whose file stops half-way, as after a download or a copy that was
+// broken off. It plays as far as it goes, so the subtitles it has as far as
+// that are taken out and kept. ffmpeg reads what there is and ends as if all
+// were well. That it was not all is said by the result.
 //
-// An MKV and an MP4 say at their beginning how large they are, and half of
-// one is turned away before it is read. (Of this half MP4, neither
+// An MKV and an MP4 say at their beginning how large they are, so that it is
+// known of half of one before it is read. (Of this half MP4, neither
 // converter says anything at all.) A recording that does not say its size
-// is read, and found out by what ffmpeg says about its end.
-func TestAFilmCutShortIsNotAResult(t *testing.T) {
+// is found out by what ffmpeg says about its end.
+func TestAFilmCutShortGivesWhatThereIsOfIt(t *testing.T) {
 	tl := tools(t)
-	for _, name := range []string{"late", "streamed", "pieces", "live"} {
+	// (The one that was being recorded has its last captions half-way.)
+	for name, share := range map[string]float64{"late": 0.5, "streamed": 0.5, "pieces": 0.5, "live": 0.3} {
 		t.Run(name, func(t *testing.T) {
 			whole := madeFilm(t, tl, name)
 			if why := stopsEarly(whole); why != "" {
 				t.Fatalf("the whole film is taken for one that is cut short: %s", why)
 			}
-			half := firstPart(t, whole, 0.5)
+			half := firstPart(t, whole, share)
 			if early := stopsEarly(half) != ""; early != (name != "live") {
 				t.Errorf("half the film is known to be cut short before it is read: %v", early)
 			}
-			dir := filepath.Join(t.TempDir(), "subs")
-			var percents []int
-			res, err := Extract(context.Background(), tl, half, dir, func(p int) { percents = append(percents, p) })
-			if !errors.Is(err, ErrNotReadThrough) {
-				t.Fatalf("half a film was read (reports: %v): %v, %+v", percents, err, res.Tracks)
-			}
-			if strings.Contains(err.Error(), filepath.Dir(half)) {
-				t.Errorf("the error names the film's folder: %v", err)
-			}
-			if len(percents) > 0 && percents[len(percents)-1] == 100 {
-				t.Errorf("a run that did not finish reported 100: %v", percents)
-			}
-			nothingKept(t, dir)
+			lacksItsEnd(t, tl, half, whole)
 		})
+	}
+}
+
+// A film that lacks next to nothing, a byte or a thousand of them, plays to
+// its end like any other. It once had no subtitles at all, for good.
+func TestAFilmThatLacksItsLastBytesHasItsSubtitles(t *testing.T) {
+	tl := tools(t)
+	for _, name := range []string{"five", "streamed", "pieces", "live"} {
+		b := mustRead(t, madeFilm(t, tl, name))
+		_, whole, _ := extracted(t, tl, madeFilm(t, tl, name))
+		for _, lacks := range []int{1, 100, 1000} {
+			res := lacksItsEnd(t, tl, written(t, fmt.Sprintf("lacks%d%s", lacks, filepath.Ext(films[name])), b[:len(b)-lacks]), "")
+			// None of these films has a caption in its last moments.
+			for n, track := range res.Tracks {
+				if track.Lost != 0 || track.FirstMs != whole.Tracks[n].FirstMs || track.Kind != Picture && track.Size != whole.Tracks[n].Size {
+					t.Errorf("%s without its last %d bytes: %+v\nwhole: %+v", name, lacks, track, whole.Tracks[n])
+				}
+			}
+		}
 	}
 }
 
 // A program that copies or downloads a film may make its file as large as it
 // is going to be before it has what goes into it. Such a file says of itself
 // that all is there, and its second half is zeros. ffmpeg says something
-// about that of an MKV, and not a word of the others.
-func TestAFilmThatIsStillArrivingIsNotAResult(t *testing.T) {
+// about that of an MKV, and not a word of the others. If the program is
+// still at work, no harm is done by reading the film: when the rest is there
+// its file was changed at another time, and it is another film to whoever
+// asks. If it never got the rest, this is all there will ever be.
+func TestAFilmThatIsStillArrivingGivesWhatThereIsOfIt(t *testing.T) {
 	tl := tools(t)
-	for _, name := range []string{"late", "live", "streamed", "pieces", "recording"} {
+	for name, share := range map[string]float64{"late": 0.5, "live": 0.3, "streamed": 0.5, "pieces": 0.5, "recording": 0.5} {
 		t.Run(name, func(t *testing.T) {
 			whole := madeFilm(t, tl, name)
-			if why := stopsEarly(whole); why != "" {
-				t.Fatalf("the whole film is taken for one that is not all there: %s", why)
-			}
 			b := mustRead(t, whole)
-			clear(b[len(b)/2:])
-			dir := filepath.Join(t.TempDir(), "subs")
-			var percents []int
-			_, err := Extract(context.Background(), tl, written(t, "arriving"+filepath.Ext(whole), b), dir, func(p int) { percents = append(percents, p) })
-			if !errors.Is(err, ErrNotReadThrough) || len(percents) > 0 {
-				t.Errorf("a film of which the second half is not there yet: %v (reports: %v)", err, percents)
-			}
-			nothingKept(t, dir)
+			clear(b[int(float64(len(b))*share):])
+			lacksItsEnd(t, tl, written(t, "arriving"+filepath.Ext(whole), b), whole)
 		})
 	}
 	// With an empty place in its middle only, such a film cannot be read
-	// past that place if it is in pieces, and is refused. (The others are
-	// read past it, without what was in it.)
-	b := mustRead(t, madeFilm(t, tl, "pieces"))
-	clear(b[len(b)*4/10 : len(b)/2])
-	dir := filepath.Join(t.TempDir(), "subs")
-	if _, err := Extract(context.Background(), tl, written(t, "hole.mp4", b), dir, nil); !errors.Is(err, ErrNotReadThrough) {
-		t.Errorf("a film in pieces, with a hole in the middle: %v", err)
+	// past that place if it is in pieces. So its end is as good as missing.
+	// (The others are read past it, without what was in it.)
+	t.Run("a hole", func(t *testing.T) {
+		b := mustRead(t, madeFilm(t, tl, "pieces"))
+		clear(b[len(b)*4/10 : len(b)/2])
+		lacksItsEnd(t, tl, written(t, "hole.mp4", b), madeFilm(t, tl, "pieces"))
+	})
+}
+
+// A film of which only the heading has arrived, or whose last part cannot be
+// read although it is said to be there, is not a result.
+func TestAFilmOfWhichNothingCanBeReadIsNotAResult(t *testing.T) {
+	tl := tools(t)
+	for name, begins := range map[string]string{"streamed": "mdat", "late": "\x1F\x43\xB6\x75"} {
+		b := mustRead(t, madeFilm(t, tl, name))
+		at := bytes.Index(b, []byte(begins))
+		if at < 0 {
+			t.Fatalf("%s: it is not seen where the film begins", name)
+		}
+		dir := filepath.Join(t.TempDir(), "subs")
+		res, err := Extract(context.Background(), tl, written(t, "heading"+filepath.Ext(films[name]), b[:at+4]), dir, nil)
+		if !errors.Is(err, ErrNotReadThrough) {
+			t.Errorf("%s: a film of which there is only the heading: %v, %+v", name, err, res)
+		}
+		nothingKept(t, dir)
 	}
-	nothingKept(t, dir)
+	// The stand-in will read any film and says that all went well. But this
+	// one is a million bytes shorter than its drive says.
+	if got := unfinished(bytes.NewReader(make([]byte, 1000)), 1<<20); got != noEnd {
+		t.Errorf("a film whose end cannot be read: %q", got)
+	}
 }
 
 // A film with a hole in its middle, as a download leaves that fetches a film
 // in pieces and never gets the last of them. ffmpeg reads on behind the hole
 // and ends well, and what it found is a result: there is no more to be had
 // from that film, and it can be watched. But the captions that were in the
-// hole are missing, and the result says how much of the film is.
+// hole are missing, and the result says so, and how much of the film is.
 func TestAHoleInAFilmIsRecorded(t *testing.T) {
 	tl := tools(t)
 	for _, name := range []string{"late", "recording"} {
 		whole := madeFilm(t, tl, name)
 		_, res, _ := extracted(t, tl, whole)
-		if res.MissingMs != 0 {
-			t.Errorf("%s: %d ms of a film in good order are said to be missing", name, res.MissingMs)
+		if res.MissingMs != 0 || res.FileDamaged || res.EndMissing {
+			t.Errorf("%s: a film in good order is said to lack something: %+v", name, res)
 		}
 		sizes := map[string]int64{}
 		for _, track := range res.Tracks {
@@ -162,8 +240,11 @@ func TestAHoleInAFilmIsRecorded(t *testing.T) {
 		if res.MissingMs < 5000 || res.MissingMs > 15000 {
 			t.Errorf("%s: %d ms are said to be missing, of 64 s of which 15 in a hundred are", name, res.MissingMs)
 		}
-		if kept, err := Load(dir); err != nil || kept.MissingMs != res.MissingMs {
-			t.Errorf("%s: read back: %v, %d ms missing", name, err, kept.MissingMs)
+		if !res.FileDamaged || res.EndMissing {
+			t.Errorf("%s: it has a hole in it and goes on to its end: %+v", name, res)
+		}
+		if kept, err := Load(dir); err != nil || kept.MissingMs != res.MissingMs || !kept.FileDamaged {
+			t.Errorf("%s: read back: %v, %+v", name, err, kept)
 		}
 		for _, track := range res.Tracks {
 			if !track.Done || track.Size == 0 || track.Size >= sizes[track.File] || track.FirstMs < res.StartMs+19000 {
@@ -185,6 +266,9 @@ func TestAHoleInAFilmIsRecorded(t *testing.T) {
 		"a picture that stands still":   {clockPicture, "0 14000 14040", 0},
 		"a picture with a hole in it":   {clockPicture, "0 40 20040 20080", 20000},
 		"nothing but a heading, or not": {clockSound, "#", 0},
+		"another evening's recording":   {clockSound, "0 100 36000100 36000200", 0},
+		"the same, after a hole":        {clockSound, "0 100 5100 5200 36000200 36000300", 5000},
+		"an hour, and no more than one": {clockPicture, "0 3600000 7200001", 3600000},
 	} {
 		j := job{clock: clock{kind: c.kind}, through: true}
 		if _, got, _ := follow(strings.NewReader("# timecode format v2\n"+strings.ReplaceAll(c.times, " ", "\n")), film, j, -1, func(int) {}); got != c.want {
@@ -255,10 +339,17 @@ func TestAFilmThatChangesWhileItIsReadIsNotAResult(t *testing.T) {
 // film were made to fail half-way through it.
 //
 // ffmpeg's words for it may change. So anything it complains of counts
-// when the reading also stopped well short of the film's length. A film
-// that merely is shorter than it says, with no complaint, is in order: a
-// film's length is that of its longest track, and the clock follows one.
+// when the reading also stopped well short of the length of the track that
+// it is followed by. A track that merely is shorter than it says, with no
+// complaint, is in order. And where the film does not say how long that
+// track is, its own length is not gone by: a single stray caption can make
+// that hours too long, and then any remark of ffmpeg's would cost the film
+// all its subtitles, for good.
 func TestAReadingThatFailedPartWayIsNotAResult(t *testing.T) {
+	unsaid := strings.Replace(standInFilm, `"codec_name": "ac3", "duration": "100.000000"`, `"codec_name": "ac3"`, 1)
+	if unsaid == standInFilm {
+		t.Fatal("the stand-in's film does not say how long its sound is")
+	}
 	for name, c := range map[string]struct {
 		how  string
 		kept bool
@@ -271,8 +362,12 @@ func TestAReadingThatFailedPartWayIsNotAResult(t *testing.T) {
 		"words never heard before, stopped early":    {"short:[in#0 @ 0x1] Something it has never said before", false},
 		"words never heard before, read to the end":  {"whole:[in#0 @ 0x1] Something it has never said before", true},
 		"no complaint, shorter than it says":         {"short:", true},
+		"a track whose length is not said":           {"short:[in#0 @ 0x1] Something it has never said before", true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if strings.Contains(name, "not said") {
+				t.Setenv(standInFilmVar, unsaid)
+			}
 			dir := filepath.Join(t.TempDir(), "subs")
 			var percents []int
 			res, err := Extract(context.Background(), standInTools(t, c.how), filepath.Join(t.TempDir(), "Household Videos", "any.mkv"), dir, func(p int) { percents = append(percents, p) })
@@ -826,5 +921,168 @@ func TestATextTrackThatIsNotTextIsLeftOut(t *testing.T) {
 	}
 	if why := rising(percents); why != "" {
 		t.Error(why)
+	}
+}
+
+// Films in good order of which nothing is missing, although the track that
+// their reading is followed by has nothing for a while: any track can pause.
+// All of these were once said to lack seconds of film, and the joined
+// recordings ten hours.
+func TestAPauseIsNotMissingFilm(t *testing.T) {
+	tl := tools(t)
+	const seconds = 30
+	srt := written(t, "a.srt", srtOf(strings.Split(strings.Repeat("One more line|", seconds-1), "|")...))
+	picture := func(how string) []string { return []string{"-f", "lavfi", "-i", "testsrc2=size=160x90:" + how} }
+	sound := func(length string) []string { return []string{"-f", "lavfi", "-i", "sine=duration=" + length} }
+	const pause = "aselect='not(between(t,8,25))'"
+	for name, c := range map[string]struct {
+		in   [][]string
+		how  []string
+		text string
+	}{
+		// Two clips put together, one of them without sound.
+		"sound-pauses.mkv": {[][]string{picture("rate=10:duration=30"), sound("30")}, []string{"-af", pause}, "srt"},
+		"sound-pauses.mp4": {[][]string{picture("rate=10:duration=30"), sound("30")}, []string{"-af", pause}, "mov_text"},
+		// Somebody's remarks on the film, which stop and go. That track is
+		// the longest.
+		"remarks.mkv": {[][]string{picture("rate=10:duration=30"), sound("30"), sound("30.5")}, []string{"-filter:a:1", pause}, "srt"},
+		// A row of photographs, and a PC's screen on which nothing moves.
+		"photographs.mkv": {[][]string{picture("rate=1/20:duration=100")}, nil, "srt"},
+		"screen.mkv":      {[][]string{picture("rate=10:duration=60")}, []string{"-vf", "select='not(between(t,20,45))'", "-fps_mode", "vfr"}, "srt"},
+	} {
+		film := filepath.Join(t.TempDir(), name)
+		var args []string
+		for _, in := range c.in {
+			args = append(args, in...)
+		}
+		args = append(args, "-i", srt)
+		for i := range len(c.in) + 1 {
+			args = append(args, "-map", strconv.Itoa(i))
+		}
+		args = append(append(args, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", c.text), c.how...)
+		made(t, tl, append(args, "-avoid_negative_ts", "disabled", film)...)
+		dir, res, _ := extracted(t, tl, film)
+		if res.MissingMs != 0 || res.FileDamaged || res.EndMissing {
+			t.Errorf("%s is in good order, and is said to lack something: %+v", name, res)
+		}
+		if got := captionsOf(t, dir, res); got != seconds-1 {
+			t.Errorf("%s: %d captions, want %d", name, got, seconds-1)
+		}
+	}
+
+	// Two recordings put one behind the other in one file. The clock jumps
+	// from the one to the other, forwards or back.
+	recorded := func(name, at string) []byte {
+		film := filepath.Join(t.TempDir(), name)
+		made(t, tl, "-copyts", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=12", "-f", "lavfi", "-i", "sine=duration=12",
+			"-fix_sub_duration", "-i", written(t, "two.sup", pgs(t, 720, 576, []substest.Caption{{StartMs: 2000, EndMs: 3500, X: 200, Y: 400, W: 300, H: 60, Colour: color.NRGBA{255, 0, 0, 255}}})),
+			"-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-c:a", "mp2", "-c:s", "dvbsub", "-output_ts_offset", at, "-f", "mpegts", film)
+		return mustRead(t, film)
+	}
+	early, late := recorded("early.ts", "0"), recorded("late.ts", "36000")
+	for name, film := range map[string][]byte{
+		"later":   append(bytes.Clone(early), late...),
+		"earlier": append(bytes.Clone(late), early...),
+		// It begins in the middle of a picture, as recordings do. ffmpeg has
+		// something to say about that, which is not about the captions.
+		"later, begun half-way": append(bytes.Clone(early[len(early)/10/188*188:]), late...),
+	} {
+		_, res, _ := extracted(t, tl, written(t, "joined.ts", film))
+		if res.MissingMs != 0 || res.EndMissing {
+			t.Errorf("two recordings, the second from %s: %+v", name, res)
+		}
+	}
+}
+
+// How much is missing is counted in every reading of a film. A film that is
+// read several times, to find which of its tracks is damaged, does not lack
+// more for that.
+func TestWhatIsMissingIsNotAddedUp(t *testing.T) {
+	tl := standInTools(t, "bad:p2.mks")
+	var clock []string
+	for second := range 101 {
+		if second <= 2 || second >= 12 {
+			clock = append(clock, strconv.Itoa(second*1000))
+		}
+	}
+	t.Setenv(standInClockVar, strings.Join(clock, " "))
+	runs := standInRuns(t)
+	dir, res, _ := extracted(t, tl, "any.mkv")
+	if got := runs(); len(got) != 5 {
+		t.Fatalf("the film was read for %q", got)
+	}
+	onlyTheDamagedTrackIsLost(t, dir, res, 2)
+	if res.MissingMs != 10000 || !res.FileDamaged || res.EndMissing {
+		t.Errorf("%+v", res)
+	}
+	// Of an MP4 nothing is said to be missing: it has the times of what is in
+	// a hole in another place.
+	t.Setenv(standInFilmVar, strings.Replace(standInFilm, `{"format": {`, `{"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", `, 1))
+	if _, res, _ := extracted(t, standInTools(t, "ok"), "any.mp4"); res.MissingMs != 0 || !res.FileDamaged {
+		t.Errorf("an MP4: %+v", res)
+	}
+}
+
+// What is made of each thing that ffmpeg says. The lines are those of the
+// two converters.
+func TestWhatFFmpegSaysAboutTheReading(t *testing.T) {
+	const mkv, mp4, ts = "matroska,webm", "mov,mp4,m4a,3gp,3g2,mj2", "mpegts"
+	failed := func(line string) remarks { return remarks{failed: line} }
+	for line, c := range map[string]struct {
+		reader string
+		want   remarks
+	}{
+		// The drive fails.
+		"[in#0/mpegts @ 0x1] Error during demuxing: Input/output error":                                 {ts, failed("[in#0/mpegts @ 0x1] Error during demuxing: Input/output error")},
+		"[in#0/matroska,webm @ 0x1] Error during demuxing: Connection timed out":                        {mkv, failed("[in#0/matroska,webm @ 0x1] Error during demuxing: Connection timed out")},
+		"[in#0/matroska,webm @ 0x1] Error retrieving a packet from demuxer: Connection reset by peer":   {mkv, failed("[in#0/matroska,webm @ 0x1] Error retrieving a packet from demuxer: Connection reset by peer")},
+		"[matroska,webm @ 0x1] Read error":                                                              {mkv, failed("[matroska,webm @ 0x1] Read error")},
+		"[matroska,webm @ 0x1] Read error at pos. 5000 (0x1388)":                                        {mkv, failed("[matroska,webm @ 0x1] Read error at pos. 5000 (0x1388)")},
+		"A Film.mkv: Input/output error":                                                                {mkv, failed("A Film.mkv: Input/output error")},
+		"[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] INPUT/OUTPUT ERROR":                                       {mp4, failed("[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] INPUT/OUTPUT ERROR")},
+		"[mp4 @ 0x1] Partial file\n[mp4 @ 0x1] Read error\n[mp4 @ 0x1] Error during demuxing: whatever": {mp4, remarks{failed: "[mp4 @ 0x1] Read error", ended: true}},
+		// The file ends too soon.
+		"[matroska,webm @ 0x1] File ended prematurely":                                {mkv, remarks{ended: true}},
+		"[matroska,webm @ 0x1] File ended prematurely at pos. 5000 (0x1388)":          {mkv, remarks{ended: true}},
+		"[in#0/matroska,webm @ 0x1] File ended prematurely":                           {mkv, remarks{ended: true}},
+		"[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] stream 1, offset 0xc8662: partial file":      {mp4, remarks{ended: true}},
+		"[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] stream 2, offset 0xc8662: partial file": {mp4, remarks{ended: true}},
+		"Truncating packet of size 5000 to 1000":                                      {mkv, remarks{overlong: true}},
+		// Something else is wrong with it.
+		"[matroska,webm @ 0x1] 0x00 at pos 5000 (0x1388) invalid as first byte of an EBML number": {mkv, remarks{odd: true}},
+		"[in#0/mpegts @ 0x1] max resync size reached, could not find sync byte":                   {ts, remarks{odd: true}},
+		"[mpegts @ 0x1] max resync size reached, could not find sync byte":                        {ts, remarks{odd: true}},
+		// What it says when it tries to decode the beginning of a recording,
+		// or about what it writes, is not about the reading.
+		"[h264 @ 0x1] non-existing PPS 0 referenced\n[h264 @ 0x1] no frame!":      {ts, remarks{}},
+		"[mpeg2video @ 0x1] Invalid frame dimensions 0x0.":                        {ts, remarks{}},
+		"[matroska @ 0x1] Non-monotonous DTS in output stream":                    {mkv, remarks{}},
+		"[out#0/matroska @ 0x1] Something about what is written":                  {mkv, remarks{}},
+		"[mpegts @ 0x1] Something said of a file that is not known to be read so": {"", remarks{}},
+		"": {mkv, remarks{}},
+	} {
+		// It comes in pieces of any size, and the last line may not be ended.
+		for _, size := range []int{1, 7, 10000} {
+			for _, end := range []string{"", "\n", "\r\n"} {
+				said := &heard{reader: c.reader}
+				for text := line + end; text != ""; {
+					n := min(size, len(text))
+					said.Write([]byte(text[:n]))
+					text = text[n:]
+				}
+				if got := said.remarks(); got != c.want {
+					t.Errorf("%q, %d bytes at a time: %+v, want %+v", line+end, size, got, c.want)
+				}
+			}
+		}
+	}
+	// What was said first counts, however much comes after it.
+	said := &heard{reader: mkv}
+	fmt.Fprintln(said, "[matroska,webm @ 0x1] Read error")
+	for range 1000 {
+		fmt.Fprintln(said, "[matroska,webm @ 0x1] Error during demuxing: Input/output error")
+	}
+	if got := said.remarks().failed; got != "[matroska,webm @ 0x1] Read error" {
+		t.Errorf("the first of many: %q", got)
 	}
 }

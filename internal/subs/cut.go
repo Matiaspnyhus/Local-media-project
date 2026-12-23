@@ -11,17 +11,21 @@ import (
 // words, or returns "" if nothing shows that. It is for a copy or a
 // download that was broken off, or is still arriving.
 //
-// ffmpeg cannot be relied on to notice. It reads such a file as far as it
-// goes and ends as if all were well, with a remark about it for some files
-// and none for others. So the file itself is looked at, before it is read.
+// Such a film is read all the same, as far as it goes: it can be watched as
+// far as it goes, and wants its subtitles then. But the result has to say so
+// (Result.EndMissing), and ffmpeg cannot be relied on to notice. It ends as
+// if all were well, with a remark about it for some files and none for
+// others. So the file itself is looked at, before it is read. (Only if its
+// end cannot be read at all, noEnd, is that the drive's fault and not the
+// film's, and it is not begun with.)
 //
 // Not everything can be seen here. A TV recording (".ts", ".m2ts") or a
 // DVD's file (".vob") is a row of small pieces that says nowhere how many
 // there should be: one that simply ends too soon looks like a shorter one.
 // And ffmpeg reads past a hole in the middle of a film, without the
-// captions that were in it (Result.MissingMs says so). What is taken out of
-// such a file is right as far as the file goes; when the file changes, so
-// does what is known of it, and it is read again.
+// captions that were in it (Result.FileDamaged says so). What is taken out
+// of such a file is right as far as the file goes; when the file changes,
+// so does what is known of it, and it is read again.
 func stopsEarly(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
