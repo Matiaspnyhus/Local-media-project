@@ -226,7 +226,7 @@ func Look(ctx context.Context, d *sql.DB, libraryID string) (ScanResult, error) 
 		filled = filled || !e.missing
 	}
 
-	why, err := l.folder.locate(ctx, d, list)
+	why, err := l.folder.locate(ctx, d, folders, true, func() ([]*entry, error) { return list, nil })
 	if err != nil {
 		return ScanResult{}, err
 	}
