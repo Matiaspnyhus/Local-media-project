@@ -1,6 +1,6 @@
 # M4, the graphics card: the design, and the test that comes first
 
-**State on 2026-12-23: the test of section 3 is built (`internal/hwprobe`), but nothing starts it yet; the button is next (5.6, S2). Films on the card (section 5) are not built. No graphics card has run any of it.** The design is the revision of the draft of 2026-11-12: the lead's decisions and a critic's 21 problems are worked in (section 9 says where each went), and every command was checked against the converter the program ships (section 2 says how, and what was wrong). Section 3 says what was built. Where building it changed the design, 3.14 says so and why.
+**State on 2026-12-23: the test of section 3 is built (`internal/hwprobe`) and was checked by two people who had not built it. What they found is repaired (3.15). Nothing starts the test yet; the button is next (5.6, S2). Films on the card (section 5) are not built. No graphics card has run any of it.** The design is the revision of the draft of 2026-11-12: the lead's decisions and a critic's 21 problems are worked in (section 9 says where each went), and every command was checked against the converter the program ships (section 2 says how, and what was wrong). Section 3 says what was built. Where building it changed the design, 3.14 says so and why.
 
 It replaces these parts of `M4.md`: decisions 1 and 14, "Hardware rows" and the relaunch rule (section 3), "Hardware probe" (section 4), acceptance test 3, and slice 7. The research behind it is in `M4-hardware-research.md`.
 
@@ -214,7 +214,7 @@ The words of sections 1 and 3, run by the twin on the shipped converter, with th
 | `gaps` | `nvidia-full` | 1502, 5005, 8008, 11011, 14014 | 44.3 / 37.7 | 42.5 / 36.9 | 41.5 |
 | `hlg` | `nvidia-full` | 0 | the same picture | | |
 
-(In dB; 100 is the same picture, and two encodes of one film differ by 40 and more. A real card will be further away: its scaler and its encoder are others. For HDR about 35 is a *guess*.) The older ffmpeg 6.1.1 gives the same results for the ordinary films. HDR ends there with `No such filter: 'tonemapx'`, which the test reports as "not in this converter".
+(In dB, for the mix of brightness and colour; 100 is the same picture, and two fair encodes of one film differ by 40 or so. A real card will be further away: its scaler and its encoder are others. How far, and that HDR stays above the limit of 3.7, is a *guess*.) The older ffmpeg 6.1.1 gives the same results for the ordinary films. HDR ends there with `No such filter: 'tonemapx'`, which the test reports as "not in this converter".
 
 Faults made on purpose, and what noticed them: no key frames asked for (keys missing; with `-g 146` also one extra at 6089 ms); scene changes left on (six extra keys); frames stored out of order (decode time, times and header); the clock 21 ms off (times, first key frame, one frame fewer); the picture one frame late (only the picture check: 23.8 on average, 5.8 at worst); the two colour planes changed over (picture, 11.7); another size after the jump (header).
 
@@ -232,7 +232,18 @@ Faults made on purpose, and what noticed them: no key frames asked for (keys mis
 | the card with our words, worked out | | 37.9 to 38.6 | 40.9 to 43.1 |
 | sized by another method | 46.7 / 45.2 | 46.8 / 45.9 | |
 
-So the check calls "wrong" what is certainly wrong (a wrong frame, swapped colours), and leaves wrong colours to a person: they come out as "needs a look". `scale_cuda` shrinks more roughly than the processor does, most of all from 4K to 720p and below (worked out from the source: 47 dB from 4K to 1080p, 35 to 720p). That is a matter of taste for the owner's eyes, not a fault.
+**The mix hides pale colours,** because two thirds of it are brightness. At full size, average (*ran*):
+
+| what is wrong | the mix | brightness | the two halves of the colour |
+|---|---|---|---|
+| `hdr`, the colours a fifth too weak | 31.2 | 46.3 | 27.4, 25.8 |
+| `sdr`, the colours a tenth too weak | 34.1 | 44.5 | 29.8, 29.4 |
+| for comparison: a fair second encode of `sdr`, with a little more than half the bits | 40.0 | 41.0 | 38.9, 38.3 |
+| the same of `hdr`, with a little more than a third of them | 43.4 | 43.8 | 43.9, 41.8 |
+
+By the mix alone both would have passed as "the same", which was 30 and more at first. So the three are judged each by itself, and the lowest counts (3.7). The check then calls "wrong" what is certainly wrong (a wrong frame, swapped colours), and leaves wrong colours to a person: from 20 up to 33 in the lowest of the three they come out as "needs a look", with a small picture of both sides in the report. The other colour faults of the table before this one fall into that as well, and so do ordinary films whose colours are taken for those of old television (BT.601), at 26. Not found this way are colours that are off by very little: a tint of 4 in 255, or 2 % more brightness (*ran*, on small films).
+
+`scale_cuda` shrinks more roughly than the processor does, most of all from 4K to 720p and below (worked out from the source: 47 dB from 4K to 1080p, 35 to 720p). That is a matter of taste for the owner's eyes, not a fault.
 
 ## 3. The test: `internal/hwprobe`
 
@@ -243,7 +254,7 @@ So the check calls "wrong" what is certainly wrong (a wrong frame, swapped colou
 - **Arguments are made only of whole numbers and fixed words.** Nothing ffmpeg, Windows, the environment or the caller said ever becomes part of one. Files have fixed names, and every process runs with `cmd.Dir = WorkDir`, so no path is ever an argument.
 - One test at a time, because there is one card: a second `Run` returns `ErrRunning` at once.
 - One process at a time, except the pair and the `nvidia-smi` beside the long run.
-- It writes and removes only files whose fixed names are in this section, by name, never a folder: leftovers before the test, each file as soon as nothing needs it, the rest at the end. The files take about 200 MB at most (*guess*).
+- It writes and removes only files whose fixed names are in this section, by name, never a folder: leftovers before the test, each file as soon as nothing needs it, the rest at the end. At most some 140 MB lie there at one time (added up from the sizes of the films; what a card writes without a ceiling is a *guess* in it), and 500 MB have to be free, or the test does not begin.
 - It decides nothing. `Judge` puts the report into words for the page, and nothing reads them but the page.
 
 ### 3.2 From outside
@@ -267,16 +278,20 @@ type Progress struct {
 }
 
 func Run(ctx context.Context, o Options) (*Report, error)
-func Latest(dir string) (*Report, error) // nil when there is none
-func Recover(dir string) error           // at every start of the program, before any test
-func Sweep(workDir string)               // at every start too: films that a test left behind when it went down
-func Bundle(dir string) ([]byte, error)  // the up to four reports as one JSON list, newest first: the download
-func Judge(r *Report) Verdict            // pure
+func Latest(dir string) (*Report, error)    // nil when there is none
+func LastWhole(dir string) (*Report, error) // the newest one of a test that went to its end; nil when there is none
+func Recover(dir string) error              // at every start of the program, before any test
+func Sweep(workDir string)                  // at every start too: films that a test left behind when it went down
+func Bundle(dir string) ([]byte, error)     // the up to four reports as one JSON list, newest first: the download
+func Judge(r *Report) Verdict               // pure
 
-var ErrNoConverter, ErrRunning, ErrFilmStarted, ErrStopped, ErrClosing error
+var ErrNoConverter, ErrSilent, ErrNoRoom, ErrRunning error // what Run may return
+var ErrFilmStarted, ErrStopped, ErrClosing error           // what it is cancelled with
 ```
 
-`Run` returns an error only when there is nothing to report: a program is missing or does not start (`ErrNoConverter`), a test is running already (`ErrRunning`), a folder cannot be made, or the first report cannot be written. In every other case it returns the report, also when it was cut short. The server cancels with a cause (`context.WithCancelCause`): `ErrFilmStarted`, `ErrStopped` (the owner), `ErrClosing` (the program ends). A context that ends for any other reason counts as the last of these.
+`Run` returns an error only when there is nothing to report: a program is missing or does not start (`ErrNoConverter`), or did not say its version within a minute (`ErrSilent`: a virus scanner that looks at it for the first time may be all that is wrong); a test is running already (`ErrRunning`); fewer than 500 MB are free for the films or 2.5 MB for the reports (`ErrNoRoom`); a folder cannot be made, or the first report cannot be written. In every other case it returns the report, also when it was cut short.
+
+**How the server stops it.** It cancels with a cause (`context.WithCancelCause`): `ErrFilmStarted`, `ErrStopped` (the owner), `ErrClosing` (the program ends). A context that ends for any other reason counts as the last of these. A film that starts does not wait for the test. **A program that ends does: it cancels with `ErrClosing` and then waits for `Run` to come back.** Otherwise the report on the disk says that a run is going on, nobody ever says that it ended, and the next start takes that for a PC that a graphics card brought down (*ran*: of twelve tests in a program that ended without waiting all twelve became "went down"; with waiting all twelve "cancelled, closing", after 83 ms at most). How long it can take: 5 seconds for a process that does not end when it is killed, and 2 for a file that something else has open.
 
 ### 3.3 The films
 
@@ -293,17 +308,19 @@ FILM  as in 1.2
 | `sdr` | `testsrc2=size=1920x1080:rate=24000/1001:duration=10,MOVE,format=yuv420p` | `-c:v libx264 -preset veryfast -b:v 8000k -maxrate 12000k -bufsize 16000k -profile:v high -g 50 -keyint_min 50 -sc_threshold 0 -bf 2 -f matroska sdr.mkv` |
 | `hdr` | `testsrc2=size=3840x2160:rate=24000/1001:duration=6,MOVE,format=yuv420p10le,CALM,FILM` | `-c:v libx265 -preset ultrafast -b:v 25000k -x265-params keyint=48:min-keyint=48:scenecut=0:bframes=2:hdr-opt=1:repeat-headers=1:log-level=error -f matroska hdr.mkv` |
 | `hlg` | `testsrc2=size=1280x720:rate=24000/1001:duration=3,MOVE,format=yuv420p10le,CALM,FILM` (HLG) | `-c:v libx265 -preset ultrafast -b:v 6000k -x265-params keyint=48:min-keyint=48:scenecut=0:bframes=2:repeat-headers=1:log-level=error -f matroska hlg.mkv` |
-| `gaps` | `testsrc2=size=1280x720:rate=24000/1001:duration=14,MOVE,format=yuv420p` | `-c:v libx264 -preset veryfast -b:v 4000k -maxrate 6000k -bufsize 8000k -profile:v high -g 144 -keyint_min 144 -sc_threshold 0 -bf 2 -f mpegts gaps.ts` |
+| `far` | `testsrc2=size=1280x720:rate=24000/1001:duration=14,MOVE,format=yuv420p` | `-c:v libx264 -preset veryfast -b:v 4000k -maxrate 6000k -bufsize 8000k -profile:v high -g 132 -keyint_min 132 -sc_threshold 0 -bf 2 -f matroska far.mkv` |
+| `gaps` | the same as `far` | `-c:v libx264 -preset veryfast -b:v 4000k -maxrate 6000k -bufsize 8000k -profile:v high -g 144 -keyint_min 144 -sc_threshold 0 -bf 2 -f mpegts gaps.ts` |
 
-Why like this: the noise makes every frame differ from the next, and the fixed seed draws the same pictures every time (the files made from them still differ a little from run to run and between versions, so nothing may compare their bytes). The picture turns negative every 1.3 seconds, so an encoder that adds key frames at scene changes shows it, and so does a picture one frame late. The films' own key frames never fall on a cut. `CALM` keeps the HDR films inside what an ordinary screen can show, where the ways of making HDR normal can be compared. `gaps` has key frames 6 seconds apart in a kind of file without a list of them. The colours have to be set in `SOURCE`: as output options they do not reach the file (*ran*).
+Why like this: the noise makes every frame differ from the next, and the fixed seed draws the same pictures every time (the files made from them still differ a little from run to run and between versions, so nothing may compare their bytes). The picture turns negative every 1.3 seconds, so an encoder that adds key frames at scene changes shows it, and so does a picture one frame late. The films' own key frames never fall on a cut. `CALM` keeps the HDR films inside what an ordinary screen can show, where the ways of making HDR normal can be compared. `far` has key frames five and a half seconds apart, so that a jump has much to decode before the place it is for: a card may do that badly. `gaps` has them 6 seconds apart in a transport stream, a kind of file without a list of them. Such films never go to `nvidia-full` (1.5), so `far` is for that path and `gaps` for `nvidia-encode`. The colours have to be set in `SOURCE`: as output options they do not reach the file (*ran*).
 
-What is known of them (all times in ms, all *ran* on both ffmpeg versions). The package keeps these as constants and gives them to `hls.Lattice(first, last, end, num, den)`. A made film is checked with `FFprobe -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 NAME`: the number of times, the smallest and the largest must be these. If not, or if it cannot be made, everything that needs it is not tried ("no film"). `hdr` and `hlg` are made only where the converter can also convert them (`tonemapx` in its list).
+What is known of them (all times in ms, all *ran* on both ffmpeg versions). The package keeps these as constants and gives them to `hls.Lattice(first, last, end, num, den)`. A made film is checked with `FFprobe -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 NAME`: the number of times, the smallest and the largest must be these. If not, or if it cannot be made, everything that needs it is not tried ("no film"). A film that was only not done in time is made once more, in its turn like any other program and with twice the time (3.6): on a busy PC everything about HDR hangs on `hdr`, which is the slowest of them. `hdr` and `hlg` are made only where the converter can also convert them (`tonemapx` in its list).
 
 | film | frames | first, last, end | anchor, container start | cuts | targets (s) | jump to chunk | lead | converted size, M |
 |---|---|---|---|---|---|---|---|---|
 | `sdr` | 240 | 0, 9968, 10010 | 0, 0 | 0, 3003, 6006, 9009 | 0, 3, 6, 9 | 2 | 2000 | 1920x1080, 10000 |
 | `hdr` | 144 | 0, 5964, 6006 | 0, 0 | 0, 3003 | 0, 3 | 1 | 2000 | 1920x1080, 10000 |
 | `hlg` | 72 | 0, 2961, 3003 | 0, 0 | 0 | 0 | none | | 1280x720, 5000 |
+| `far` | 336 | 0, 13972, 14014 | 0, 0 | 0, 3003, 6006, 9009, 12012 | 0, 3, 6, 9, 12 | 4 | 2000 | 1280x720, 5000 |
 | `gaps` | 336 | 1483, 15456, 15497 | 1483, 1483 | 1502, 5005, 8008, 11011, 14014 | 2, 5, 8, 11, 14 | 3 | 6506 | 1280x720, 5000 |
 
 **Twelve samples for the decoding tables**, `d-<id>.mkv`, `-f matroska`, SOURCE `testsrc2=size=640x360:rate=24:duration=2,noise=alls=12:allf=t:all_seed=1,format=FMT`; each is made in under a second:
@@ -333,7 +350,7 @@ so every time in an output is 1000 ms later than in the film.
 
 - **whole**: `HEAD GLOBAL INPUT -reinit_filter:v 0 -i NAME -filter_complex [0:v:0]PICTURE[v] -map [v] ENCODER -force_key_frames T[1],T[2],… ENDING`; the key frames are left out when there are none.
 - **jump** to chunk N: the same with `-ss JUMP -noaccurate_seek` after `INPUT`, `JUMP` = clock(Cuts[N] − lead − container start), `trim` in the picture, and the targets from T[N] on. The first fragment holds the three frames before the cut, which the program throws away.
-- **speed**: `HEAD GLOBAL INPUT -reinit_filter:v 0 -stream_loop -1 -i NAME -filter_complex … -map [v] ENCODER -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1`. It writes one line for each frame: `0, dts, pts, duration, size, 0x…`, counted in 1001/24000 s; lines that begin with `#` are not frames. The window opens one second after the first of them and lasts 4 s (long runs: 25 s, with the first and the last 4 s also taken by themselves). Then the package ends the run, which counts as `ok`. Speed = film time between the first and the last line in the window, divided by the time between their arrivals. Several lines often come in together. Of those that open the window only the last counts, because the others were made before it. The time to the first line is kept too.
+- **speed**: `HEAD GLOBAL INPUT -reinit_filter:v 0 -stream_loop -1 -i NAME -filter_complex … -map [v] ENCODER -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1`. It writes one line for each frame: `0, dts, pts, duration, size, 0x…`, counted in 1001/24000 s; lines that begin with `#` are not frames. The window opens one second after the first of them and lasts 4 s (long runs: 25 s, with the first and the last 4 s also taken by themselves). Then the package ends the run, which counts as `ok`. Speed = film time between the first and the last line in the window, divided by the time between their arrivals. Several lines often come in together. Of those that open the window only the last counts, because the others were made before it. The time to the first line is kept too, and where the key frames were: the films of the other runs are short, so only here would it be seen that a card adds one of its own after a while. `software/sdr/full-speed` is the processor's run on `sdr` once more, on Windows, with the system asked not to hold ffmpeg back (`SetProcessInformation`, `ProcessPowerThrottling`: a *guess* that this is what it takes). If it is much faster than the run before it, the program has been converting on the processor's small cores all along.
 - **open**: `HEAD GLOBAL -f lavfi -i testsrc2=size=1920x1080:rate=24000/1001:duration=2,format=FMT ENCODER -force_key_frames 1 -an -f framecrc pipe:1`, FMT `yuv420p` for NVIDIA and `nv12` for Intel. Right are 48 frames, key frames being the first and the 25th (a line of any other frame has a field `F=0x0`).
 - **decode/<vendor>/<sample>**: both sides read the same sample, the first on the card. The card's filter is in the row on purpose: if ffmpeg decodes on the processor instead, the run fails.
 
@@ -378,13 +395,17 @@ Four of them in full, for the literal tests:
 
 **Packets:** `FFprobe -v error -select_streams v:0 -show_entries packet=pts_time,dts_time,size,flags -of csv=p=0 X.mp4`. Flags that begin with `K` mark a key frame. Film time = round(1000·pts) − 1000.
 
-**Comparisons** print a line for each frame with `psnr_avg:`, `psnr_y:`, `psnr_u:`, `psnr_v:` (`inf` counts as 100). All are `HEAD -copyts -i X -i Y -lavfi … -an -f null -`:
+**What the film says of itself:** `FFprobe -v error -select_streams v:0 -read_intervals %+#1 -show_entries stream=profile,level,has_b_frames,LOOK:frame=LOOK -of json X.mp4`, LOOK being `pix_fmt,width,height,sample_aspect_ratio,color_range,color_space,color_transfer,color_primaries`. So it is asked twice, once for what the file says and once for what the first frame says: players differ in which of the two they go by.
 
-- *picture*, X against the processor's `whole`: `[0:v:0][1:v:0]psnr=stats_file=-`. For a jump the frames before the cut are left out.
-- *join*, X being the path's header, its fragments 0 to N−1 from `whole` and those from the second on from `jump`, against the processor's `whole`: `[0:v:0]trim=start=S:end=E[a];[1:v:0]trim=start=S:end=E[b];[a][b]psnr=stats_file=-` with S = clock(Cuts[N]) and E = clock(Cuts[N]+2000). On the outputs' clock that is the second before the cut and the second after it: 47 frames.
-- *source*, X against the film itself: `[1:v:0]PICTURE,settb=1/24000,setpts=PTS+24000[b];[0:v:0][b]psnr=stats_file=-` with the processor's `PICTURE` for a whole run.
+**Comparisons** print a line for each frame with `psnr_avg:`, `psnr_y:`, `psnr_u:`, `psnr_v:` (`inf` counts as 100). All are `HEAD -copyts -i X -i Y -lavfi … -an -f null -`. Both sides are first told that they are ordinary BT.709 (`inBT709`), whatever they say of themselves. Left alone, ffmpeg changes the colours of one of them when they say different things, and the very same picture without its marks came out 27 dB away from itself (*ran*). What they say is judged by itself (3.7).
 
-On Windows ffprobe's lines and these end in `\r\n` (*source*), and older versions leave a comma at the end: drop both.
+- *picture*, X against the processor's `whole`: `[0:v:0]inBT709[a];[1:v:0]inBT709[b];[a][b]psnr=stats_file=-`. For a jump the frames before the cut are left out.
+- *join*, X being the path's header, its fragments 0 to N−1 from `whole` and those from the second on from `jump`, against the processor's `whole`: `[0:v:0]trim=start=S:end=E,inBT709[a];[1:v:0]trim=start=S:end=E,inBT709[b];[a][b]psnr=stats_file=-` with S = clock(Cuts[N]) and E = clock(Cuts[N]+2000). On the outputs' clock that is the second before the cut and the second after it: 47 frames.
+- *source*, X against the film itself: `[0:v:0]inBT709[a];[1:v:0]PICTURE,settb=1/24000,setpts=PTS+24000[b];[a][b]psnr=stats_file=-` with the processor's `PICTURE` for a whole run.
+
+**A small picture** is made where the pictures of a run are not "the same" (3.7): of the frame in which the two were furthest apart, the card's on the left and the processor's on the right, each 480x270. `-hide_banner -nostdin -loglevel error -copyts -i X -i Y -lavfi [0:v:0]ONE[a];[1:v:0]ONE[b];[a][b]hstack,scale=out_color_matrix=bt601:out_range=full,format=yuvj420p -frames:v 1 -an -c:v mjpeg -q:v 8 -f image2pipe pipe:1` with ONE = `trim=start=clock(t−20):end=clock(t+20),inBT709,scale=480:270:flags=area`. There is one for each path and film, of the run in which it was worse. It takes some 10 KB (*ran*); one of more than 64 KB, which is nothing but noise, is not kept.
+
+On Windows ffprobe's lines and those of the comparisons end in `\r\n` (*source*), and older versions leave a comma at the end: drop both.
 
 ### 3.5 The order
 
@@ -397,62 +418,74 @@ The runs that decide come first, so that a test cut short is still worth reading
 | 3 | `nvidia-ordinary` | `nvidia-encode/sdr/whole`, `/jump`, then `nvidia-full/sdr/whole`, `/jump`, each with its packets, pictures and join |
 | 4 | `processor-hdr` | film `hdr`; `software/hdr/whole`, `/jump`, join |
 | 5 | `nvidia-hdr` | `nvidia-full/hdr/whole`, `/jump`, with packets, pictures, join |
-| 6 | `speeds` | `/speed` of `software`, `nvidia-encode` and `nvidia-full`, each on `sdr` and `hdr` |
-| 7 | `nvidia-closer` | `nvidia-encode/sdr/again` (is the header the same in a second run?), `nvidia-encode/sdr/count` (`-g 146`: a key frame at 6089 ms means that the count does not start again), `nvidia-full/hdr/pair-1` and `-2` (two speed runs at once), film `gaps`, `software/gaps/whole`, `/jump`, `nvidia-full/gaps/whole`, `/jump`, with packets, pictures, joins |
+| 6 | `speeds` | `/speed` of `nvidia-full`, `software` and `nvidia-encode`, each on `sdr` and `hdr`; on Windows `software/sdr/full-speed` |
+| 7 | `nvidia-closer` | `nvidia-encode/sdr/again` (is the header the same in a second run?), `nvidia-encode/sdr/count` (`-g 146`: a key frame at 6089 ms means that the count does not start again), `nvidia-full/hdr/pair-1` and `-2` (two speed runs at once); film `far` and `whole` and `/jump` of it on `software` and `nvidia-full`; film `gaps` and the same on `software` and `nvidia-encode`, with packets, pictures, joins |
 | 8 | `intel` | `intel-encode/sdr`, `intel-full/sdr`, `intel-full/hdr`: `whole`, `/jump`, with packets, pictures, joins; `/speed` of both paths on `sdr` and `hdr` |
-| 9 | `others` | `nvidia-full/hdr/download` (brought down to memory) and its speed; `nvidia-encode/sdr/fast` (`p1`) and its speed; the decoding tables; how many bits: `nvidia-encode/sdr/cq20`, `/cq26`, `/target` (`-b:v M6k -maxrate Mk -bufsize 2Mk` in place of `-cq 23 -maxrate Mk`), `intel-encode/sdr/quality` (`-global_quality 23` after `-bufsize`), each compared with its *source*, as are the `whole` runs of `software`, `nvidia-encode` and `intel-encode` on `sdr` and of `software` and `nvidia-full` on `hdr`; film `hlg`, `software/hlg/whole`, `nvidia-full/hlg/whole`, picture |
-| 10 | `warm` | `/long` of every path on `hdr` that has passed so far, `nvidia-smi` in the middle of `nvidia-full`'s and once at the end; the power source again |
+| 9 | `others` | `nvidia-full/hdr/download` (brought down to memory) and its speed; `nvidia-encode/sdr/fast` (`p1`) and its speed; the decoding tables; how many bits: without any ceiling `software/sdr/crf22`, `nvidia-encode/sdr/cq20`, `/cq23`, `/cq26` and `intel-encode/sdr/quality` (`-global_quality 23` alone); with it `nvidia-encode/sdr/target` (`-b:v M6k -maxrate Mk -bufsize 2Mk` in place of `-cq 23 -maxrate Mk`) and `intel-encode/sdr/quality-ceiling` (`-global_quality 23` after `-bufsize`); each compared with its *source*, as are the `whole` runs of `software`, `nvidia-encode` and `intel-encode` on `sdr` and of `software` and `nvidia-full` on `hdr`; film `hlg`, `software/hlg/whole`, `nvidia-full/hlg/whole`, picture |
+| 10 | `warm` | `/long` of every path on `hdr` that has passed so far, `nvidia-full` first, `nvidia-smi` in the middle of `nvidia-full`'s and once at the end; the power source again |
 
+- **What is most likely to be used is measured first,** while the PC is still cool, and is measured at all if somebody starts a film meanwhile.
+- **Why the runs about quality have no ceiling:** the noise in the film is so costly that with one everything comes out at the ceiling, however good it was asked to be. The processor with it: 10,782 kbit/s and 42.1 dB at `-crf 19`, 10,796 and 42.1 at 22. Without: 18,146 and 45.0 at 19, 13,126 and 43.2 at 22, 6,086 at 28 (*ran*). So only without it can a number of NVIDIA's be found that stands for the same quality as the processor's 22.
 - A path is tried when its encoder and filters are in the converter's lists (`-encoders`, `-filters`: `h264_nvenc`; `scale_cuda`, `tonemap_cuda`; `h264_qsv`; `hwmap`, `vpp_qsv`; for HDR on the processor `tonemapx`) and its vendor's opening run ended well. Intel is tried on Windows only. The list of adapters never decides it.
 - If one of those lists cannot be read, everything is taken to be there, and the report says that the list is not known. What is missing then shows in the runs.
 - `intel-full` is opened by `intel-encode/open`; its own Direct3D words are tried by its first run.
 - **An opening that is refused gets a second chance,** because its words are partly guesses, and every test the owner has to repeat costs a new version. NVIDIA, when `open` ended as `settings-refused` or `unknown`: `nvidia-encode/open-500`, the same with `-g 500`, which is longer than every test film. If that ends well, every NVIDIA run of this test uses 500 where 10000000 stands. If not: `nvidia-encode/open-plain`, with `-c:v h264_nvenc` and no other word for the encoder. Intel, when `open` ended as `settings-refused`, `did-not-open` or `unknown`: `intel-encode/open-plain`, without GLOBAL and with `-c:v h264_qsv` alone. After `our-words` both get the plain opening at once. A plain opening is only for the report, which then shows whether the card or our words are to blame. No path is tried after it.
 - If no vendor starts, only steps 1, 2, 4 and 6 are left, with the processor alone.
-- **After trouble the card is asked whether it still answers.** Trouble is a run that ended as `bad-state`, as `unknown` or by a limit. (Not `unknown` in the decoding tables: a card that cannot decode a format is expected to say so, and not all its ways of saying it are known.) Then the vendor is opened once more: `…/open-check`, later `…/open-check-2` and so on. If that does not end well, the vendor is given up: the rest is "the card stopped answering". If it does, the card is well, and the way it was used is in doubt: after the third trouble in one path no more of *that path* is tried ("this path kept failing"), and the vendor's other path goes on. The decoding runs of a vendor are counted by themselves.
-- **`/long` is made for a path** with nothing against it (3.7) on `hdr` but perhaps `picture-needs-a-look` or `rate`, whose limits are guesses; for the processor when its own runs passed and a card started. For any other: "this path has not passed".
+- **After trouble the card is asked whether it still answers.** Trouble is a run that ended as `bad-state`, as `unknown` or by a limit. (Not `unknown` in the decoding tables: a card that cannot decode a format is expected to say so, and not all its ways of saying it are known.) Then the vendor is opened once more: `…/open-check`, later `…/open-check-2` and so on. "Busy" is an answer too, and may be over in a moment, as when a game starts: then it is asked again after five seconds. If that does not end well either, the vendor is given up: the rest is "busy", or "the card stopped answering". If it does, the card is well, and the way it was used is in doubt: after the third trouble in one path no more of *that path* is tried ("this path kept failing"), and the vendor's other path goes on. The decoding runs of a vendor are counted by themselves.
+- **`/long` is made for a path** with nothing against it (3.7) on `hdr` but perhaps what only needs a look (`picture-needs-a-look`, `rate`, `level`, `first-chunk`); for the processor when its own runs passed and a card started. For any other: "this path has not passed".
 - `nvidia-smi` in the middle of a long run looks during `nvidia-full`'s, or during `nvidia-encode`'s when that is all there is. The look at the end is made also when the time is up. If it fails or hangs, it is entered among the runs as `nvidia-smi`, with what it said: why NVIDIA's own program cannot reach the card may explain everything else. If it cannot be ended, NVIDIA's card is not touched again. If the PC has an NVIDIA card and no such program, `notKnown` says so.
 - A sample is made when it is first needed.
-- `notTried` holds the id and one of these: `not in this converter`, `only on Windows`, `the card did not start`, `no film`, `out of time`, `cancelled`, `stuck`, `the card stopped answering`, `this path kept failing`, `this path has not passed`, `could not write`.
-- 171 processes when everything goes well (*ran*, pretended). *Guess* for the owner's PC: under six minutes in all, and what decides about NVIDIA (steps 1 to 6) in the first minute and a half.
+- **When the converter cannot be started any more** (a virus scanner has locked it away, or the work folder is gone), it is asked for its version once a second for ten seconds. If it starts again, what failed is done once more. If not, the test is over, `state` "could not start", and nothing of that is held against a card.
+- `notTried` holds the id and one of these: `not in this converter`, `only on Windows`, `the card did not start`, `no film`, `out of time`, `cancelled`, `stuck`, `busy`, `the card stopped answering`, `this path kept failing`, `this path has not passed`, `could not write`, `could not start`.
+- 232 processes when everything goes well, 84 of them runs and 43 comparisons (*ran*, pretended). *Guess* for the owner's PC: under seven minutes in all, and what decides about NVIDIA (steps 1 to 6) in the first two.
 
 ### 3.6 Limits, and how a run ends
 
 | run | first output within | whole |
 |---|---|---|
-| asking the converter | | 10 s |
+| anything at all: to be started by the system | | 90 s, and until then none of the other limits runs |
+| the converter's version, the first thing it is asked | | 60 s |
+| asking the converter anything else | | 10 s |
 | open | 20 s | 30 s |
-| whole, jump: `sdr`, `hlg`, `gaps` | 20 s | 45 s |
-| whole, jump: `hdr` | 20 s | 60 s |
+| whole, jump: `sdr`, `hlg`, `far`, `gaps` | 20 s | 45 s, on the processor 90 s |
+| whole, jump: `hdr` | 20 s | 60 s, on the processor 120 s |
 | speed, long | 20 s | 25 s, 46 s |
-| ffprobe; comparison; decoding | | 15 s; 45 s; 20 s |
-| making `sdr`, `hdr`, `hlg`, `gaps`, a sample | | 45, 90, 30, 30, 15 s |
+| ffprobe; comparison; small picture; decoding | | 15 s; 45 s; 20 s; 20 s |
+| making `sdr`, `hdr`, `hlg`, `far`, `gaps`, a sample | | 45, 90, 30, 30, 30, 15 s |
 | `nvidia-smi` | | 5 s |
 
 "First output" is the first of the standard output. What a driver says meanwhile does not count.
 
-Every process goes through one function, which always comes back. `ended` is one of: `ok`, `failed` (any other exit code), `no output`, `time limit`, `too much` (over 64 MB of output), `cancelled`, `stuck`, `not started`, and `went down`, which only `Recover` writes.
+The processor gets twice as long because no card hangs there, and everything a card makes is held against what it makes.
+
+Every process goes through one function, which always comes back. `ended` is one of: `ok`, `failed` (any other exit code), `no output`, `time limit`, `too much` (over 128 MB of output; the largest here is 16, *ran*), `cancelled`, `stuck`, `not started` (the system would not, or not in time), and `went down`, which only `Recover` writes.
 
 - `exec.Command`, not `CommandContext`: with that, `Wait` has no end when the process has none, and a driver can hold on to a process that was killed. Two pipes made with `os.Pipe`, each read by a goroutine of its own; `Wait` in another; one `select` over the first output, the two timers, the context and the exit.
+- Starting a program is given up after 90 seconds as well, and at once when the test is stopped: a virus scanner can hold on to one that it has not seen before. If it does start after that, it is ended at once. This is no fault of a card's, so the run is `not started` and the test ends as "could not start", not as `stuck`.
 - After the exit, the readers get 2 seconds for what is left. After a kill, the process gets 5 seconds. If it is still there, it is let go: nothing waits for it again, the run is `stuck`, its vendor is not touched again in this test, and the test goes on with the processor and the other vendor. (*ran* on Linux, with a process for every ending, the one that cannot be killed included.)
 - Kept of the error output: the first and the last 128 KB. Standard input is empty.
-- A ticker looks at the clock on the wall every second. If it has jumped by more than 10 seconds, the PC slept or stood still: the run is marked `slept` and repeated once, under the same id, and the later one counts. One that is stuck is not repeated. The time that was slept does not count as time the test took.
-- On Windows every process is hidden as in `internal/hls/hide_windows.go`. Making films and comparing may run below normal priority (`BELOW_NORMAL_PRIORITY_CLASS`), so that the PC stays usable; what is measured runs at normal.
+- A ticker looks at the clock on the wall every second. If it has jumped by more than 10 seconds, the PC slept or stood still. That is asked around everything the test starts, the making of films, the lists and the comparisons too, and `slept` then stands at the top of the report. A run is marked `slept` and repeated once, under the same id, and the later one counts; anything else is done once more if it did not end well. One that is stuck is not repeated. The time that was slept does not count as time the test took. (On Windows Go's own timers go on while the PC sleeps: they count by a clock of Windows' that does, *source*. So after waking every limit is over at once, and without this a card or the test itself would be blamed for it.)
+- On Windows every process is hidden as in `internal/hls/hide_windows.go`. Making films, listing and comparing run below normal priority (`BELOW_NORMAL_PRIORITY_CLASS`), so that the PC stays usable; what is measured runs at normal. What runs below normal and is not done in time gets **a second turn** at normal priority and with twice the time: on a PC that is busy with something else it may never have had one.
 - After `Budget` no run is started any more. The checks of the last one are still made. A cancelled test kills what runs and comes back within seconds. The server does not wait for that: the film that cancelled it starts at once.
 
 ### 3.7 The checks
 
 | check | right when |
 |---|---|
-| `keys` | every cut has a key frame within 2 ms, and there is no other key frame. In a jump the first packet is a key frame between 2 and 1000 ms before the cut, and the rest are judged from that cut on |
+| `keys` | every cut has a key frame within 2 ms, and there is no other key frame. In a jump the first packet is a key frame between 2 and 1000 ms before the cut, and the rest are judged from that cut on. In the speed runs, the long ones too, they are at the first frame of every third second and nowhere else (unless the processor's own are not either: then it is the counting that is wrong) |
 | `order` | decode time equals show time in every packet |
 | `times` | the show times are, text for text, those of the processor's run of the same kind. Otherwise the report says where they first part |
 | `header` | the same bytes in `whole`, `jump` and `again` of one path and film |
-| `picture` | *same*: 30 dB or more on average and 25 or more in the worst frame. *Wrong*: under 20 on average, or under 15 in the worst frame, or not as many frames as there should be. *Needs a look*: anything between |
-| `join` | exit 0, 47 frames, the worst at 25 dB or more. Not made when `keys` failed in either of the two runs |
-| `rate` | on average at most 1.25 times the ceiling. (The processor's own `sdr` comes to 1.08, and is not judged by it.) The highest second is noted, not judged |
-| `speed` | at least twice the speed a play needs, which is 1.5 times playing speed for `sdr` and 1.2 for `hdr`, and not below the processor's for that film. The lowest speed measured counts, the warm one included |
+| `marks` | the film says the same of itself as the processor's, in the file and in the first frame: profile, how a dot is stored, size, the shape of a dot, range and the three words for the colours. A phone goes by that: it may refuse the film, or show the right picture in the wrong colours. What the processor's says and the card's does not say, or what nobody could read, is no fault but *needs a look*, because players differ in what they make of it. A dot whose shape is not said is square |
+| `level` | how much it asks of a device is no more than the processor's (4.0 for 1080p). The program asks a browser whether it plays *that* before it converts, and with NVIDIA the level is left to the driver (1.4). More is a matter for a person to look at |
+| `picture` | judged by its worst part: the brightness and the two halves of the colour each have an average, and the lowest of the three counts (2.4). *Same*: 33 dB or more there, and 25 or more in the worst frame (that is of the mix). *Wrong*: under 20, or under 15 in the worst frame, or not as many frames as there should be. *Needs a look*: anything between, and a comparison that never came to its end |
+| `join` | exit 0, 47 frames, the worst at 25 dB or more. Not made when `keys` failed in either of the two runs. One that never came to its end needs a look |
+| `rate` | on average at most 1.25 times the ceiling, and 1.4 times after a jump. The processor's own `sdr` comes to 1.08 whole and to 1.19 after the jump (*ran*): a jump is short, and an encoder may begin with a full buffer. (The processor is not judged by it.) The highest second is noted, not judged |
+| `first-chunk` | the first piece a viewer could be sent came within 5 seconds, or within three times what the processor took for it |
+| `speed` | at least twice the speed a play needs, which is 1.5 times playing speed for `sdr` and 1.2 for `hdr`: so 3 and 2.4. The lowest speed measured counts, the warm one included |
+| `not-faster` | no slower than the processor alone with that film |
 
-All these numbers are *provisional*. `join` and `picture` may not ask for a run without lines marked `[error]`: a jump in `gaps` prints some with the processor too.
+All these numbers are *provisional*. What only *needs a look* or goes against a limit that is a guess (`picture-needs-a-look`, `rate`, `level`, `first-chunk`) never makes a card's film a wrong one. `join` and `picture` may not ask for a run without lines marked `[error]`: a jump in `gaps` prints some with the processor too.
 
 ### 3.8 Failure words
 
@@ -462,13 +495,16 @@ Looked for in everything the run said, before cleaning; the first match in this 
 |---|---|
 | `our-words` | `Unrecognized option`, `Option not found`, `Error setting option`, `Error applying encoder options`, `Error applying option`, `has not been used for any stream`, `Unable to parse` |
 | `driver-too-old` | `does not support the required nvenc API version`, `minimum required Nvidia driver` |
-| `busy` | `OpenEncodeSessionEx failed: out of memory`, `OpenEncodeSessionEx failed: incompatible client key`, `InitializeEncoder failed: out of memory`, `CreateInputBuffer failed: out of memory`, `CreateBitstreamBuffer failed: out of memory`, `: encoder busy (`, `CUDA_ERROR_OUT_OF_MEMORY` |
+| `busy` | `: out of memory (`, `: encoder busy (`, `: lock busy (`, `OpenEncodeSessionEx failed: incompatible client key`, `CUDA_ERROR_OUT_OF_MEMORY` |
 | `bad-state` | `CUDA_ERROR_UNKNOWN`, `CUDA_ERROR_LAUNCH_`, `CUDA_ERROR_ILLEGAL_ADDRESS`, `CUDA_ERROR_SYSTEM_NOT_READY`, `CUDA_ERROR_CONTEXT_IS_DESTROYED`, `: device does not exist (`, `: invalid encoder device (`, `: generic error (`, `device lost (-13)`, `device failed (-17)`, `GPU Hang (-21)`, `Failed to execute: 0x`, `Failed to begin frame: 0x`, `Failed to end frame: 0x` |
 | `this-kind-of-film` | `doesn't support hardware accelerated AV1 decoding`, `Hardware is lacking required capabilities`, `not within range from`, `exceeds maximum of`, `Unsupported bit depth`, `Unsupported chroma format`, `No decoder device for codec found`, `Failed setup for format`, `Impossible to convert between the formats`, `No decoder surfaces left`, `Static surface pool size exceeded`, `Mapping requires a hardware context` |
-| `settings-refused` | `doesn't support required NVENC features`, `10 bit encode not supported`, `InitializeEncoder failed`, `OpenEncodeSessionEx failed`, ` is unsupported`, `Error querying encoder params`, `Error querying (IOSurf) the encoding parameters`, `Error initializing the encoder`, `Error initializing an encoder` |
+| `settings-refused` | `doesn't support required NVENC features`, `10 bit encode not supported`, `InitializeEncoder failed`, `OpenEncodeSessionEx failed`, `SetIOCudaStreams failed`, `Cannot get the preset configuration`, `Failed to create nvenc instance`, `Failed to query nvenc max version`, `: invalid param (`, `: unsupported param (`, `: invalid version (`, `: unimplemented (`, ` is unsupported`, `Error querying encoder params`, `Error querying (IOSurf) the encoding parameters`, `Error initializing the encoder`, `Error initializing an encoder` |
 | `no-driver` | `Cannot load nvcuda.dll`, `Cannot load nvEncodeAPI64.dll`, `Cannot load nvcuvid.dll`, `Cannot load libcuda.so.1`, `Cannot load libnvidia-encode.so.1`, `Cannot load libnvcuvid.so.1`, `Could not dynamically load CUDA`, `Failed loading nvcuvid`, `CUDA_ERROR_SYSTEM_DRIVER_MISMATCH` |
 | `no-card` | `CUDA_ERROR_NO_DEVICE`, `No CUDA capable devices found`, `No capable devices found`, `Failed to find d3d11va adapter by vendor id` |
 | `did-not-open` | `Error creating a MFX session`, `Error initializing a MFX session`, `Error initializing an MFX session`, `Failed to create Direct3D device`, `Failed to load D3D11 library`, `CreateDXGIFactory returned error`, `Device creation failed` |
+| `disk-full` | `No space left on device`. Only the runs that make the test films write to the disk themselves, so this ends the test as "could not write" and says nothing about a card |
+
+NVIDIA's encoder says first what was to be done and then why it was not: `EncodePicture failed!: out of memory (10): …`. Any of its steps can fail for any of the reasons, so where the reason says enough, it alone is looked for. `unsupported device (2)` stays with `settings-refused` on purpose: "no graphics card was found" would be untrue of a card that is there and cannot encode.
 
 The Linux words among them were seen here, the Windows ones read in the source. The driver version that is needed is read from ffmpeg's own line, `The minimum required Nvidia driver for nvenc is … or newer`, and the one found from the adapter (3.9).
 
@@ -489,30 +525,33 @@ Windows only; elsewhere the system's name, the number of processors and nothing 
 | of each: whether it works | `CM_Get_DevNode_Status`. A problem number, or the service `BasicDisplay`, means "a card without a working driver" |
 | `nvidia-smi` | only by its full path in the system folder (`GetSystemDirectory`): `--query-gpu=name,driver_version,memory.total,memory.used,utilization.gpu,pstate,temperature.gpu --format=csv,noheader,nounits`, one line of seven fields |
 
-The names that can stand in `notKnown`: `pc` (nothing came back), `processor`, `memory`, `service`, `remote-desktop`, `power`, `power-mode`, `adapters`, `account-name`, `last-report`, `hwaccels`, `devices`, `encoders`, `filters`, `nvidia-smi`; and always `vc1` and `card-asleep-before-first-start`. Nothing that could find the last one out leaves the card asleep. What the report has instead is how long the first and the second opening took and how long ago the last test was.
+The names that can stand in `notKnown`: `pc` (nothing came back), `processor`, `memory`, `service`, `remote-desktop`, `power`, `power-mode`, `adapters`, `account-name`, `last-report`, `hwaccels`, `devices`, `encoders`, `filters`, `nvidia-smi`, `software/sdr/full-speed` (Windows would not do what that run asks for, so it shows nothing); and always `vc1` and `card-asleep-before-first-start`. Nothing that could find the last one out leaves the card asleep. What the report has instead is how long the first and the second opening took and how long ago the last test was.
 
 ### 3.10 Cleaning
 
 **What is kept of what a run said:** every line that is not marked `[info]`, `[verbose]`, `[debug]` or `[trace]` (so also a line without any mark, which did not come from ffmpeg itself), and of the marked ones those with one of these telling words: `has Compute SM`, `supports NVENC`, `CUDA capable devices found`, `Loaded Nvenc version`, `Nvenc initialized`, `mode enabled`, `Lookahead enabled`, `NVDEC capabilities`, `format supported`, `Using device `, `MFX session`, `implementation version`, `profile:`, `GopPicSize`, `IdrInterval`, `TargetUsage`, `RateControlMethod`, `TargetKbps`, `VDENC`, `Using input frames context`, `partial HW acceleration`, `frames in, `, `frames decoded`, `Stream mapping`. Equal lines become one with "(3 times)" behind it. A failed run keeps its first and last 20 lines with "(12 lines left out)" between them, a good one its first 12.
 
-**How a line is cleaned.** Only such free text is searched: lines from processes, names read from the PC, and the package's own Go errors, which may hold paths. Everything else in the report is a number or a fixed word. In this order (*ran*, as Go code, on every example below):
+**How a line is cleaned.** Only such free text is searched: lines from processes, names read from the PC, and the package's own Go errors, which may hold paths. Everything else in the report is a number or a fixed word. It takes out what it recognises; that this is all there is, nobody can promise, and the sentence beside the download says so. In this order (*ran*, as Go code, on every example below):
 
 1. Valid UTF-8 stays as it is; in anything else every byte from 0x80 on becomes `?`. Control characters go, a tab becomes a space.
-2. ` @ ` with 8 to 16 hexadecimal digits after it, with or without `0x`, is removed: ffmpeg writes memory addresses this way, on Windows without `0x`.
-3. `0x` with 9 to 16 digits becomes `[address]`. Hexadecimal digits and dashes, 24 or more in a row, become `[number]`. 12 to 16 hexadecimal digits with a letter among them become `[address]`. Error codes of eight digits (`887a0005`) stay.
-4. Four numbers from 0 to 255 with dots between become `[address]`. Versions such as `9.18.13.697` and `32.0.15.6094` do not fit that and stay.
-5. A path (`X:\`, `X:/`, `\\name`, or `/x/…` not right after a letter, a digit, `:` or `/`) becomes `[path]`. It ends with the first file name that ends in `dll`, `exe`, `sys`, `mkv`, `mp4`, `ts` or `json`, and only that name is kept. Without one it ends at a quote, `<`, `>`, `|`, `*`, `?`, at `: ` or with the line, spaces included: rather too much than too little.
-6. **Private words:** each word of the account's name, of the name shown for it, of the name of its folder, of the PC's name, and of `Options.Private`. Only words of two letters or more, found anywhere in the text where no letter or digit stands right before or after them, without regard to capitals; also with a `?` for each letter outside ASCII, or for each byte of one. Not looked for are the report's own words: every word of any argument, the failure and telling words, and a list of words that name nobody (`everyday` in `clean.go`): user, users, home, temp, test, admin, guest, default, public, owner, windows, win, max, min, media, film; the makers' names and the words of their cards' names (geforce, rtx, laptop, desktop, graphics, …); and the small words of English (the, and, of, …), because a sign-in may be called "The Kids". `laptop` and `desktop` matter most: Windows itself calls a PC `LAPTOP-` or `DESKTOP-` and some letters, and "Laptop GPU" is part of the name of the very card this test is for. A line with a private word is **removed and counted** (`removed`). How many private words could not be looked for is counted too. Nothing else is emptied, ever.
-7. Cut at 300 characters.
+2. A web address (`https://…`, any other `word://…` but `file://…`, `www.…`) and a mail address become `[address]`.
+3. ` @ ` with 8 to 16 hexadecimal digits after it, with or without `0x`, is removed: ffmpeg writes memory addresses this way, on Windows without `0x`.
+4. `0x` with 9 to 16 digits becomes `[address]`. Hexadecimal digits and dashes, 24 or more in a row, become `[number]`. 12 to 16 hexadecimal digits with a letter among them become `[address]`. Error codes of eight digits (`887a0005`) stay.
+5. A path becomes `[path]`. It begins with a drive (`X:\`, `X:/`, also right after `file:`), with two strokes and a name (`\\name`, `//name`, `\\?\`), with one stroke, a folder and another stroke (`\Device\…`, `/x/…`, not right after a letter or a digit), with `Users\` or with `~name/`. It ends with the first name of a file that says something, and only that name is kept: one that ends in `dll`, `exe` or `sys`, or one of the test's own films and reports by its fixed name. The name of any other film goes with the rest. Without such a name it ends at a quote, `<`, `>`, `|`, `*`, `?`, at `: ` or with the line, spaces included: rather too much than too little.
+6. Network addresses of the newer kind (IPv6: what `net/netip` reads as one), numbers of network cards (six to eight pairs of hexadecimal digits with `:` or `-` between), and four numbers from 0 to 255 with dots between become `[address]`. Versions such as `9.18.13.697` and `32.0.15.6094` do not fit that and stay, and so do times.
+7. **Private words:** each word of the account's name, of the name shown for it, of the name of its folder, of the PC's name, and of `Options.Private`. Only words with two letters or more in them, found anywhere in the text where no letter or digit stands right before or after them, without regard to capitals; also with a `?` for each letter outside ASCII, or for each byte of one; and without their accents (`Lukasz` for Łukasz, `Tangeras` for Tangerås), which is how Windows hands a name to a program that asks for nothing better. Numbers are not looked for: a PC may be called `OMEN-15` or `RTX-3060`, a number names nobody, and the driver's words and the card's own name would go. Not looked for are the report's own words: every word of any argument, the failure and telling words, and a list of words that name nobody (`everyday` in `clean.go`): user, users, home, temp, test, admin, guest, default, public, owner, windows, win, max, min, media, film; the makers' names and the words of their cards' names (geforce, rtx, laptop, desktop, graphics, …); and the small words of English (the, and, of, …), because a sign-in may be called "The Kids". `laptop` and `desktop` matter most: Windows itself calls a PC `LAPTOP-` or `DESKTOP-` and some letters, and "Laptop GPU" is part of the name of the very card this test is for. A line with a private word is **removed and counted** (`removed`). How many private words could not be looked for is counted too. Nothing else is emptied, ever.
+8. Cut at 300 characters.
 
 | line | becomes |
 |---|---|
 | `Could not create directory C:\Users\MARIEN~1` | `Could not create directory [path]` |
 | `Cannot load C:\Program Files\Some Maker\nvapi64.dll while starting` | `Cannot load [path]nvapi64.dll while starting` |
+| `Error opening input file file:C:/Users/Someone Else/Holiday in Rome.mkv.` | `Error opening input file file:[path]` |
+| `connect to fe80::1c2b:3a4d:5e6f:7a8b%12 failed` | `connect to [address] failed` |
 | `[h264_nvenc @ 000001f2a3b4c5d6] Loaded Nvenc version 13.0` | `[h264_nvenc] Loaded Nvenc version 13.0` |
 | `hello Sam, resampling failed`, account Sam | removed, counted |
 | `resampling failed, max 8, user data ok, test 3`, accounts Sam, Max, User, Test | stays as it is |
-| `NVIDIA GeForce RTX 3060 Laptop GPU`, a PC called `LAPTOP-4F7K2Q` | stays as it is |
+| `NVIDIA GeForce RTX 3060 Laptop GPU`, a PC called `LAPTOP-4F7K2Q` or `RTX-3060` | stays as it is |
 
 Names read from the PC are printable ASCII, at most 80 characters, and cleaned too. A version or a date is digits, dots, dashes and slashes, or it is dropped.
 
@@ -520,16 +559,18 @@ Names read from the PC are printable ASCII, at most 80 characters, and cleaned t
 
 `hardware-report.json` in `Dir` is the newest; `hardware-report-1.json` to `-3.json` are the three before it, moved along when a test starts. The newest is written again as soon as a run has ended and once more when its checks are made, and also **before every run that opens hardware**, then with `inFlight` naming that run. So whatever crashes, the disk holds a report that says what was being tried.
 
+- **While a test runs, an empty file `hardware-report.running` lies beside its report,** and it is taken away when the test ends. It tells a test that went down from one that ended and could not write that any more: taking a file away needs no room, and writing a report does. Without it a disk that was full was taken for a PC that a card had brought down (*ran*: 28 times out of 28, on small disks made in memory).
 - Written as `hardware-report.new`, `Sync`, then put in place of the old one: `MoveFileEx` with replace and write-through on Windows, `os.Rename` elsewhere; tried again for up to 2 seconds when something holds the file open.
-- If the marker cannot be written, the run is not started and the test ends, `state` "could not write". If only a report after a run cannot be written, nothing is lost: the next one holds everything too.
-- At most 512 KB: if it is larger, the `said` of runs that ended well goes first.
+- If the marker cannot be written, the run is not started and the test ends, `state` "could not write". The same when there is no room for a film or for what was converted. If a report after a run cannot be written, the disk has the one before, without that run. The next one holds everything again, if there is one that can be written; the last report of a test has none after it, and then the disk says "could not write" as well, by the file above.
+- At most 512 KB: if it is larger, the `said` of runs that ended well goes first, then the middle of what the others said, then the small pictures, the last of them first.
+- **The newest report of a test that went to its end is never pushed out by tests that were cut short.** Four films started at the wrong moment would otherwise leave nothing that says what the card can do. ("To its end" is `finished` or `out of time`.) It takes the last of the four places then, and `LastWhole` returns it.
 
-`Recover` runs at every start of the program. If the newest report still says `running`, the program or the PC went down in the middle: `state` becomes `went down`. With an `inFlight` run, that run becomes the last entry of `runs` (`ended`: `went down`), and its vendor counts as not trustworthy until the owner presses the button again. Without one, nobody is blamed.
+`Recover` runs at every start of the program. If the newest report still says `running` and the empty file is there, the program or the PC went down in the middle: `state` becomes `went down`. (Without that file it becomes "could not write", and nobody is blamed.) With an `inFlight` run, that run becomes the last entry of `runs` (`ended`: `went down`), and its vendor counts as not trustworthy until the owner presses the button again. Without one, nobody is blamed.
 
 ```json
-{ "version": 1, "app": "", "state": "running|finished|cancelled|out of time|could not write|went down",
+{ "version": 1, "app": "", "state": "running|finished|cancelled|out of time|could not write|could not start|went down",
   "cause": "film|owner|closing", "started": "2026-12-23T18:02:00Z", "tookMs": 0, "sinceLastTestSec": 0,
-  "inFlight": { "id": "nvidia-full/hdr/whole", "vendor": "nvidia", "args": [], "started": "" },
+  "inFlight": { "id": "nvidia-full/hdr/whole", "vendor": "nvidia", "args": [], "started": "" }, "slept": false,
   "pc": { "system": "windows", "build": 0, "processor": "", "cores": 0, "memoryMB": 0, "service": false, "remoteDesktop": false,
     "powerAtStart": { "source": "mains|battery|unknown", "percent": 0, "saver": false, "mode": "" }, "powerAtEnd": {},
     "adapters": [ { "vendor": "", "name": "", "driver": "", "publicDriver": "", "driverDate": "", "problem": 0, "works": true } ] },
@@ -537,15 +578,18 @@ Names read from the PC are printable ASCII, at most 80 characters, and cleaned t
     "busyPercent": 0, "state": "P0", "celsius": 0 } ],
   "converter": { "ffmpeg": "", "ffprobe": "", "hwaccels": [], "devices": [], "encoders": [], "filters": [] },
   "films": [ { "id": "sdr", "made": true, "asExpected": true, "tookMs": 0, "bytes": 0, "ended": "", "class": "", "said": [], "removed": 0 } ],
-  "runs": [ { "id": "nvidia-full/hdr/jump", "args": [], "started": "", "tookMs": 0, "ended": "ok", "exit": 0, "slept": false, "class": "",
+  "runs": [ { "id": "nvidia-full/hdr/jump", "args": [], "started": "", "startMs": 0, "tookMs": 0, "ended": "ok", "exit": 0, "slept": false, "class": "",
     "said": [], "removed": 0, "firstOutputMs": 0, "firstChunkMs": 0, "bytes": 0, "frames": 0, "unread": "",
     "keysMs": [], "missingMs": [], "extraMs": [], "leadOk": true, "orderOk": true, "timesSame": true, "firstDifferenceMs": 0,
-    "headerBytes": 0, "header": "the first 16 digits of its SHA-256", "averageKbit": 0, "highestKbit": 0,
+    "headerBytes": 0, "header": "the first 16 digits of its SHA-256",
+    "marks": { "profile": "High", "level": 40, "reordered": 0, "file": { "format": "yuv420p", "width": 1920, "height": 1080, "shape": "1:1",
+      "range": "tv", "space": "bt709", "transfer": "bt709", "primaries": "bt709" }, "frame": {} }, "averageKbit": 0, "highestKbit": 0,
     "speed": 0, "speedFirst4s": 0, "speedLast4s": 0, "firstFrameMs": 0 } ],
   "comparisons": [ { "id": "nvidia-full/hdr/jump:picture", "with": "software/hdr/whole", "frames": 0, "wanted": 0,
     "average": 0, "lowest": 0, "lowestFrame": 0, "y": 0, "u": 0, "v": 0, "ended": "ok", "class": "", "said": [], "removed": 0 } ],
   "decoding": { "nvidia": [ { "sample": "h264-10", "onCard": false, "frames": 0, "average": 0, "class": "" } ], "intel": [] },
-  "notTried": [ { "id": "", "why": "" } ], "notKnown": [ "card-asleep-before-first-start" ], "privateWordsNotSearchable": 0 }
+  "notTried": [ { "id": "", "why": "" } ], "notKnown": [ "card-asleep-before-first-start" ], "privateWordsNotSearchable": 0,
+  "stills": [ { "of": "nvidia-full/hdr", "run": "nvidia-full/hdr/jump", "atMs": 0, "like": 0, "jpeg": "" } ] }
 ```
 
 What is not plain from the names:
@@ -555,7 +599,10 @@ What is not plain from the names:
 - `unread` says how ffprobe ended when it could not list what a run made. `leadOk`: a jump began with a key frame a little before its chunk. `lowestFrame`: which of the compared frames was the worst, counted from 0.
 - Comparisons are called `<run>:picture`, `<run>:join`, `<run>:source`. One that was cancelled is not entered.
 - `percent` is left out when there is no battery.
-- A whole report is about 90 KB (*ran*, pretended).
+- `startMs` is how long the system took over starting a run, which is part of `tookMs`: a virus scanner shows there.
+- `marks` is what a converted film says of itself, in the file and in its first frame; `level` 40 is 4.0; `reordered` is how many frames a device may have to wait for, which ffprobe guesses when the film does not say, so it is only noted.
+- `like` is how close the two halves of a small picture are, in dB. `jpeg` is the picture itself, in the letters JSON uses for such things.
+- A whole report is about 120 KB (*ran*, pretended), and some 15 KB more for each small picture.
 
 Encoders and filters are kept only when their name contains `264`, `265`, `nvenc`, `qsv`, `amf`, `cuda`, `d3d11`, `scale`, `tonemap`, `hwmap`, `hwdownload`, `vpp`, `bwdif`, `subtitles`, `overlay`. Fields that do not apply are left out. The names at the top level are held to a list by a test: whoever adds one has to look at the sentence beside the download (section 4), which says what the file holds.
 
@@ -585,26 +632,41 @@ type Vendor struct {
 type Speeds struct{ Ordinary, HDR *float64 } // times playing speed, rounded as below; nil when not measured
 ```
 
-- **For each path and film** (`sdr`, `hdr`): passed, or why not, from: `reference` (the processor's own runs did not pass their checks), `ran`, `keys`, `order`, `times`, `header`, `join`, `picture-wrong`, `picture-needs-a-look`, `rate`, `speed`, `not-faster`, `not-tried`. `nvidia-encode` and `intel-encode` have no picture runs of their own on `hdr`: there they pass with their `sdr` checks and their `hdr` speed. The last run of a name counts. When `reference` stands against a path, nothing is said about its times, pictures and join, because there is nothing to hold them against. `ran` also means that ffprobe could not read what came out, and `picture-needs-a-look` also that a comparison ran into its limit. `speed` counts `/long` too.
+- **For each path and film** (`sdr`, `hdr`): passed, or why not, from: `reference` (the processor's own runs did not pass their checks), `ran`, `keys`, `order`, `times`, `header`, `marks`, `join`, `picture-wrong`, `picture-needs-a-look`, `rate`, `level`, `first-chunk`, `speed`, `not-faster`, `not-tried`. `nvidia-encode` and `intel-encode` have no picture runs of their own on `hdr`: there they pass with their `sdr` checks and their `hdr` speed. The last run of a name counts. When `reference` stands against a path, nothing is said about its times, pictures and join, because there is nothing to hold them against. `ran` also means that ffprobe could not read what came out, and `picture-needs-a-look` also that a comparison never came to its end, or that something is not said of the picture (3.7). `not-tried` also stands for a run that the system did not start and for a film that could not be kept or not be listed in time: that is not the card's doing. `speed` and `keys` count `/long` too.
 - **For each vendor one word**, the first of these that is true:
-  1. `test-at-fault`: a run that decides (an opening, or `whole`, `jump`, `again`, `speed`, `long` on `sdr` or `hdr`) of one of its own paths or of the processor's was `our-words`; or the film `sdr` could not be made; or the processor's own `sdr` ran and did not pass its checks. (Only its own paths: Intel's words for Windows have never been tried, and a slip in them says nothing about NVIDIA.)
+  1. `test-at-fault`: a run that decides (an opening, or `whole`, `jump`, `again`, `speed`, `long` on `sdr` or `hdr`) of one of its own paths or of the processor's was `our-words`; or the film `sdr` could not be made; or the processor's own `sdr` ran and did not pass its checks. (Only its own paths: Intel's words for Windows have never been tried, and a slip in them says nothing about NVIDIA. And not when the disk was full or nothing could be started: that is said of the whole test, below.)
   2. `stuck`; `went-down`.
   3. `not-tried`: its encoder is not in the converter's list, or this is Intel and not Windows. `nothing-yet`: the test ended before its opening.
-  4. `did-not-answer`: the opening ended as `bad-state` or at a limit, or the vendor was given up later (3.5).
-  5. The opening (`open-500` if there was one) did not end well for another reason, by its class: `driver-too-old` (with the versions found and needed); `busy`; `no-driver` → `card-without-driver` if Windows lists an adapter of that vendor, otherwise `no-card`; `no-card`; `did-not-open` → `card-without-driver` if its adapter has no working driver, `no-card` if there is none, otherwise `failed`; anything else → `failed`.
+  4. `did-not-answer`: the opening ended as `bad-state` or at a limit, or the vendor was given up later (3.5). `busy` if it was given up because it had no room.
+  5. The opening (`open-500` if there was one) did not end well for another reason, by its class: `driver-too-old` (with the versions found and needed); `busy`; `no-driver` → `card-without-driver` if Windows lists an adapter of that vendor, otherwise `no-card`; `no-card`; `did-not-open` → `card-without-driver` if its adapter has no working driver, `no-card` if there is none, otherwise `failed`; anything else → `failed`. If Windows did not say which adapters there are, `none-found` stands in the place of `no-card`: nobody knows then whether there is one.
   6. `not-finished`: the checks that decide (steps 2 to 6, for Intel step 8) did not all run, because the test ended early.
-  7. What its paths did with `sdr`, the best of them: passed → `passed` if one of them passed `hdr` too, otherwise `passed-ordinary`; only `picture-needs-a-look` or `rate` against it → `needs-a-look`; those and `speed` or `not-faster` → `not-faster`; anything else → `wrong-results`. But "the films did not come out right" is only said of films that came out: if every one of the runs that decide it was turned away as `busy`, the word is `busy`; if every one ended at a limit or as `bad-state`, `did-not-answer`; and if none could be tried, `failed`.
-- **The speeds to quote**, for each film, of the processor and of each vendor's first path in the order of 1.1 that passed (or, when none did, the first whose speed was measured): the lowest measured, from 3 up as a whole number rounded down, below that rounded down to the half.
-- **Notes,** in this order: `battery` (at the start or the end), `slept`, `busy` (30 % or more in the first `nvidia-smi`), and how a test ended that did not end by itself: `out-of-time`, `could-not-write`, `stopped`, `film-started`, `closed`.
+  7. What its paths did, the best of them with each film by itself. A path *passed* with nothing against it; *needs a look* with only `picture-needs-a-look`, `rate`, `level` or `first-chunk`; is *too slow* with `speed` beside these; *no gain* with `not-faster` too; *untried* when it could not be tried for a reason that is not the card's (no such film, nothing of the processor's to hold it against, a part missing in the converter); and *bad* with anything else. "Works" below means passed, too slow or no gain.
+
+     | with `sdr` | with `hdr` | word |
+     |---|---|---|
+     | passed | passed | `passed` |
+     | passed | needs a look | `hdr-needs-a-look` |
+     | needs a look | anything | `needs-a-look` |
+     | too slow, no gain | needs a look | `needs-a-look` |
+     | too slow, no gain | passed | `passed-hdr` |
+     | works | untried, on any of its paths | `hdr-untried` |
+     | passed | anything else | `passed-ordinary` |
+     | works | one of the two is too slow | `not-fast-enough` |
+     | works | anything else | `not-faster` |
+
+     The first row that fits counts. HDR is asked for by itself because it is the heavier work, and where a strong processor needs help first.
+  8. None of its paths works with `sdr`. `wrong-results` is only said when a film came out, could be read, and was wrong (`keys`, `order`, `times`, `header`, `marks`, `join`, `picture-wrong`). Otherwise it is said why none came out: `test-at-fault` when a run could not be started or its film not be kept; `did-not-answer` when any ended at a limit or as `bad-state`; `failed` for another reason; `busy` when that was all; and `test-at-fault` too when nothing went wrong with the card and still there is nothing to judge it by.
+- **The speeds to quote**, for each film, of the processor and of each vendor's path that came to the most with it (in the order of rule 7; of two that came to the same, the first in the order of 1.1): the lowest measured, from 3 up as a whole number rounded down, below that rounded down to the half.
+- **Notes,** in this order: `battery` (at the start or the end), `slept`, `busy` (30 % or more in the first `nvidia-smi`); then what went wrong beside the runs a path is judged by, which would otherwise stand in the report and nowhere else: `two-at-once` (the pair), `phone-hdr` (`hlg`), `far-jump` (`far` or `gaps`); and how a test ended that did not end by itself: `out-of-time`, `could-not-write`, `could-not-start`, `stopped`, `film-started`, `closed`.
 
 ### 3.13 Tests that need no graphics card
 
-They run on every system (number 10 only on Windows). In most, the test's own binary stands in for the converter.
+They run on every system (number 10 only on Windows, and the small disk of 6 only on Linux). In most, the test's own binary stands in for the converter.
 
-1. **Words.** Every command (111) against a list, letter for letter: `testdata/commands.txt`. The list was held to a second set, written from this document without looking at the package. No argument holds a path, a backslash or a drive letter.
+1. **Words.** Every command (123) against a list, letter for letter: `testdata/commands.txt`. The list, as it was first, was held to a second set, written from this document without looking at the package. No argument holds a path, a backslash or a drive letter.
 2. **The pin.** The stand-in writes down what it is asked for: `hls.New`, `Open` with the grid and the conversion that `hls.Lattice` makes of the constants of 3.3, `Segment` for the chunk of the jump. All words must equal `software/<film>/jump`, except those that say how a run is paced and followed (1.2); for `sdr`, `gaps` and `hdr`. (*ran*: on `prog/picture` at `8981f24` all three are equal, and on `prog/converter` at `3e722e6` the two it has. Where that branch has not landed, `sdr` and `gaps` are held to the older words, by leaving out the steps the program did not have, and `hdr` is passed over. This ends by itself when it lands.)
 3. **A stand-in that pretends.** It answers every command of the test with the right bytes, but with numbers for pictures, and can be told to fail, hang, crawl, refuse to end or talk too much at any run. So the order, the second chances, trouble, `nvidia-smi`, the budget, the three ways of cancelling and the file are tested in seconds, and every class of 3.8 comes from the words that belong to it.
-4. **The twin.** It takes a card's command, puts the processor's words in the place of the card's by the table of 1.3 read backwards (keeping `-bf`, `-g` and the ceiling), and runs the real converter. So the whole judging runs on real bytes. The films are very small for it, 160x90 (`hdr` 320x180 before it is converted). Nothing else about them changes. Every path has to pass every check. Then it makes twelve mistakes, one after the other. The checks named here have to notice each, and all others have to stay quiet; the speed is measured only for the mistake that is about it (*ran*; dB, average / worst frame):
+4. **The twin.** It takes a card's command, puts the processor's words in the place of the card's by the table of 1.3 read backwards (keeping `-bf`, `-g` and the ceiling, if there is one), and runs the real converter. So the whole judging runs on real bytes. The films are very small for it, 160x90 (`hdr` 320x180 before it is converted). Nothing else about them changes. Every path has to pass every check. Then it makes eighteen mistakes, one after the other. The checks named here have to notice each, and all others have to stay quiet; the speed is measured only for the mistake that is about it (*ran*; dB, average of the mix / worst frame; on so few dots another way of storing the same picture already falls below 33, so there the picture check may ask for a look too):
 
    | the mistake | noticed by |
    |---|---|
@@ -615,21 +677,29 @@ They run on every system (number 10 only on Windows). In most, the test's own bi
    | a clock of its own, 21 ms off | `keys`, `times`, `picture` |
    | the picture one frame late, every time and key frame right | only `picture` (22.7 / 5.9) and `join` |
    | the two colours changed over | `picture` (12.9), `join` |
-   | another size after a jump | `header`, `picture`, `join` |
+   | another size after a jump | `header`, `marks`, `picture`, `join` |
    | far too many bits | `rate` |
    | far too slow | `speed`; `not-faster` may say so too |
    | the wide colours of HDR left as they are | `picture-needs-a-look` (27.5 / 26.7); `join` is close to its limit and may say so too |
    | HDR not made normal | `picture` (19.5 / 19.1), `join` |
+   | HDR made normal with colours a tenth too pale | `picture-needs-a-look`, by the two halves of the colour alone (32.4 and 31.0; the mix says 35.2 and would let it pass); and the small picture shows the paler colours |
+   | the picture right, but it calls itself HDR | `marks` |
+   | the picture right, but it says nothing of its colours | `picture-needs-a-look` |
+   | the picture right, but its dots are said not to be square | `marks` |
+   | the picture right, but of a level that phones refuse | `level` |
+   | ten bits for a dot where eight will do | `marks` |
+
+   (With the four that are only about what a film says of itself, the pictures have to come out as the same: 60 dB and more.)
 
 5. **`Judge`** as tables. Reports from the owner's PC join them later, with the owner's leave.
-6. **The file.** Written after every run; with the marker before every run that opens hardware; the test process killed in the middle of one and `Recover` called; the name that cannot be written; four reports kept; the 512 KB.
-7. **Processes:** a real one for every way a run can end, among them one that cannot be killed, and one that ends while another program still has hold of its output.
-8. **Cleaning:** the examples of 3.10, the accounts Max, Sam, User and Test, planted names and paths, and the ordinary words that must stay.
+6. **The file.** Written after every run; with the marker before every run that opens hardware; the test process killed in the middle of one and `Recover` called; the name that cannot be written; four reports kept, the last complete one among them; the 512 KB. A disk that fills up, at seven places of the test: a real one, made in memory, which takes an administrator (elsewhere it is passed over).
+7. **Processes:** a real one for every way a run can end, among them one that cannot be killed, one that ends while another program still has hold of its output, and one that the system takes for ever to start. **And what can go wrong on a PC around a test:** the converter or the work folder taken away, for good and for a moment; the PC asleep while films are made, listed, compared; a film that is not done in time; a card that is busy for a moment; a converter that takes long to answer; too little room. The question is always the same: that the report says what it was, and nothing is said against a card.
+8. **Cleaning:** the examples of 3.10, the accounts Max, Sam, User and Test, PCs with numbers in their names, planted names, paths and addresses, and the ordinary words that must stay.
 9. **The real converter without a card,** with the small films: the processor's runs pass, NVIDIA's opening ends as `no-driver`, on Windows Intel's as `no-card`, `no-driver` or `did-not-open`. With an ffmpeg that lacks `tonemapx` the HDR steps are "not in this converter", and nothing fails (*ran* with 6.1.1).
-10. **What Windows says** (`TestWhatWindowsSays`): the reads of 3.9 on GitHub's machine. It fails only when a read does not work at all, never because of what it says.
+10. **What Windows says** (`TestWhatWindowsSays`): the reads of 3.9 on GitHub's machine. It fails only when a read does not work at all, never because of what it says. And how Windows runs what it is given (`TestHowWindowsRunsIt`): that a quiet process gets the lower priority, and that Windows takes the wish of `full-speed`.
 11. **By hand:** `LM_LIVE_HARDWARE=/some/folder go test ./internal/hwprobe -run TestLive -v -timeout 30m` runs the whole test at full size on the PC it is on and leaves the report in that folder. Here, with four busy processors and no card, it took 114 seconds and ended as it should (*ran*).
 
-What 9 and 10 log is the first sight of the Windows words, and Go shows what a passing test logs only when told to. So GitHub's Windows job needs a step `go test -v -run 'TestWhatWindowsSays|TestTheRealConverter' ./internal/hwprobe`. If 9 fails there, its log shows Windows' real words, and they belong into 3.8.
+What 9 and 10 log is the first sight of the Windows words, and Go shows what a passing test logs only when told to. So GitHub's Windows job needs a step `go test -v -run 'TestWhatWindowsSays|TestHowWindowsRunsIt|TestTheRealConverter' ./internal/hwprobe`. If 9 fails there, its log shows Windows' real words, and they belong into 3.8.
 
 ### 3.14 What building it changed
 
@@ -644,8 +714,41 @@ What 9 and 10 log is the first sight of the Windows words, and Go shows what a p
 | `wrong-results` for anything else | only when films came out. Of a card that was busy or silent the sentence "the test films did not come out right" would not be true |
 | `nvidia-smi` that fails leaves nothing | it is entered as a run. Where there is no such program, nothing is started in its place |
 | words of the PC's name are looked for in the report | not `laptop` and `desktop`, which stand in the names Windows gives, and in "GeForce RTX … Laptop GPU": the line with the card's name would have been removed on most laptops |
-| films left behind are removed when the next test starts | also at every start of the program (`Sweep`), or a crash would leave up to 200 MB lying there |
+| films left behind are removed when the next test starts | also at every start of the program (`Sweep`), or a crash would leave up to 140 MB lying there |
 | | one test at a time (`ErrRunning`); a look at the PC that does not come back is given up after ten seconds; lists of the converter that cannot be read do not end the test; fields `leadOk`, `unread`, `lowestFrame`, `removed` (3.11) |
+
+### 3.15 What two checks changed
+
+Two people who had not built it went through the package and this document, each alone, with stand-ins and small programs of their own. Each of these was seen to happen before it was repaired, and each has a test that fails without the repair.
+
+| what was wrong | now |
+|---|---|
+| nobody looked at what a converted film says of itself: one that called itself HDR passed every check | `marks` and `level` (3.7) |
+| colours were judged in the mix with the brightness, and pale ones passed | the worst of the three parts counts, and 33 dB in the place of 30 |
+| "a person has to look at the result", and nothing in the report to look at | small pictures of both sides (3.4) |
+| a card that was never tried with HDR, because that film was not made in time, "passed for ordinary films" | `hdr-untried`; and what is not done in time gets a second turn (3.6) |
+| a comparison that never ran, or was not done in time, made a picture "wrong" | it needs a look |
+| "the films did not come out right" was said when none came out at all: the converter locked away in the middle, or no room for a second film | `could not start`; rule 8 of 3.12 |
+| "not faster than the processor" was said of a card that is faster but not by enough, and of one that is a gain with HDR only | `not-fast-enough`, `passed-hdr` |
+| a full disk was taken for a PC that a card had brought down | the empty file beside the report (3.11), `disk-full` (3.8), and room is asked for first (3.2) |
+| the same when the program was closed and did not wait for the test | what the server has to do: 3.2 and 5.6 |
+| a PC that slept while a film was made, listed or compared blamed the test or the card | noticed around everything that is started (3.6) |
+| starting a program had no limit | 90 seconds (3.6) |
+| the runs about quality all came out at the ceiling and said nothing about quality | they have none (3.5) |
+| whether Windows keeps ffmpeg on the slow cores could not be seen from the report | `software/sdr/full-speed` |
+| key frames a card adds after a while were seen and dropped | judged (3.7) |
+| nothing pointed at a first piece that took 19 seconds, at a second film that was turned away, at HLG that came out wrong | `first-chunk`, and the notes of 3.12 |
+| a transport stream was tried on the path that never gets one | `far` for `nvidia-full`, `gaps` for `nvidia-encode` |
+| the path that will be used most was measured last | first (3.5) |
+| the limit for the bits left the processor's own jump 5 % | 1.4 times the ceiling after a jump |
+| a card that was busy for a moment when it was asked again counted as dead | asked once more; `busy` |
+| a converter that took more than ten seconds to say its version counted as missing | a minute, and `ErrSilent` |
+| four tests that were cut short pushed the only complete report out | it stays (3.11) |
+| "No NVIDIA graphics card was found" also where Windows had not said which cards there are | `none-found` |
+| a PC called `OMEN-15` or `RTX-3060` lost the driver's lines with that number and the card's name | numbers are not looked for (3.10) |
+| some ways of writing paths, addresses and names got through | 3.10, and the sentence beside the download promises less (4) |
+| several of NVIDIA's words for "busy" and "refused" were not known | 3.8 |
+| *(found on the way)* ffmpeg changed the colours of one side of a comparison when the two said different things of themselves, so a right picture came out at 27 dB | both are told the same first (3.4) |
 
 ## 4. What the owner reads
 
@@ -662,6 +765,8 @@ The page turns the fixed words of 3.5, 3.11 and 3.12 into these sentences. Numbe
 | on battery (the button still works) | This PC is running on battery. Please plug it in first: on battery the graphics card may be held back, and the figures would be too low. |
 | someone watched in the last five minutes | Someone watched a film in the last five minutes, and the test would slow their film down. Try again a little later. |
 | pressed twice | The test is already running. |
+| too little room (`ErrNoRoom`) | There is not enough room on the disk for the test. It needs 500 MB for its own short films, which it deletes again at the end. Make some room, then press the button again. |
+| the converter does not answer (`ErrSilent`) | The converter that comes with this program did not answer. A virus scanner may be looking at it for the first time. Try once more in a few minutes. |
 | step 1, when the number of steps is not known yet | Looking for a graphics card |
 | after that | Step 3 of 9: Converting an ordinary test film with the NVIDIA graphics card |
 | button | Stop the test |
@@ -678,22 +783,30 @@ The names of the steps, in the order of 3.5: Looking for a graphics card. Conver
 | out of time | The test took longer than it should, so it ended before it was done. What it had found until then is kept. Close other programs and run it again for the whole result. |
 | the program or the PC went down | The program or the PC stopped in the middle of the last test, while the NVIDIA graphics card was being tried. The card will not be tried again until you press the button. If you run the test again, save your other work first. *(Or: … while the Intel graphics were being tried. They will not be tried again until …)* |
 | the same, with nothing on a card at that moment | The program or the PC stopped in the middle of the last test. What it had found until then is kept. |
-| the report cannot be written | The test could not go on, because its results could not be saved. The disk may be full. |
+| the disk is full (`could not write`) | The test could not go on, because nothing more could be saved on the disk. It may be full. Make some room and run the test again. |
+| the converter cannot be started any more (`could not start`) | The test could not go on, because Windows would not start the converter that comes with this program any more. A virus scanner may have locked it away. What the test had found until then is kept. Look at what your virus scanner says, then run the test again. |
 | no converter | The converter that comes with this program could not be found, so nothing could be tested. Installing the program again should fix this. |
 
-**What it found.** In this order: NVIDIA, the processor, Intel, AMD, and always the last sentence. What was not measured is left out. Speeds are said in one way: "about 14 times playing speed"; for 1 "about playing speed", for 0.5 "about half playing speed", for 0 "less than half playing speed".
+When the newest test was cut short and `LastWhole` gives an older one, the page says underneath: "The last complete test was on 13 November at 19:02. It found:" and then what that report comes to.
+
+**What it found.** In this order: NVIDIA, the processor, Intel, AMD, and always the last sentence. What was not measured is left out. Speeds are said in one way: "about 14 times playing speed"; for 2.5 and 1.5 "about two and a half times" and "about one and a half times playing speed", for 1 "about playing speed", for 0.5 "about half playing speed", for 0 "less than half playing speed".
 
 | NVIDIA's word | sentence |
 |---|---|
 | `passed` | Your NVIDIA graphics card passed this test. It converts ordinary films at about 14 times playing speed, and 4K films in HDR (films with extra-bright colours, made for newer TVs) at about 6 times. |
 | `passed-ordinary` | Your NVIDIA graphics card passed this test for ordinary films: it converts them at about 14 times playing speed. It did not pass with 4K films in HDR (films with extra-bright colours, made for newer TVs). Please send the test results, so that this can be looked at. |
+| `hdr-needs-a-look` | Your NVIDIA graphics card passed this test for ordinary films: it converts them at about 14 times playing speed. With 4K films in HDR (films with extra-bright colours, made for newer TVs) a person has to look at the result first. Please send the test results. |
+| `hdr-untried` | Your NVIDIA graphics card works with ordinary films: it converts them at about 14 times playing speed. With 4K films in HDR (films with extra-bright colours, made for newer TVs) it could not be tested this time, because the films it is compared with could not be made. Close other programs and run the test again. |
+| `passed-hdr` | Your NVIDIA graphics card passed this test for 4K films in HDR (films with extra-bright colours, made for newer TVs): it converts them at about 5 times playing speed. With ordinary films it works as well, but there it is not enough of a gain to be used. |
 | `needs-a-look` | Your NVIDIA graphics card converts films, but a person has to look at the result before it can be used. Please send the test results. |
 | `wrong-results` | Your NVIDIA graphics card started, but the test films did not come out right. A newer driver may help. (The driver is the software that lets Windows use the card.) Please send the test results, so that this can be looked at. |
-| `not-faster` | Your NVIDIA graphics card works, but on this PC it is not fast enough to be worth using: it converts ordinary films at about 4 times playing speed, the processor at about 5 times. |
+| `not-fast-enough` | Your NVIDIA graphics card works, but it is not fast enough to rely on: it converts ordinary films at about two and a half times playing speed, and 4K films in HDR (films with extra-bright colours, made for newer TVs) at about one and a half times. This program wants 3 times for the first and about two and a half times for the second, because the PC has other things to do as well. |
+| `not-faster` | Your NVIDIA graphics card works, but on this PC it is no gain: the processor converts films as fast or faster. |
 | `driver-too-old` | The driver of your NVIDIA graphics card is too old for this program. (The driver is the software that lets Windows use the card.) Yours is version 472.12; version 522.25 or newer is needed. Download the newest one from nvidia.com/drivers, install it, restart the PC, and run this test again. *(Without the numbers when they are not known.)* |
 | `card-without-driver` | This PC has an NVIDIA graphics card, but its driver is missing or incomplete. (The driver is the software that lets Windows use the card.) Download it from nvidia.com/drivers, install it, restart the PC, and run this test again. |
 | `no-card`, and Windows lists one | Windows shows an NVIDIA graphics card in this PC, but programs cannot use it at the moment. Restart the PC and run this test again. If this is a laptop, plug it in, and look in its own settings whether the card is switched off to save the battery. |
 | `no-card`, and Windows lists none | No NVIDIA graphics card was found in this PC. If it has one, the card may be switched off: some laptops do that to save the battery. Switch it on in the laptop's own settings, restart the PC, and run this test again. |
+| `none-found` (Windows did not say which cards there are) | No NVIDIA graphics card could be used in this PC. If it has one, install its driver (the software that lets Windows use the card) from nvidia.com/drivers, restart the PC, and run this test again. |
 | `busy` | Your NVIDIA graphics card had no room for the test, because another program is using it, a game perhaps. Close it and run this test again. |
 | `did-not-answer` | Your NVIDIA graphics card did not answer, or stopped answering in the middle of the test. Restart the PC and run this test again. If that does not help, please send the test results. |
 | `stuck` | A part of the test with your NVIDIA graphics card could not be ended. Restart the PC before you run this test again. |
@@ -707,13 +820,24 @@ The names of the steps, in the order of 3.5: Looking for a graphics card. Conver
 |---|---|
 | the processor | The processor alone converts ordinary films at about 5 times playing speed, and 4K films in HDR at about 2 times. |
 | the processor, slower than a play needs (3.7) | … and 4K films in HDR at about playing speed, which is too slow to watch one at its best while it is being converted. |
-| Intel `passed`; NVIDIA `passed` or `passed-ordinary` | The Intel graphics in this PC passed as well: ordinary films at about 9 times playing speed, 4K films in HDR at about 3 times. They would be used when the NVIDIA graphics card cannot be. |
+| Intel `passed`; NVIDIA `passed`, `passed-ordinary`, `passed-hdr` or `hdr-needs-a-look` | The Intel graphics in this PC passed as well: ordinary films at about 9 times playing speed, 4K films in HDR at about 3 times. They would be used when the NVIDIA graphics card cannot be. |
 | Intel `passed`, NVIDIA not | The Intel graphics in this PC passed this test: ordinary films at about 9 times playing speed, 4K films in HDR at about 3 times. |
 | Intel `passed-ordinary` | The Intel graphics in this PC passed this test for ordinary films, at about 9 times playing speed, but not for 4K films in HDR. |
+| Intel `hdr-untried` | The Intel graphics in this PC work with ordinary films, at about 9 times playing speed. With 4K films in HDR they could not be tested this time. |
+| Intel `passed-hdr` | The Intel graphics in this PC passed this test for 4K films in HDR, at about 3 times playing speed. With ordinary films they are not enough of a gain to be used. |
+| Intel `needs-a-look`, `hdr-needs-a-look` | The Intel graphics in this PC convert films, but a person has to look at the result first. Please send the test results. |
+| Intel `not-fast-enough` | The Intel graphics in this PC work, but they are not fast enough to rely on. |
+| Intel `not-faster` | The Intel graphics in this PC work, but they are no gain: the processor converts films as fast or faster. |
 | Intel `stuck` | A part of the test with the Intel graphics could not be ended. Restart the PC before you run this test again. |
 | Intel `not-tried`, `nothing-yet`, `not-finished`, `went-down` | *(nothing)* |
-| Intel, any other word, and Windows lists no Intel adapter | *(nothing)* |
-| Intel, any other word, and Windows lists one | The Intel graphics in this PC did not pass this test. *(When NVIDIA's card passed, also:)* That does no harm: they are only the second choice. |
+| Intel, any word below, and Windows lists no Intel graphics | *(nothing)* |
+| Intel `test-at-fault` | Something went wrong in the test itself, so it says nothing about the Intel graphics in this PC. Please send the test results. |
+| Intel `busy` | The Intel graphics in this PC had no room for the test, because another program is using them. |
+| Intel `did-not-answer` | The Intel graphics in this PC did not answer, or stopped answering in the middle of the test. |
+| Intel `card-without-driver` | The Intel graphics in this PC could not be tested, because their driver is missing or incomplete. (The driver is the software that lets Windows use them.) |
+| Intel `no-card`, `none-found` | Windows shows Intel graphics in this PC, but programs cannot use them at the moment. |
+| Intel `wrong-results`, `failed` | The Intel graphics in this PC did not pass this test. |
+| under any of the last six, when NVIDIA's card passed | That does no harm: they are only the second choice. |
 | an AMD adapter is listed | This PC has AMD graphics. This version of the program cannot test them yet. |
 | always, at the end | Nothing has been switched on: the processor still does all the converting. |
 
@@ -724,9 +848,13 @@ The names of the steps, in the order of 3.5: Looking for a graphics card. Conver
 | `battery` | The PC was running on battery during the test, so the figures may be too low. Plug it in and run the test again for the real ones. |
 | `busy` | The graphics card was already busy with something else, so the figures may be too low. |
 | `slept` | The PC went to sleep during the test, so some figures may be missing. |
+| `two-at-once` | Converting two films at the same time did not work with the NVIDIA graphics card. One at a time is not affected. |
+| `phone-hdr` | With films in the kind of HDR that phones and television use, something was not right with what the NVIDIA graphics card made. Please send the test results. |
+| `far-jump` | When a film was started far from its beginning, something was not right with what the NVIDIA graphics card made. Please send the test results. |
+| the three above | *(only where NVIDIA's word begins with `passed` or `hdr-`; otherwise its own sentence says enough)* |
 | date | Last tested on 13 November at 19:02. |
 
-**The download.** Button: "Download the test results" (one file, `graphics-card-test.json`: the last four reports, newest first). Beside it: "Please send this file to whoever looks after the program for you. It holds: when the test ran and how it went; the versions of this program, its converter, Windows and the graphics drivers; what the converter can do; which processor and graphics card this PC has, and how much memory; whether it was plugged in, its power setting, how this program was started, and whether the PC was being used from another one; what the test measured; and what the converter and the drivers said meanwhile. It holds nothing about your films, no names of people or of this PC, and no addresses."
+**The download.** Button: "Download the test results" (one file, `graphics-card-test.json`: the last four reports, newest first). Beside it: "Please send this file to whoever looks after the program for you. It holds: when the test ran and how it went; the versions of this program, its converter, Windows and the graphics drivers; what the converter can do; which processor and graphics card this PC has, and how much memory; whether it was plugged in, its power setting, how this program was started, and whether the PC was being used from another one; what the test measured; what the converter and the drivers said meanwhile; and, where something needs a look, small pictures out of the test's own films. It holds nothing about your films. Names of people and of this PC, and addresses, are taken out as far as the program recognises them."
 
 The support file may hold the same file. Then its own README says so, because the support file does hold titles of films.
 
@@ -796,8 +924,11 @@ The film goes on with the processor every time. **It is a new plan**, for the pr
 
 ### 5.6 The order of building (replaces slice 7)
 
-- **S1** `internal/hwprobe` (section 3). **Built.** It carries the processor's newer picture words already; the pin holds it to the program's own as soon as the branch `prog/picture` has landed.
+- **S1** `internal/hwprobe` (section 3). **Built, checked by two others and repaired.** It carries the processor's newer picture words already; the pin holds it to the program's own as soon as the branch `prog/picture` has landed.
 - **S2** The button: routes for the owner only, page, download, stopping for a film (at once, with `ErrFilmStarted`), `Recover` and `Sweep` when the program starts, the sign-ins' names as `Private`, staying awake during a test (6), and the updater waiting for a running test as it waits for a viewer. Then a release, and the owner presses it.
+  - **Every way the program ends has to cancel the test with `ErrClosing` and wait until `Run` has come back** (3.2: 83 ms as a rule, some seconds at worst), before the process goes. Otherwise the next start says that the PC went down with the card.
+  - One of those ways is Windows shutting down or somebody signing out. Windows then tells the tray icon's window and gives it a few seconds, and the tray icon's library then calls the function it was given for its end, and waits for it (*source*). Today that is `nil` (`systray.Run(…, nil)` in `cmd/localmedia/tray_windows.go`), so nobody hears of it. It has to be a function that does the same as closing the program: cancel, and wait for `Run`. (It is called at an ordinary end as well, so it must do no harm then.)
+  - The page shows `LastWhole` under a newest report that was cut short (4).
 - **S3** The card's rows in `internal/hls`, not yet reachable: rows exported (the copy in `hwprobe` goes), start limit, bounded stop, the first and the last lines of a run kept, the new plan after a failure, caps.
 - **S4** The switch: 5.1 to 5.5.
 - **S5** The owner's checklist: an ordinary and a 4K HDR film on the iPhone and in Chrome, a jump, two screens at once, a Dolby Vision film if there is one, and the switch turned off in the middle of a film on the iPhone in its own player.
@@ -824,17 +955,19 @@ No `power.json`: the times when a household watches do not belong in a file. The
 |---|---|
 | Which commit carries stage one to the owner? The working branch has `packaging/NOT-FOR-RELEASE.txt`, and only the newest commit can be published | the lead decides |
 | Does NVIDIA's driver accept `-g 10000000`, and does a key frame that was asked for start the count again? | the report: `whole` against `count`. If the large number is refused: the film's own number of frames and one chunk more; or 146 if the count does start again |
-| `-cq 23`, Intel's 0.6, and whether 1.25 times the ceiling is a fair limit | the report's `source` comparisons and rates |
-| The numbers for "same" and "wrong", above all for HDR | the first report. Until then HDR between them needs a look |
+| Which of NVIDIA's numbers stands for the same quality as the processor's `-crf 22`, and which of Intel's? Now `-cq 23` stands there, a guess | the report's runs without a ceiling (`crf22`; `cq20`, `cq23`, `cq26`; `quality`), each against its *source*, with what it took |
+| Intel's 0.6, and whether 1.25 times the ceiling (1.4 after a jump) is a fair limit | the report's rates, and `quality-ceiling` against `whole` |
+| The numbers for "same" and "wrong", above all for HDR: a card's colours may be further from the processor's than 33 dB and still be right | the first report and its small pictures. Until then what lies between them needs a look |
+| Which level does NVIDIA's driver write into a film, and does a phone mind? The page asks browsers about 4.0 (`web/src/caps.ts`) | the report's `marks`. If it is more, either the words get a level after all, or the page asks about the one the card writes |
 | How HDR from the card looks to the eye, and its rougher shrinking to 720p and 480p | the owner looks, in S5 |
 | NVIDIA first, or Intel when the NVIDIA card sleeps? Two at once, or more? A shorter ladder for the card? | the report: both openings, `pair`, the speeds |
 | Is `intel-full` worth building? | only if the report shows the NVIDIA card unusable or seconds slow to wake |
 | Dolby Vision 5 on the card. No such film can be made here | a real film and the owner's eyes. Until then `nvidia-encode` |
-| Does Windows put a hidden ffmpeg on a newer Intel chip's slow cores? | the processor's name and speeds in the report. If so, `SetProcessInformation` with `ProcessPowerThrottling` for the child, and measure again |
+| Does Windows put a hidden ffmpeg on a newer Intel chip's slow cores? | the report: `software/sdr/speed` against `software/sdr/full-speed`. If the second is much faster, every ffmpeg the program starts gets what that run asks for (`fullSpeed` in `hide_windows.go`) |
 | Does the request to stay awake also cover ffmpeg when the screen is off? | the owner's 30 minutes in `docs/checklists/M3.md`, with a film that is being converted |
 | A run that takes the PC down every time hides everything after it | the report names it, and the next version moves it to the end |
 
-Whether Go's timers go on while a PC sleeps could not be found out either. Nothing here relies on it: that is what the ticker of 3.6 is for.
+Go's own timers go on while a Windows PC sleeps (*source*: they count by Windows' interrupt time, which does). So whatever has a limit is over it when the PC wakes, and the ticker of 3.6 is there so that nobody is blamed for that.
 
 ## 8. What cannot be tested here
 
@@ -842,7 +975,7 @@ Whether Go's timers go on while a PC sleeps could not be found out either. Nothi
 - Everything about Intel on Windows, from the first word on (2.2), and which chip and runtime the laptop has.
 - Which formats either card decodes. VC-1 and Dolby Vision cannot even be made.
 - That an iPhone, or Chrome, plays what a card made.
-- The Windows wording and exit codes of every failure but two (no NVIDIA driver, no Intel graphics), which GitHub's machine can show; and whether the reads of 3.9 say what they should on a PC that has the hardware. (None of the Windows parts of `internal/hwprobe` has run anywhere yet: they were built and vetted for Windows, not started there.)
+- The Windows wording and exit codes of every failure but two (no NVIDIA driver, no Intel graphics), which GitHub's machine can show; and whether the reads of 3.9 say what they should on a PC that has the hardware. (None of the Windows parts of `internal/hwprobe` has run anywhere yet: they were built and vetted for Windows, not started there. That holds for how much is free on a disk, for what Windows calls a full one, and for the wish of `full-speed` too.)
 - What waking the card costs, a game beside it, remote desktop, battery, heat and noise, a card after sleep.
 - That the laptop stays awake. GitHub's machine shows only that the request is held and released.
 - How long the test takes on the owner's PC.
