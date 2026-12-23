@@ -109,7 +109,13 @@ func (s *Server) writeUses() bool {
 		return false
 	}
 	for signIn, at := range todo {
-		_, err := s.db.ExecContext(s.ctx, `UPDATE sessions SET last_seen_at=? WHERE id=?`, at, signIn)
+		// Nothing is used before it is made. Such a moment comes from a PC
+		// whose battery is flat, and which has started with its clock years
+		// behind. Written down, it would sign everybody out for good who
+		// watches before the clock is put right. (The other way round, a
+		// sign-in made while the clock was ahead keeps a last use that is
+		// still to come. It lasts longer for that, which does no harm.)
+		_, err := s.db.ExecContext(s.ctx, `UPDATE sessions SET last_seen_at=?1 WHERE id=?2 AND created_at<=?1`, at, signIn)
 		if err != nil && s.ctx.Err() == nil {
 			// It is tried again in an hour. Nobody loses their sign-in over
 			// it unless it goes on failing for half a year.
