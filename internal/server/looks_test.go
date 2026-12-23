@@ -103,6 +103,7 @@ func TestADriveIsAwayAndComesBack(t *testing.T) {
 	if why := e.says(404, "POST", "/api/items/"+film+"/play", c, nil); !strings.Contains(why, "This film cannot be played now") || !strings.Contains(why, "drive is probably not connected") {
 		t.Errorf("Play says %q", why)
 	}
+	e.later(askEvery)
 	e.s.tend()
 	if got, want := e.shelf(c), "Amélie!, clip!, Some Movie!, Good Show 1/5!, Other Show 0/1!"; got != want {
 		t.Errorf("the drive is away:\n got %s\nwant %s", got, want)

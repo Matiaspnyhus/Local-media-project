@@ -2,8 +2,11 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,6 +100,8 @@ func TestUpgradeBacksUpFirstAndFailureChangesNothing(t *testing.T) {
 	migrations = append(append([]string{}, migrations...), `CREATE TABLE ok (x INTEGER); THIS IS NOT SQL;`)
 	if _, err := Open(dir); err == nil {
 		t.Fatal("broken upgrade did not fail")
+	} else {
+		plain(t, err, "could not bring", "the version you had still works")
 	}
 	migrations = migrations[:len(migrations)-1]
 	d, err = Open(dir)
@@ -187,6 +192,46 @@ func TestUpgradeToSchema6MarksFilesToInspectAgain(t *testing.T) {
 	}
 }
 
+// plain checks a message that is shown to the owner when the program cannot
+// start: it says what it has to, in words anybody knows. (What stands
+// between brackets is for whoever they ask.)
+func plain(t *testing.T, err error, says ...string) {
+	t.Helper()
+	text := regexp.MustCompile(`(?s)\(.*\)`).ReplaceAllString(err.Error(), "")
+	for _, s := range says {
+		if !strings.Contains(text, s) {
+			t.Errorf("%q does not say %q", text, s)
+		}
+	}
+	for _, word := range []string{"database", "schema", "migration", "SQL", "WAL"} {
+		if strings.Contains(text, word) {
+			t.Errorf("%q speaks of %q", text, word)
+		}
+	}
+}
+
+// A folder that may not be written to, and a file that is no database.
+func TestWhatKeepsTheProgramFromStartingIsSaidPlainly(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	for code, says := range map[string]string{
+		// (Each is a real answer of SQLite's to the statement beside it.)
+		`PRAGMA max_page_count=1; CREATE TABLE a(x); CREATE TABLE b(x)`: "is full",
+		`PRAGMA query_only=1; CREATE TABLE c(x)`:                        "may not write",
+	} {
+		d, err := once(path, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.Exec(code)
+		d.Close()
+		if err == nil {
+			t.Fatalf("%s went well", code)
+		}
+		plain(t, plainly(path, fmt.Errorf("a copy could not be made: %w", err)), says, path)
+	}
+}
+
 func TestNewerDatabaseIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	d, err := Open(dir)
@@ -197,6 +242,8 @@ func TestNewerDatabaseIsRefused(t *testing.T) {
 	d.Close()
 	if _, err := Open(dir); err == nil {
 		t.Fatal("opened a database from the future")
+	} else {
+		plain(t, err, "a newer version of Local Media", "Nothing was changed")
 	}
 	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
 		t.Fatal(err)
