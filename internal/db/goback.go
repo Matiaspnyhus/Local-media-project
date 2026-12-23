@@ -82,37 +82,65 @@ func GoBack(dataDir, copied string) (kept string, err error) {
 	if _, err := os.Stat(copied); err != nil {
 		return "", fmt.Errorf("the copy of the accounts and of what has been watched that was made before the update is not there any more, and the earlier version cannot read the newer one: %w", err)
 	}
-	// First everything is brought together in the one file. What was written
-	// last may still be in a file of its own beside it, which would be left
-	// behind when the file gets another name.
-	if err := oneFile(path); err != nil {
-		return "", carryFailed(err)
-	}
-	between("in one file")
-	ready := path + ".going-back"
+	// The copy comes first: it takes the most room, so that a full disk is
+	// found out before anything else is touched.
+	ready := beingMade(dataDir)
 	os.Remove(ready) // left by an attempt that ended half-way
 	defer os.Remove(ready)
 	if err := copyFile(copied, ready); err != nil {
 		return "", carryFailed(err)
 	}
+	failed := func(err error) error {
+		if lacksRoom(ready) {
+			return noRoom(err)
+		}
+		return carryFailed(err)
+	}
 	between("copied")
+	// Then everything is brought together in the one file. What was written
+	// last may still be in a file of its own beside it, which would be left
+	// behind when the file gets another name.
+	if err := oneFile(path); err != nil {
+		return "", failed(err)
+	}
+	between("in one file")
 	if err := carryOver(path, ready); err != nil {
-		return "", carryFailed(err)
+		return "", failed(err)
 	}
 	between("carried over")
 	if kept, err = keepAs(path, dataDir); err != nil {
-		return "", carryFailed(err)
+		return "", failed(err)
 	}
 	between("kept")
 	// This is the one moment that counts. Before it there is the database as
 	// it was, after it the one for the earlier version, and never neither.
 	if err := rename(ready, path); err != nil {
 		os.Remove(kept)
-		return "", carryFailed(err)
+		return "", failed(err)
 	}
 	settleFolder(dataDir)
 	between("exchanged")
 	return kept, nil
+}
+
+// beingMade is what the database for the earlier version is called until it
+// is ready.
+func beingMade(dataDir string) string { return filepath.Join(dataDir, FileName+".going-back") }
+
+// TidyGoBack removes what an attempt to go back has left if it was cut short:
+// the database it was making, and a second name among the copies for the one
+// in use. That one is no copy: it changes with the database.
+func TidyGoBack(dataDir string) {
+	os.Remove(beingMade(dataDir))
+	inUse, err := os.Stat(filepath.Join(dataDir, FileName))
+	if err != nil {
+		return
+	}
+	for _, c := range copiesIn(filepath.Join(dataDir, backupDir)) {
+		if st, err := os.Stat(c.path); err == nil && os.SameFile(st, inUse) {
+			os.Remove(c.path)
+		}
+	}
 }
 
 // ComeBack undoes GoBack: the database it replaced is put in place again.
@@ -126,11 +154,28 @@ func ComeBack(dataDir, kept string) error {
 func carryFailed(err error) error {
 	switch {
 	case Cause(err) == Full || diskFull(err):
-		return fmt.Errorf("the disk that Local Media keeps its own files on is full. Make some room on it and try again. (%w)", err)
+		return noRoom(err)
 	case Cause(err) == Busy:
 		return fmt.Errorf("another program is using %s. Try again in a moment. (%w)", theFile, err)
 	}
 	return fmt.Errorf("the passwords and sign-ins in use now could not be carried over to it, and without them old passwords, and devices that have been signed out, would work again. (%w)", err)
+}
+
+func noRoom(err error) error {
+	return fmt.Errorf("the disk that Local Media keeps its own files on is full. Make some room on it and try again. (%w)", err)
+}
+
+// lacksRoom reports whether the disk has no room for a little more. SQLite
+// speaks only of a "disk I/O error" when there is none for the small files
+// that it keeps beside a database. (The file is thrown away afterwards.)
+func lacksRoom(ready string) bool {
+	f, err := os.OpenFile(ready, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = f.Write(make([]byte, 256<<10))
+	return diskFull(err)
 }
 
 // oneFile works everything that was written last into the database's own
@@ -141,8 +186,12 @@ func oneFile(path string) error {
 		return err
 	}
 	defer d.Close()
-	if found := state(d); found != whole {
-		return fmt.Errorf("the database in use cannot be read as it should be (%d)", found)
+	if state(d) != whole {
+		var users int
+		if err := d.QueryRow(`SELECT count(*) FROM users`).Scan(&users); err != nil {
+			return err
+		}
+		return errors.New("the database in use is not as it should be")
 	}
 	var mode string
 	if err := d.QueryRow(`PRAGMA journal_mode=DELETE`).Scan(&mode); err != nil {
