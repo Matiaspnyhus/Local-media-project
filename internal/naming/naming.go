@@ -52,7 +52,7 @@ var (
 	seasonFolder = regexp.MustCompile(`(?i)^(?:.*[ ._-])?(?:season|series|saison|staffel|temporada|stagione|s)[ ._-]*(\d{1,2})(?:[ ._-]+[^0-9]*)?$`)
 	seasonInName = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:(?:season|saison|staffel|temporada|stagione|tem)[ ._-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[ ._-]season)(?:[^a-z0-9]|$)`)
 	dashNumber   = regexp.MustCompile(`(?i)[ ._]-[ ._](\d{1,3})(?:v\d)?(?:[ ._]*(?:[\[(]|-[ ._]|$))`)
-	compact      = regexp.MustCompile(`(?:^|[^a-z0-9])([1-9])(\d{2})(?:[^a-z0-9]|$)`)
+	compact      = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])([1-9])(\d{2})(?:[^a-z0-9]|$)`)
 	yearRe       = regexp.MustCompile(`(?:^|[^a-z0-9])((?:19|20)\d{2})(?:[^a-z0-9]|$)`)
 	bracketed    = regexp.MustCompile(`^\s*(?:\[[^\]]*\]|\{[^}]*\})\s*`)
 	sitePrefix   = regexp.MustCompile(`(?i)^\s*(?:\[\s*\.?)?www\.[a-z0-9-]+\.[a-z]{2,6}\b[\s\]_.-]*`)
@@ -89,7 +89,10 @@ func Parse(rel string) Info {
 	rel = strings.ReplaceAll(rel, `\`, "/")
 	parts := strings.Split(strings.Trim(rel, "/"), "/")
 	file := parts[len(parts)-1]
-	if ext := strings.ToLower(path.Ext(file)); mediaExt[ext] {
+	// (Every place in a name is found in the name itself, never in its
+	// lower-case copy: a small letter may take more or fewer bytes than its
+	// capital, and the same place is then somewhere else.)
+	if ext := path.Ext(file); mediaExt[strings.ToLower(ext)] {
 		file = file[:len(file)-len(ext)]
 	}
 	dirs := parts[:len(parts)-1]
@@ -171,7 +174,7 @@ func parseEpisode(name string, dirs []string) (Info, bool) {
 		}
 		// "Show.103.hdtv": season 1, episode 03, but only when followed
 		// by release tags, so that a film called "300" stays a film.
-		if m := compact.FindStringSubmatchIndex(strings.ToLower(name)); m != nil && m[0] > 0 && hasStrong(name[m[1]-1:]) && !yearRe.MatchString(name) {
+		if m := compact.FindStringSubmatchIndex(name); m != nil && m[0] > 0 && hasStrong(name[m[1]-1:]) && !yearRe.MatchString(name) {
 			title, year := showTitle(name[:m[0]], dirs)
 			if title != "" {
 				return Info{Kind: Episode, Title: title, Year: year, Season: atoi(name[m[2]:m[3]]), Episode: atoi(name[m[4]:m[5]])}, true

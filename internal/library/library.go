@@ -31,8 +31,6 @@ var videoExt = map[string]bool{
 	".avi": true, ".ts": true, ".m2ts": true, ".wmv": true, ".mpg": true, ".mpeg": true,
 }
 
-var subtitleExt = map[string]string{".srt": "srt", ".vtt": "vtt", ".ass": "ass", ".ssa": "ssa", ".sub": "sub"}
-
 // IsVideo reports whether name looks like a video file.
 func IsVideo(name string) bool { return videoExt[strings.ToLower(filepath.Ext(name))] }
 
@@ -42,6 +40,44 @@ type ScanResult struct {
 	Moved   int `json:"moved"`
 	Missing int `json:"missing"`
 	Total   int `json:"total"`
+	// LeftOut names the files whose name could not be read by the program
+	// (a fault of the program's, not of the file's). They are for the log.
+	LeftOut []string `json:"-"`
+}
+
+// info is what a file's name says it is.
+type info = naming.Info
+
+// parseName reads a file's name. (A variable, so that a test can put a
+// name in the way that ends the recogniser.)
+var parseName = naming.Parse
+
+// recognise reads the name of the file at rel. A name that makes the
+// recogniser crash must not end the program, now and at every later start:
+// that file is left out.
+func recognise(rel string) (i info, ok bool) {
+	safely(func() struct{} {
+		i, ok = parseName(rel), true
+		return struct{}{}
+	})
+	return i, ok
+}
+
+// errCrashed is what is noted of a file on which the program's own work
+// crashed.
+var errCrashed = errors.New("the program made a mistake reading this file")
+
+// safely runs work on one file and returns what it returns, or nothing if
+// it crashes. A crash in a goroutine of its own ends the whole program, so
+// whatever is done to files one by one is done through this.
+func safely[T any](work func() T) (result T) {
+	defer func() {
+		if recover() != nil {
+			var nothing T
+			result = nothing
+		}
+	}()
+	return work()
 }
 
 // Add registers a folder as a library and returns its ID.
@@ -161,6 +197,18 @@ func Scan(d *sql.DB, libraryID string) (ScanResult, error) {
 		}
 	}
 	sort.Strings(newRels)
+	named := make(map[string]info, len(newRels))
+	kept := newRels[:0]
+	for _, rel := range newRels {
+		if i, ok := recognise(rel); ok {
+			named[rel] = i
+			kept = append(kept, rel)
+		} else {
+			res.LeftOut = append(res.LeftOut, path.Base(rel))
+			delete(onDisk, rel)
+		}
+	}
+	newRels = kept
 	prints := fingerprintAll(root, newRels)
 	// Files that are gone, by fingerprint: candidates for "it was moved".
 	gone := map[string]string{} // fingerprint -> old rel
@@ -197,7 +245,7 @@ func Scan(d *sql.DB, libraryID string) (ScanResult, error) {
 			if _, err := tx.Exec(`UPDATE files SET rel_path=?, size=?, mtime=?, missing=0 WHERE id=?`, rel, f.size, f.mtime, k.id); err != nil {
 				return res, err
 			}
-			if err := t.classify(k.itemID, rel); err != nil {
+			if _, err := t.place(k.itemID, named[rel]); err != nil {
 				return res, err
 			}
 			delete(gone, fp)
@@ -206,7 +254,7 @@ func Scan(d *sql.DB, libraryID string) (ScanResult, error) {
 			res.Moved++
 			continue
 		}
-		itemID, err := t.place("", rel)
+		itemID, err := t.place("", named[rel])
 		if err != nil {
 			return res, err
 		}
@@ -250,8 +298,10 @@ func Scan(d *sql.DB, libraryID string) (ScanResult, error) {
 	}
 	legacy.Close()
 	for _, it := range todo {
-		if err := t.classify(it[0], it[1]); err != nil {
-			return res, err
+		if i, ok := recognise(it[1]); ok {
+			if _, err := t.place(it[0], i); err != nil {
+				return res, err
+			}
 		}
 	}
 	if err := t.sidecars(onDisk, known, subs); err != nil {
@@ -304,7 +354,7 @@ func fingerprintAll(root string, rels []string) map[string]string {
 		go func() {
 			defer wg.Done()
 			for rel := range work {
-				fp := Fingerprint(filepath.Join(root, filepath.FromSlash(rel)))
+				fp := safely(func() string { return Fingerprint(filepath.Join(root, filepath.FromSlash(rel))) })
 				mu.Lock()
 				out[rel] = fp
 				mu.Unlock()
@@ -430,11 +480,11 @@ func (t *tree) season(showID string, number int) (string, error) {
 	return id, nil
 }
 
-// place returns the item a file at rel belongs to. With itemID == "" it
-// creates one (or, for a second copy of a film, returns the existing one);
-// otherwise it re-labels that item in place, keeping its watch progress.
-func (t *tree) place(itemID, rel string) (string, error) {
-	info := naming.Parse(rel)
+// place returns the item that a file with this name belongs to. With itemID
+// == "" it creates one (or, for a second copy of a film, returns the
+// existing one); otherwise it re-labels that item in place, keeping its
+// watch progress.
+func (t *tree) place(itemID string, info info) (string, error) {
 	now := time.Now().Unix()
 	if info.Kind == naming.Episode {
 		showID, err := t.show(info.Title, info.Year)
@@ -492,11 +542,6 @@ func (t *tree) place(itemID, rel string) (string, error) {
 	return itemID, t.setFTS(itemID, info.Title)
 }
 
-func (t *tree) classify(itemID, rel string) error {
-	_, err := t.place(itemID, rel)
-	return err
-}
-
 // prune removes seasons and shows that no longer hold anything.
 func (t *tree) prune() error {
 	if _, err := t.tx.Exec(`DELETE FROM items WHERE library_id=? AND kind='season' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id=items.id)`, t.lib); err != nil {
@@ -509,42 +554,24 @@ func (t *tree) prune() error {
 	return err
 }
 
-// sidecars records the subtitle files that sit next to each video:
-// "Film.srt", "Film.en.srt", "Film.en.forced.srt".
+// sidecars records the subtitle files that sit next to each video.
 func (t *tree) sidecars(onDisk map[string]diskFile, known map[string]*knownFile, subs map[string][]string) error {
 	if _, err := t.tx.Exec(`DELETE FROM sidecars WHERE file_id IN (SELECT id FROM files WHERE library_id=?)`, t.lib); err != nil {
 		return err
 	}
+	videos := map[string][]string{} // folder -> the videos in it, where there are subtitle files too
 	for rel := range onDisk {
-		k := known[rel]
-		dir := path.Dir(rel)
-		if k == nil || len(subs[dir]) == 0 {
-			continue
+		if dir := path.Dir(rel); len(subs[dir]) > 0 && known[rel] != nil {
+			videos[dir] = append(videos[dir], path.Base(rel))
 		}
-		base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
-		for _, name := range subs[dir] {
-			if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(base)+".") {
-				continue
-			}
-			ext := strings.ToLower(path.Ext(name))
-			middle := strings.ToLower(strings.Trim(name[len(base):len(name)-len(ext)], "."))
-			lang, forced := "", 0
-			for _, part := range strings.Split(middle, ".") {
-				switch {
-				case part == "forced":
-					forced = 1
-				case part == "sdh" || part == "cc" || part == "hi" || part == "default" || part == "":
-				case lang == "" && len(part) <= 8:
-					lang = part
+	}
+	for dir, names := range videos {
+		for video, files := range subtitlesBeside(names, subs[dir]) {
+			for _, f := range files {
+				if _, err := t.tx.Exec(`INSERT OR IGNORE INTO sidecars(id,file_id,rel_path,format,language,is_forced) VALUES(?,?,?,?,?,?)`,
+					ids.New(), known[join(dir, video)].id, join(dir, f.name), f.format, f.language, b(f.forced)); err != nil {
+					return err
 				}
-			}
-			subRel := name
-			if dir != "." {
-				subRel = dir + "/" + name
-			}
-			if _, err := t.tx.Exec(`INSERT OR IGNORE INTO sidecars(id,file_id,rel_path,format,language,is_forced) VALUES(?,?,?,?,?,?)`,
-				ids.New(), k.id, subRel, subtitleExt[ext], lang, forced); err != nil {
-				return err
 			}
 		}
 	}
@@ -611,8 +638,12 @@ func ProbePending(ctx context.Context, d *sql.DB, ffprobe string) (ProbeResult, 
 		go func() {
 			defer wg.Done()
 			for j := range work {
-				r, err := probe.Run(ctx, ffprobe, j.path)
-				results <- done{j, r, err}
+				res := done{job: j, err: errCrashed}
+				safely(func() struct{} {
+					res.r, res.err = probe.Run(ctx, ffprobe, j.path)
+					return struct{}{}
+				})
+				results <- res
 			}
 		}()
 	}

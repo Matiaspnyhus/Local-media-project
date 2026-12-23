@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -228,6 +229,7 @@ func (s *Server) inspectSoon() {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
+		defer s.survive("inspecting files")
 		defer s.inspecting.Store(false)
 		s.inspectMu.Lock() // one background job at a time
 		defer s.inspectMu.Unlock()
@@ -239,6 +241,17 @@ func (s *Server) inspectSoon() {
 			s.log.Printf("inspected %d files, %d could not be read", res.Inspected, res.Failed)
 		}
 	}()
+}
+
+// survive is deferred by everything the program does by itself, beside
+// answering requests. A fault there would otherwise end the program for
+// everyone in the house, and again soon after every start, as the same
+// file is still there. It is written to the log instead, and the work is
+// taken up again the next time it is due.
+func (s *Server) survive(doing string) {
+	if fault := recover(); fault != nil {
+		s.log.Printf("a fault in the program while %s: %v\n%s", doing, fault, debug.Stack())
+	}
 }
 
 func (s *Server) setting(key string) string {
@@ -268,6 +281,7 @@ func (s *Server) enrichSoon() {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
+		defer s.survive("looking titles up")
 		defer s.enriching.Store(false)
 		s.inspectMu.Lock()
 		defer s.inspectMu.Unlock()

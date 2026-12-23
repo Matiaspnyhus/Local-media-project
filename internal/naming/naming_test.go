@@ -3,8 +3,10 @@ package naming
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +106,51 @@ func TestEverydayNames(t *testing.T) {
 		if got := Parse(name); got != want {
 			t.Errorf("%s\n   got  %+v\n   want %+v", name, got, want)
 		}
+	}
+}
+
+// Some letters take more or fewer bytes as small letters than as capitals
+// (the Turkish İ, the German capital ẞ, and any byte that is no letter at
+// all, as in names an old Windows program wrote). A place found in the
+// lower-case copy of such a name is another place in the name itself, or
+// lies beyond its end: the first of these names used to end the program.
+func TestNamesWhoseSmallLettersHaveAnotherLength(t *testing.T) {
+	cases := map[string]Info{
+		"Caf\xe9 101.mp4":                 {Kind: Movie, Title: "Caf\xe9 101"},
+		"Caf\xe9.103.HDTV.mkv":            {Kind: Episode, Title: "Caf\xe9", Season: 1, Episode: 3},
+		"İİİİ.103.HDTV.x264.mkv":          {Kind: Episode, Title: "İİİİ", Season: 1, Episode: 3},
+		"ẞẞẞẞ.Show.214.720p.HDTV.mkv":     {Kind: Episode, Title: "ẞẞẞẞ Show", Season: 2, Episode: 14},
+		"İyi Yolculuk (2001).mp4":         {Kind: Movie, Title: "İyi Yolculuk", Year: 2001},
+		"Good.Show.103.HDTV.x264-GRP.mkv": {Kind: Episode, Title: "Good Show", Season: 1, Episode: 3},
+		"Film (2001).m\u212av":            {Kind: Movie, Title: "Film", Year: 2001}, // the sign for kelvin is a capital k
+	}
+	for name, want := range cases {
+		if got := Parse(name); got != want {
+			t.Errorf("%q\n   got  %+v\n   want %+v", name, got, want)
+		}
+	}
+}
+
+// No name may stop the program, whatever is in it. The names are made of
+// the pieces the recogniser looks for, mixed with letters of awkward
+// lengths; the same ones every time, so that a failure can be repeated.
+func TestNoNameStopsTheRecogniser(t *testing.T) {
+	pieces := []string{"İ", "ẞ", "ﬀ", "\u212a", "\xe9", "\xff\xfe", "\x00", " ", ".", "_", "-", "(", ")", "[", "]", "{", "}", "x", "S", "e", "E",
+		"s01", "e02", "S01E02", "1x02", "101", "2019", "(1999)", "part 1", "Season 2", "Episode", "ep", "720p", "HDTV", "x264-GRP", "www.site.com", "Film", "é", "e\u0301", "映画", "🎬", "/", "\\", "cd1", ".mkv", ".mp4"}
+	r := rand.New(rand.NewPCG(1, 2))
+	for i := 0; i < 40000; i++ {
+		var b strings.Builder
+		for n := 1 + r.IntN(9); n > 0; n-- {
+			b.WriteString(pieces[r.IntN(len(pieces))])
+		}
+		name := b.String()
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("%q: %v", name, p)
+				}
+			}()
+			Parse(name)
+		}()
 	}
 }
