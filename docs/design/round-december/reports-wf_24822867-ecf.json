@@ -1,0 +1,822 @@
+{
+ "find:other-apps": {
+  "report": "INFUSE AND THE OTHER APPS. State of 23 December 2026. Nothing here was tried on a real iPhone against this program. It is read from the apps' source, from a published recording of Infuse, from problem reports, and (for Firecore's and Apple's pages, which cannot be opened from here) from search summaries.\n\n1. SHORT ANSWER\n\nFor watching at home, the web page in Safari already does most of what any of these apps would do: play, go on where you stopped, choose sound and subtitles, full screen, the small floating window, and AirPlay to a TV through Safari's own sign.\n\nWhat the page cannot do at all is keep a film on the phone for a journey. That is the one strong reason for M5. The smaller gains are:\n- files play exactly as they are, so the PC converts nothing, and styled or picture subtitles work in full screen\n- sound goes on when the phone is locked\n- Chromecast from an iPhone\n- a proper app if an Apple TV comes\n\nOrder: first Streamyfin, second Moonfin (new, not in the plan), third Swiftfin. Infuse only if an Apple TV arrives and the owner is willing to pay. Section 7 gives the reasons.\n\n2. INFUSE (Firecore, closed; newest version 8.5.13 of 21 December 2026)\n\nBest evidence: the ether project published a recording of 78 requests from Infuse 8.5.9. I left a shortened copy (see files).\n\nSigning in\n- Name and password only. No short code: users have asked for it on Firecore's forum and I found no answer. The plan's sentence \"signs in with a short code\" cannot be met by Infuse.\n- It signs in again and again. One small server (Silo) counted a new sign-in about every two minutes. A Jellyfin report of 15 December shows 4 to 6 sign-ins at once from one device; the server ended the earlier ones, and Infuse went in circles and then said \"wrong password\".\n- So repeated sign-ins from one device must not end each other, must not count as guesses, and must not fill the device list.\n\nTwo ways of working\n- Direct Mode (standard since 7.7, calls itself Infuse-Direct) asks the server live, in pages of 50. It takes the total only from the first page, so the total must be exact at once. It asks for all episodes of a series in one question without a limit; a server that quietly stopped at 24 made later seasons vanish.\n- Library Mode (Infuse-Library) copies the whole list into the phone. It asks for the count first, then pages of 200, and for series one question for all seasons and one for all episodes. Reported to work with about 250 series and 40,000 episodes.\n- Firecore's server add-on InfuseSync only makes Library Mode faster; it is not needed.\n- Offline downloads use a third name, Infuse-Download. I found no recording of it.\n\nPlaying\n- It fetches the original file in pieces and plays it itself. This program already serves files that way.\n- Since 8.5 the user can choose a lower quality, and then the server converts. One report says this fails with Jellyfin 12.1.\n- It reads subtitles inside the file itself and fetches separate subtitle files from the server.\n\nPlaces and watched marks\n- It reports the place about every 10 seconds, on pause and at the end. Silo saw 16 % of plays never send the end, so the place must be kept from the regular reports.\n- Marking by hand is a separate request each way.\n\nVersion\n- Infuse supports Jellyfin 12 since 8.5.2 (26 August 2026). The number must have three parts. I found no lowest version. The iPhone needs iOS 18.\n\nMoney\n- $1.99 a month, $16.99 a year or $99.99 once; one purchase covers all Apple devices.\n- What the free version plays is disputed. Firecore's forum said in February that ordinary MKV files are free and only Dolby and DTS sound costs. A test on 10 December got \"Upgrade to Infuse PRO\" on a plain MKV file.\n- Third-party guides say offline downloads need Pro.\n\n3. THE OPEN APPS\n\nSTREAMYFIN (the yardstick)\n- Free, iOS 16.4 or later. Since July 2024; 353 changes by 38 people in 90 days.\n- Beyond Safari: offline films (the original, or a smaller copy made by the PC), files as they are, all subtitle kinds, floating window, background sound, Chromecast, Apple TV.\n- AirPlay sends only the sound, never the picture.\n- The App Store most likely still has 0.55.2 of 9 October. The source is already 0.56 with a newer Jellyfin library, so test both when it comes.\n- Its developers still called downloads \"experimental\" in October; today's description no longer does.\n\nMOONFIN (new)\n- Free, about 4.4 stars from 109 ratings, iOS 18. Since March 2026; 3.2.0 came out on 17 December. About 3,600 changes by about 139 people in 90 days.\n- Beyond Safari: short code, offline with background downloads, files as they are, floating window, background sound, AirPlay with picture, Apple TV (tvOS 18). No Chromecast from an iPhone.\n- It asks least of the server: no refusal by version, and it tolerates missing parts.\n- Against it: young, changes fast, very many settings, and it offers to install a server add-on this program will not have.\n- For AirPlay it wants H.264 up to 15 Mbit/s, so an HEVC film in an MKV file has to be converted by the PC.\n\nSWIFTFIN (the Jellyfin makers' own)\n- Free, 1.7.2 of December, iOS 18, Apple TV with tvOS 26. Since 2021; 254 changes by 70 people in 90 days.\n- Beyond Safari: files as they are, floating window, background sound, Chromecast since 1.7.2, Apple TV. No downloads, asked for since 2021.\n- The strictest reader on the iPhone. One unknown word in most fields, or a missing \"Key\" in the watched data, breaks the whole answer.\n- If the server offers a conversion address it uses that before the original, so offer one only when it is needed.\n- It runs a speed test before playing and stops if that fails.\n\nSWIFTLY PLAYER (newest)\n- Free, open, iOS 18. Offline, short code, floating window, AirPlay with picture, Apple TV.\n- One developer, since September 2026, 74 stars. Too young to plan on. It uses the same playing engine as Moonfin.\n\nPLEZY\n- $5.99 once, offline, short code. It is being rewritten, and I found no AirPlay picture or Chromecast in its source.\n\nTHE MAKERS' OWN iPHONE APP\n- Only a frame around the server's web page, so it would show our own page. Nothing gained.\n\nFLADDER, BLUEBOX\n- Not in the App Store for iPhone.\n\nFINDROID (Android only)\n- It fetches films with no sign-in at all. By the plan's own rule it must be listed as unsupported.\n\nTHE MAKERS' ANDROID TV APP\n- Also fetches films without sign-in. It only repeats a tag the server gave it, so it would need a secret tag for each play.\n\nWHOLPHIN (Android TV)\n- Sends its sign-in properly. The better choice of these two if an Android TV ever comes.\n\n4. THE OTHER CLOSED APPS\n\nVIDHUB\n- About $26 once. The free version is reported to allow films of 1080p and above, or not in MP4, only five times each, and shows adverts. Floating window and casting reported unreliable.\n\nSENPLAYER\n- About $10 to $13 once, aimed at cloud drives.\n\nFor neither did I find a short-code sign-in.\n\n5. WHAT THE SERVER MUST DO BEYOND STREAMYFIN'S NEEDS\n\nWho needs it is in brackets.\n- Ids of 32 letters and digits without dashes; the file version's id usable as the film's id. (Infuse cuts at the first dash; Streamyfin downloads by the version's id.)\n- Introduce itself as \"Jellyfin Server\", version 12.1 or higher in three parts, set-up finished. (Android apps, Swiftfin's warning)\n- Exact totals and no silent limits. (Infuse)\n- Complete watched data, including Key, ItemId, last played date and percentage. (Swiftfin, Infuse)\n- Say that a film may be downloaded. (Infuse otherwise refuses to play the original, Silo reports)\n- Offer a conversion address only when needed. (Swiftfin)\n- Accept the sign-in in the new header, the older header, and in the address. Moonfin, Swiftfin, Swiftly, Plezy and Streamyfin's downloads put the device's key into the address, so keep those addresses out of the log and the support bundle.\n- Answer the small questions, even with empty lists: plugins, packages, library folders, grouping options, display settings, persons, branding, public users, short code on or off, speed test, skip marks, trailers, extras.\n- Answer \"not found\" for what it does not know. Today the program answers any unknown address outside /api/ and /stream/ with the web page and \"OK\", which an app cannot read. Infuse also asks for a film with an empty id and expects \"not found\".\n- Ignore upper and lower case in addresses, and send no redirects.\n- State the length of subtitle files. (Infuse)\n- Read files in large pieces for downloads. (One report of slow downloads on Windows with small pieces.)\n\n6. WHAT TO CORRECT IN THE PLAN\n\n- iPhone candidates: Streamyfin and Moonfin, not Streamyfin and Infuse.\n- \"Signs in with a short code\" is not possible with Infuse.\n- Findroid: remove it. For an Android guest, Streamyfin or Moonfin.\n- Apple TV: add Swiftfin (tvOS 26) and Moonfin (tvOS 18).\n- Streamyfin cannot send the picture by AirPlay.\n- Of the two official libraries in the test, the Kotlin one matters only for Android; keep it as the strictest reader. If Swiftfin is wanted, add the Swift library.\n- Ask the owner which iOS version the phone has. Below 18, only Streamyfin is left of the four leading apps.\n\n7. RANKING FOR THIS OWNER (my judgement)\n\nFirst, Streamyfin. Free, short code, offline, plays files as they are, runs on older iPhones, open, the longest record of the free apps with downloads.\n\nSecond, Moonfin. Free, does the same and also sends the picture by AirPlay, and asks least of the server. Second only because it is nine months old and changes weekly. Both are free, so try them in the same evening. If a TV with AirPlay comes, Moonfin moves to first for that.\n\nThird, Swiftfin. Free and well kept, but without downloads it adds little to Safari until there is an Apple TV or Chromecast.\n\nLater or never, Infuse. Closed, no short code, probably paid for what matters here, and the most unwritten rules. Those rules are cheap to follow, so build them in from the start and the door stays open.\n\nNot: VidHub, SenPlayer, Plezy, the makers' iPhone app, Fladder, Bluebox, Findroid. Swiftly Player: look again in half a year.\n\n8. WHERE SOURCES DISAGREE\n\n- Free Infuse and MKV files: see section 2.\n- Whether Infuse needs a standing connection (/socket): one small server says it hangs for 3 seconds without it; the recording shows none.\n- Which header Infuse uses: Firecore's older sample shows the old spelling, the recording of 8.5.9 the new one. Accept both.\n- Moonfin and picture subtitles on the iPhone: its handbook says desktop only; its source asks for them on the iPhone too.\n\nLicence note for the other helpers: the documents of polyfin, thalia and MovieClaw quote Jellyfin's server source. Use only their notes about apps.",
+  "facts": [
+   {
+    "claim": "Infuse-Direct 8.5.9 sends its sign-in in the Authorization header (MediaBrowser Client, Device, DeviceId, Version) on every request, films and pictures included. It signs in with AuthenticateByName, asks no Quick Connect route, puts no key into film addresses and opened no websocket in the recording.",
+    "source": "Recording published by the ether project, internal/conform/profiles/jellyfin/infuse-jellyfin.json, 78 requests, committed 14 Dec 2026; shortened copy in my out folder",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse plays the original: PlaybackInfo first, then GET /Videos/{id}/stream with Static=true and byte ranges, reported as DirectStream. This is its default quality whatever the server answers.",
+    "source": "The same recording (requests 18, 23, 25, 35); polyfin docs/jellyfin-compatibility.md and jellyfin-api.md, tested with 8.5.11",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse reports the place about every 10 seconds and on pause, sends a stop at the end, and marks by hand with POST and DELETE /UserPlayedItems/{id}.",
+    "source": "The same recording (requests 26 to 38, 69 to 78)",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse asks once for /Items// with an empty id; the real Jellyfin answered 404 and Infuse went on.",
+    "source": "The same recording, request 41",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse has no short-code sign-in.",
+    "source": "Requests on Firecore's forum, threads 49024, 57879 and 59920, without an answer from the makers (search summaries); none in the recording",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Infuse signs in repeatedly. Silo counted about one sign-in every two minutes (24 hours: 311 accepted, 334 refused by the attempt limit, 15 wrong). On Jellyfin 12.4 it sends 4 to 6 at once with one device id and ends in 'wrong password' when earlier keys are cancelled.",
+    "source": "Silo issue 5498, 28 Nov 2026 (Infuse 7.8.4 to 8.4.7); jellyfin/jellyfin issue 18944, 15 Dec 2026 (Infuse 8.5.12)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "In Direct Mode Infuse reads lists in pages of 50 and takes the total only from the first page.",
+    "source": "AIOStreams issue 1978 (26 Nov 2026, 8.5.11), aiometadata issue 878; limit=50 also in the recording",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "In Library Mode Infuse asks for the count with limit=0, then pages of 200 in order, and one recursive question per library each for seasons and for episodes. Worked with about 250 series and 40,000 episodes.",
+    "source": "hidalgofdz/AIOStreams issues 5, 8, 12, 14; aiometadata 954; AIOStreams 1432 (Oct and Nov 2026)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Infuse asks for all episodes of a series in one call without a limit. A silent limit of 24 made later seasons vanish.",
+    "source": "Silo issue 1628, 28 Sep 2026 (8.5.5); request 49 of the recording has no limit either",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse cuts a file version's id at the first dash, so ids must be 32 characters without dashes.",
+    "source": "Silo issue 4491, 18 Nov 2026 (8.5.10 on a Mac)",
+    "sure": "one report"
+   },
+   {
+    "claim": "Infuse refuses to play the original unless the item says CanDownload is true, and drops separate subtitle files that have no Content-Length.",
+    "source": "Silo's notes and issue 4486",
+    "sure": "one report"
+   },
+   {
+    "claim": "While a server is added, Infuse asks for /Plugins and /Packages; Silo saw it give up if either fails. A missing /Persons makes its whole search fail.",
+    "source": "Silo's notes for /Plugins and /Packages; MovieClaw's notes for /Plugins and /Persons",
+    "sure": "one report"
+   },
+   {
+    "claim": "About 16 % of Infuse plays never sent the stop report.",
+    "source": "Silo issue 5497",
+    "sure": "one report"
+   },
+   {
+    "claim": "Infuse uses three client names: Infuse-Direct (default since 7.7), Infuse-Library, and Infuse-Download for offline downloads.",
+    "source": "Firecore help page 21072505575319, read as a search summary",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse supports Jellyfin 12 since 8.5.2 (26 Aug 2026) and 12.1 since 8.5.6 (30 Sep); newest is 8.5.13 of 21 Dec 2026. It needs iOS 18 or later.",
+    "source": "Firecore release notes, support page and App Store entry, read as search summaries",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse Pro costs $1.99 a month, $16.99 a year or $99.99 once, for all Apple devices with family sharing.",
+    "source": "Firecore's page and a December 2026 guide checked against 8.5.12, read as search summaries",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The free Infuse 8.5.12 showed 'Upgrade to Infuse PRO' on a plain H.264 and AAC file in an MKV. This contradicts Firecore forum answers of February 2026 (thread 59034), which say such files are free.",
+    "source": "ether's device tests of 10 Dec 2026 on an iPad Pro",
+    "sure": "one report"
+   },
+   {
+    "claim": "Offline downloads in Infuse need Pro.",
+    "source": "Third-party guides read as search summaries; Firecore's own page could not be opened",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "The released Streamyfin is 0.55.2 (tag of 9 Oct 2026, Jellyfin library 0.13.0). The source of 23 Dec says 0.56.0 and has moved to library 1.0.",
+    "source": "Tags, app.json and package.json of both versions; streamyfin pull request 2124; App Store history as a search summary",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin refuses servers below 10.10, lets an unreadable version pass, and needs iOS 16.4.",
+    "source": "utils/jellyfin/checkServer.ts and app.json in both versions; README of 23 Dec",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin downloads the original from /Items/{file version id}/Download with the key in the address (ApiKey) when the server offers no conversion address, otherwise from that conversion address.",
+    "source": "utils/jellyfin/media/getStreamUrl.ts in 0.55.2; 0.56 builds the address through the library",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin's README called downloads and Chromecast experimental in the released version; the README of 23 Dec no longer does.",
+    "source": "README.md at tag v0.55.2 and at commit fa3f67c",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin cannot send the picture of a film by AirPlay, only the sound.",
+    "source": "streamyfin issue 2657 (10 Dec 2026, open); modules/mpv-player/ios/Cast/OutputSheetView.swift in the 23 Dec source",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Moonfin is free in the App Store for iPhone, iPad, Mac and Apple TV, rated about 4.4 from 109 ratings, and needs iOS 18 and tvOS 18. Version 3.2.0 is of 17 Dec 2026.",
+    "source": "App Store entry id6761283970 as a search summary; Moonfin wiki, Installation; ios/Podfile; git tag 3.2.0",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Moonfin on the iPhone has a short-code sign-in, offline downloads (original or smaller), picture in picture, and AirPlay with the picture. It offers no Chromecast on the iPhone.",
+    "source": "Moonfin-Core 7e0e258: jellyfin_auth_api.dart, download_service.dart, IosPiPController.swift, airplay_provider.dart, AirPlayController.swift; its wiki",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Moonfin refuses no server by version, treats an unknown product as Jellyfin, and fills in missing parts of answers itself. It puts the key into film addresses as ApiKey.",
+    "source": "server_type.dart, server_probe.dart, feature_detector.dart, jellyfin_playback_api.dart",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "For AirPlay, Moonfin accepts MP4 or MOV as they are, up to 15 Mbit/s; anything else it wants as HLS with H.264. An HEVC film in an MKV file therefore needs its picture converted by the PC.",
+    "source": "lib/data/services/cast/receiver_device_profiles.dart, airPlayDeviceProfile",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Changes in the last 90 days: Moonfin 3,643 by 139 people, Plezy 468 by 18, Streamyfin 353 by 38, Swiftfin 254 by 70.",
+    "source": "Counted from the public git histories on 23 Dec 2026; merges are included, automatic accounts are left out of the people",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Swiftfin (1.7.2, December 2026, iOS 18, tvOS 26) has no offline downloads; the request is open since 2021. It got Chromecast in 1.7.2.",
+    "source": "jellyfin/Swiftfin issue 57, pull requests 2493, 2497 and 2546; source at 173446a",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Swiftfin uses a conversion address whenever the server gives one, before the original file.",
+    "source": "MediaPlayerItemResolver.swift line 225; Silo issue 2981 of 23 Oct 2026 describes the effect",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The Swift library refuses the whole answer when UserItemDataDto.Key or two policy fields are missing. Only 8 of its 94 word lists tolerate an unknown word.",
+    "source": "jellyfin-sdk-swift 3.4.0 (ed63079), counted by script",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The Kotlin library 1.9.4 needs server version 12.0.0 or higher (1.8.12: 10.11.0) and the exact product name 'Jellyfin Server', and refuses an answer with any required member missing.",
+    "source": "jellyfin-sdk-kotlin tags v1.9.4 and v1.8.12; required members listed by script in web/ksdk/required.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Findroid fetches films as /Videos/{id}/stream with static and mediaSourceId and no sign-in of any kind, and refuses servers below 12.0.",
+    "source": "findroid 8bb2183, JellyfinRepositoryImpl.kt lines 341 to 348; no header is set anywhere in its player",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The makers' Android TV app also fetches films without a sign-in, but repeats the file's ETag as 'tag'. Wholphin sends the Authorization header.",
+    "source": "jellyfin-androidtv 234aa12, PlaybackManager.kt; Wholphin 993188d",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The makers' iPhone app only shows the server's own web page in a frame.",
+    "source": "jellyfin-expo 8f75409: NativeShellWebView.tsx, ServerValidator.js",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Swiftly Player (MPL-2.0, free, App Store id6806824067, iOS 18, store version 1.1.1) has a short code, downloads, picture in picture and AirPlay with picture. The repository dates from 6 Sep 2026 and has 74 stars and one main developer.",
+    "source": "paulherter/swiftly-player 759255f2: README, ROADMAP, CHANGELOG, swiftly-jellyfin and swiftly-playback crates",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Plezy costs $5.99 once in the App Store and is being rewritten (3.0.0-beta.12 of 18 Dec 2026). No AirPlay picture and no Chromecast found in its source.",
+    "source": "App Store entry as a search summary; plezy tags and source b3d4e66",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "VidHub's free version allows films of 1080p and above, or not in MP4, only five times each, and shows adverts. Lifetime price $25.99.",
+    "source": "Two Chinese-language guides and a December 2026 guide, read as search summaries",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "SenPlayer's lifetime Pro costs $9.99 for one platform or $12.99 for all.",
+    "source": "December 2026 guide, read as a search summary",
+    "sure": "one report"
+   },
+   {
+    "claim": "The program answers every unknown GET address outside /api/ and /stream/ with the web page and status 200, which an app would try to read as data.",
+    "source": "internal/server/server.go, handleAsset, lines 640 to 680 in the apps worktree",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The web page plays films in Safari's own player and stores nothing on the phone. It has no code for the lock screen, picture in picture or AirPlay beyond what Safari gives.",
+    "source": "web/src/Watch.tsx, web/index.html, web/src/caps.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Film addresses in the program are signed and need no cookie, so a TV that fetches the film itself can be served.",
+    "source": "internal/server/routes.go line 71 and routes_play.go lines 537 and 619",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "First-time downloads from hard disks on a Windows Jellyfin ran at 1.41 Gbit/s when the file was read in 16 KiB pieces and 3.71 Gbit/s with 256 KiB pieces.",
+    "source": "jellyfin/jellyfin issue 18829, 2 Dec 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "Best order for this owner: Streamyfin, Moonfin, Swiftfin; Infuse only with an Apple TV and a wish to pay.",
+    "source": "Weighed from the facts above against an iPhone, no TV and the wish for offline films",
+    "sure": "my inference"
+   }
+  ],
+  "unknown": [
+   "Whether any of these apps works with this program: nothing has been tried on a real iPhone.",
+   "Which iOS version the owner's iPhone has. Moonfin, Swiftfin, Infuse and Swiftly need iOS 18; Streamyfin needs 16.4.",
+   "How AirPlay, the floating window and a locked phone behave with the page in Safari. Another helper is looking at AirPlay from Safari; I did not use their results.",
+   "What exactly the free Infuse plays, and whether downloads, picture in picture, background sound and AirPlay need Pro.",
+   "What Infuse-Download (offline downloads) asks for: no recording found.",
+   "The lowest Jellyfin version Infuse accepts, and whether it needs the /socket connection.",
+   "Whether Moonfin really shows picture subtitles (PGS) on an iPhone: handbook and source disagree.",
+   "When Streamyfin 0.56 reaches the App Store. I could not see an official release of it, only the version number in the source.",
+   "VidHub and SenPlayer: whether they have a short-code sign-in, which parts are paid, and how well the floating window works.",
+   "These sites could not be opened from here, so their content is known only from search summaries: support.firecore.com, community.firecore.com, apps.apple.com, jellyfin.org, forum.jellyfin.org, reddit.com, swiftlyplayer.com, perfectmediaserver.com. They would have to be allowed in the session's network settings to check prices and limits at the source."
+  ],
+  "files": [
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/out/infuse-direct-8.5.9-requests.json : the 78 requests Infuse-Direct 8.5.9 sent to a real Jellyfin, in order, with addresses, headers and bodies (ids and names already replaced by the recorder). Taken from braedonsaunders/ether, licence GPL-3.0.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/web/ksdk/required.json : for each of 357 answer types, the members the Kotlin library insists on, for v1.8.12 and v1.9.4.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/scripts/ksdk_required.py and infuse_requests.py : the scripts that made these two files.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/repos/polyfin/internal/jellyfin/testdata/jellyfin-12.4/ : 169 files with the shapes of a real Jellyfin 12.4's answers (MIT licence). The files under playback/profiles are inputs, not recordings.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/web/issues/ : saved GitHub problem reports about Infuse, Swiftfin, Findroid, VidHub and SenPlayer with small servers.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/repos/ : copies of the apps' source as of 23 Dec 2026 (streamyfin and the released streamyfin-0.55.2, Moonfin-Core and its wiki, Swiftfin, swiftly-player, plezy, findroid, Wholphin, jellyfin-androidtv, jellyfin-ios, Fladder, the three client libraries) and of small servers. The whole folder is 3.9 GB. Do not use the server-source quotations in the documents of polyfin, thalia and MovieClaw."
+  ]
+ },
+ "find:our-side": "held back until it is repaired (it describes a weakness)",
+ "find:streamyfin": {
+  "report": "WHAT WAS READ\nStreamyfin v0.55.2 (commit 4917c6aa, 9 October 2026). As far as can be seen from here, that is the version in the App Store now. I compared it with the unreleased main line (develop, commit fa3f67cd, 23 December 2026, which calls itself 0.56.0). Nothing was run on a real iPhone. The table of all 60 operations, in the order they are met, is in /tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/streamyfin-operations.md. It gives the parameters, the fields really read, what happens on a missing field or 404, and whether the first evening needs the call. The project itself was not touched.\n\nIN SHORT\nFilms and shows on a phone use 36 different calls, plus pictures, the live connection and addresses we choose ourselves. An evening needs 21 of them. Nearly every film goes to the phone untouched. The plan's sign-in rule holds: only the public system information, the asking for the short code, and pictures come without a sign-in. Two things need a decision or a repair before anything works well: points 1 and 2.\n\n1. TO DECIDE: THE WORD \"JELLYFIN SERVER\"\n/System/Info/Public must answer ProductName \"Jellyfin Server\", letter for letter. Otherwise the first page says \"Server unreachable\". This is still so in 0.56. No person sees the word: the name shown is ServerName, which is ours to choose. The plan's sentence about not using the name needs a written exception, or there is no Streamyfin.\n\n2. A FAULT THAT CONCERNS OUR OWN LIST OF PIECES\nWhen a film is only repackaged (picture copied), the app's player version threw away whole pieces:\n- Even film: 9 of 12 starts and jumps landed too late, mostly by 5 to 6 seconds.\n- Film with uneven frame times: 4 of 10.\nThe reason is that our list's lengths do not match the decode times the player compares with. Making the first length in the list a tenth of a second shorter cured both films completely (12 of 12, 10 of 10). Two thousandths of a second cured only the even film. The app gets its list from an address of its own, so the list for our web page can stay as it is.\n\n3. FINDING THE SERVER\n- The search by network broadcast (port 7359) very likely cannot work on an iPhone: Apple requires a special permission, and the app's source does not name it.\n- So the address is typed, with http:// and our port. The app never adds a port, and without http:// it tries https first.\n- iOS may refuse the very first contact while it asks for permission: tap Allow, then Connect again.\n- The app keeps the address exactly as typed. If the PC gets another number, the person has to log out and sign in again. A name such as http://<pc>.local:8177 would be better, but must be tried at home.\n- A link streamyfin://login?apiUrl=... on our page may save the typing. It is in the source, but not tried.\n\n4. SHORT CODE (QUICK CONNECT)\nThree calls: ask for a code, ask every second whether it is approved (with no sign of who is asking), and exchange it. In 0.55.2 a run-out code stays on the screen without a word. So codes should live at least 10 minutes, \"approved\" must wait to be collected, and a second exchange must do no harm.\n\n5. FIRST PAGE\nLibraries, \"Continue watching\" and \"Next up\" come first. Only when the last two both succeed do the \"Recently added\" rows and suggestions load, so those two must never fail.\n\n6. PLAYING\n- The answer to PlaybackInfo decides everything. The app needs PlaySessionId, looks only at the first source, and always uses TranscodingUrl if there is one. Otherwise it builds the address of the original itself, with the sign-in in the address (ApiKey=). Logs and the support bundle must cut out ApiKey= and Secret=.\n- If a film cannot be played, say so in that answer (ErrorCode, no source). A refusal at the film's own address leaves an endless spinner in 0.55.2.\n- All sound tracks must be listed in the file's order. Subtitles inside an original are marked \"Embed\" and need nothing from us; only files beside the film are \"External\".\n- The player always asks for pieces 0 and 1 first. It waits for a late piece (tried with 20 s) and skips a refused one. So answer late, never with an error.\n- It reports every 10 seconds, nothing during a pause, and once at the end. It never says \"watched\": the server must see that from the place.\n\n7. WHEN THE PROGRAM GOES AWAY DURING A FILM (tried)\n- Original: the player tries again for about 11 seconds and carries on. After that it counts as the ordinary end of the film, and the app closes the player or starts the next episode.\n- Pieces: one refused connection when a piece is due is enough to end the film.\nSo the app's film, piece, download and report addresses must count as \"someone is watching\" (filmRoutes in internal/server/watching.go). Otherwise an update or sleep ends the film.\n\n8. DOWNLOADS AND THE JOURNEY\n- They need Policy.EnableContentDownloading. The film comes from /Items/{version id}/Download?ApiKey=, fetched by iOS in the background and stored as .mp4. There is no pause button, and a failed download starts from zero.\n- Apple says iOS itself carries on a broken background transfer if the server gives byte ranges and Last-Modified or ETag. Our originals already do. A converted copy should be finished first.\n- TRAP: after a journey the phone sends \"Played: false\" also when a watched film was merely opened for a moment. By our own rule for marks, take from that call only \"Played: true\" and a place above 0.\n\n9. THE REST\n- The live connection is optional.\n- Sending to a TV hands the TV an address with the sign-in in it. 0.56 hands over the sign-in itself.\n- 401 on a data call signs the person out at once; 403 does not.\n- \"Log out\" in 0.55.2 does not tell the server; 0.56 does.\n- Today's program answers unknown addresses with its web page and status 200. For this app they must answer 404.\n\n10. WHAT 0.56 BRINGS\n- \"Auto\" quality as the default, with two new calls that measure the connection.\n- A new address for favourites.\n- Pictures only where the answer names a tag.\n- Ids must be 32 hexadecimal digits (ours fit).\n- Sign-in through /web/#/quickconnect?code=...\n- Error messages where 0.55.2 is silent.\n- Our own words can be shown on the phone's screen (DisplayMessage, merged 23 December), for instance why a film cannot be played.",
+  "facts": [
+   {
+    "claim": "The App Store version is 0.55.2, dated 9 October 2026; nothing newer is listed.",
+    "source": "Search engine's copy of the App Store version history, and the project's GitHub releases page (read 23 Dec 2026). The store page itself could not be opened from here.",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "ProductName must be exactly 'Jellyfin Server', otherwise the first page shows 'Server unreachable'. The same check is in the unreleased 0.56.",
+    "source": "v0.55.2 utils/serverUrl/probes/jellyfin.ts and providers/NetworkStatusProvider.tsx; develop fa3f67cd constants/Jellyfin.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "A typed address with http:// or https:// is tried only as typed. Without it, https is tried first, then http, 10 s each. No port is ever added. Version must be 10.10 or newer.",
+    "source": "v0.55.2 utils/jellyfin/checkServer.ts, components/login/Login.tsx",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Our server of today ends an https attempt in 4 to 13 thousandths of a second, so the https-first attempt costs no waiting.",
+    "source": "tools/httpsfirst.py against a private copy of today's server build",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The search sends 'Who is JellyfinServer?' as a UDP broadcast to 255.255.255.255 port 7359, listens 5 s, reads Port, Id and Name, and ignores Address.",
+    "source": "v0.55.2 hooks/useJellyfinDiscovery.tsx",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "On iOS, sending a UDP broadcast requires the entitlement com.apple.developer.networking.multicast.",
+    "source": "Apple TN3179, table 'Multicast operations', revised 6 Oct 2026",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The app's configuration names only the Wi-Fi information entitlement, not the multicast one, in 0.55.2 and in develop.",
+    "source": "app.json in v0.55.2 and develop fa3f67cd",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The search for local servers therefore most likely finds nothing on an iPhone.",
+    "source": "Conclusion from the three facts above; no user report was found either way",
+    "sure": "my inference"
+   },
+   {
+    "claim": "iOS may deny the first local-network contact immediately, before the person has answered the permission question.",
+    "source": "Apple TN3179, revised 6 Oct 2026",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Resolving a name ending in .local needs only the ordinary local-network permission, not the special one. Our server already accepts the PC's name with .local.",
+    "source": "Apple TN3179, tables 'DNS operations' and 'Multicast operations'; internal/server/server.go namesOf",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The app stores the address as typed, the token, the whole User and a random DeviceId. With 'Save account' it also stores the token in the keychain under a key made of address and user id.",
+    "source": "v0.55.2 providers/JellyfinProvider.tsx, utils/secureCredentials.ts, utils/device.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "A link streamyfin://login?apiUrl=<address> opens the app's log-in page for that server.",
+    "source": "v0.55.2 components/login/Login.tsx (read, not tried)",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Quick Connect: POST /QuickConnect/Initiate, then GET /QuickConnect/Connect?Secret= every second with no identification at all, then POST /Users/AuthenticateWithQuickConnect with a small 'secret'.",
+    "source": "v0.55.2 providers/JellyfinProvider.tsx; exact forms in out/streamyfin-requests.txt",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "A run-out short code (400 or 404) stops the asking, but the dead code stays on the screen without a message. 0.56 says so.",
+    "source": "v0.55.2 providers/JellyfinProvider.tsx, components/login/Login.tsx, QuickConnectCodeModal.tsx; develop fa3f67cd",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "401 on a signed-in data call signs the person out silently. 403 does not, and Quick Connect routes are excepted.",
+    "source": "v0.55.2 utils/jellyfin/sessionExpiry.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "'Log out' in 0.55.2 only sends DELETE /Streamyfin/device/{id}. 0.56 also sends POST /Sessions/Logout.",
+    "source": "v0.55.2 providers/JellyfinProvider.tsx; develop #2522, 22 Nov 2026",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "On the first page the library rows and suggestions load only after both Resume and NextUp have succeeded.",
+    "source": "v0.55.2 components/home/Home.tsx",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Pictures are fetched without any sign-in.",
+    "source": "v0.55.2 utils/jellyfin/image/*",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Lists in addresses are sent as repeated names. Only the Seasons call uses one comma list, together with a shorter sign-in header.",
+    "source": "Requests sent by the app's own library @jellyfin/sdk 0.13.0 and written down (out/streamyfin-requests.txt); components/series/SeasonPicker.tsx",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The recording contains 36 different calls.",
+    "source": "tools/evening-requests.mjs with tools/recordevening.py",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "An evening needs 21 of the 36 calls.",
+    "source": "My classification of the table rows",
+    "sure": "my inference"
+   },
+   {
+    "claim": "PlaybackInfo: PlaySessionId is required, only MediaSources[0] is used, and TranscodingUrl always wins. Otherwise the app builds /Videos/{id}/stream?static=true&...&ApiKey= itself.",
+    "source": "v0.55.2 utils/jellyfin/media/getStreamUrl.ts, utils/nativePlayer/buildNativePlayerConfig.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The iPhone profile accepts practically every container, picture and sound format as an original. Only HEVC with range type DOVI (Dolby Vision profile 5) is excluded. The streaming profile is the same in 0.56.",
+    "source": "out/profiles-0.55.2.json and out/profiles-develop.json, produced by running the app's own functions",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Converting is therefore needed only for Dolby Vision profile 5, for a lower quality the person picks, and for odd formats.",
+    "source": "Conclusion from the profiles",
+    "sure": "my inference"
+   },
+   {
+    "claim": "In 0.55.2 a refused film address leaves an endless spinner; 0.56 shows a message.",
+    "source": "v0.55.2 modules/mpv-player/ios; develop #2603, 9 Dec 2026",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The app's player version (mpv 0.41.0, FFmpeg 8.1) sends the token header with every request and always fetches pieces 0 and 1 first. It waits for a piece 20 s late and skips a piece refused with 503.",
+    "source": "tools/trial.py with tools/logserver.py, logs in mpvtest/logs (Linux, matching versions, 23 Dec 2026)",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "With our own list for a repackaged film, 9 of 12 starts and jumps landed too late in an even film and 4 of 10 in a film with uneven frame times.",
+    "source": "tools/ours.py and tools/ourpieces.py against a private copy of today's server (23 Dec 2026)",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Making the list's first length 0.1 s shorter cured both films (12 of 12, 10 of 10). 0.002 s cured only the even film.",
+    "source": "tools/ours.py with shorter=0.1, 0.02 and 0.002",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Server away during an original: the player retries after 0, 1, 3 and 7 s. Away 6 s it carried on; away 20 s it reported the ordinary end of the film.",
+    "source": "tools/cuttrial.py",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Server away 6 s when a piece was due: the player skipped every remaining piece and then reported the ordinary end of the film. After an absence of 15 s during a pause, both kinds went on.",
+    "source": "tools/cuttrial.py",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "On the player's 'end of film' the app starts the next episode (the default setting) or closes the player.",
+    "source": "v0.55.2 MPVLayerRenderer.swift, PlayerViewModel.swift engineDidReachEnd, utils/atoms/settings.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Reports go out every 10 s while playing, at once on pause and on going on, and at the end; none during a pause. There is no 'watched' mark in them.",
+    "source": "v0.55.2 providers/NativePlayerProvider.tsx, utils/nativePlayer/applyProgressTick.ts, constants/Playback.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The next episode is found with adjacentTo and without userId.",
+    "source": "v0.55.2 hooks/usePlaybackManager.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "For a downloaded film the phone writes Played: false with every report up to 90 % (place 0 below 5 %) and Played: true above. It sends these values if its LastPlayedDate is newer than the server's.",
+    "source": "v0.55.2 hooks/usePlaybackManager.ts, hooks/useTwoWaySync.ts; thresholds unchanged in develop",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "0.55.2 keeps these marks per phone, not per person, so two accounts on one phone can mix them. 0.56 repairs this.",
+    "source": "Reading v0.55.2 hooks/useTwoWaySync.ts against the comments and changes in develop (#2439, #2475, Nov 2026)",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Our marks rule says watching never takes 'watched' back, and marks keep whole seconds.",
+    "source": "prog/library internal/library/marks.go",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "A download needs Policy.EnableContentDownloading and uses /Items/{MediaSource id}/Download?ApiKey=. It runs in iOS's background service, one film at a time, without a pause; a failure starts again from zero.",
+    "source": "v0.55.2 components/DownloadItem.tsx, providers/DownloadProvider.tsx, modules/background-downloader/ios",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Background downloads 'will handle resumption automatically' if the file is unchanged, the server sends ETag or Last-Modified, and it serves byte ranges.",
+    "source": "Apple URLSession documentation (pausing and resuming downloads; cancel(byProducingResumeData:)), read 23 Dec 2026",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Our original files are already sent with Accept-Ranges and Last-Modified, and If-Range works.",
+    "source": "tools/origheaders.py against today's server",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Today's server answers unknown addresses such as /socket or /web/ with its web page and status 200.",
+    "source": "tools/httpsfirst.py against today's server",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The live connection /socket is optional: the app tries 5 times, 10 s apart, then stays quiet.",
+    "source": "v0.55.2 providers/WebSocketProvider.tsx",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "0.56 makes 'Auto' quality the default and measures with /System/Endpoint and /Playback/BitrateTest.",
+    "source": "develop fa3f67cd (#2388, #2482, 14 Nov 2026)",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "0.56 asks for pictures only with id and tag, uses /UserFavoriteItems, requires ids of 32 hexadecimal digits, and opens /web/#/quickconnect?code=.",
+    "source": "develop fa3f67cd (#2564, #2305, #2565)",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "0.56 shows a DisplayMessage from the server anywhere in the app; 0.55.2 only in its older player page.",
+    "source": "develop components/ServerMessageNotice.tsx (#2710, 23 Dec 2026); v0.55.2 hooks/useWebsockets.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "For Chromecast, 0.56 hands the TV the access token itself. 0.55.2 hands over an address with ApiKey in it.",
+    "source": "develop utils/cast/jellyfinReceiver.ts; v0.55.2 casting code",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The phone reports itself as plain 'iPhone', because since iOS 16 the owner-given name needs a special entitlement.",
+    "source": "Apple documentation of UIDevice.name (read 23 Dec 2026) and v0.55.2 providers/JellyfinProvider.tsx",
+    "sure": "my inference"
+   }
+  ],
+  "files": [
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/streamyfin-operations.md : the table of all 60 operations in order (when, parameters, sign-in, fields read, what happens when missing or 404, first evening), the addresses the app builds itself, how its player fetches, what 0.56 changes, 18 consequences for our program, and how sure each part is",
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/streamyfin-requests.txt : 73 requests in exact form (method, address, sign-in, body), numbered like the table rows",
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/profiles-0.55.2.json : what the app says it can play (iPhone without and with AV1 hardware, download, Chromecast), produced by its own functions",
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/profiles-develop.json : the same for the unreleased 0.56",
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/call-sites-0.55.2.txt : every library call of the phone part with file, line and parameters",
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/out/notes-playing.txt : raw working notes, including the player trials and their numbers",
+   "/tmp/claude-0/s/468649698126/scratchpad/streamyfin-src/tools : small scripts to repeat everything (evening-requests.mjs with recordevening.py, profiles.mjs, logserver.py, trial.py, ours.py, ourpieces.py, cuttrial.py, httpsfirst.py, origheaders.py)"
+  ],
+  "unknown": [
+   "Nothing was run on a real iPhone: the whole evening still has to be tried on the owner's phone.",
+   "The App Store page could not be opened from here; the version comes from a search engine's copy and the project's releases page.",
+   "Whether the search for local servers works on an iPhone after all; no user report was found either way.",
+   "Whether the owner's iPhone finds the Windows laptop by its name with .local.",
+   "Whether the link streamyfin://login?apiUrl=... works when tapped in Safari.",
+   "Whether iOS really continues a broken download in this app, also with our 'Cache-Control: no-store'.",
+   "Whether the phone is content with mp4 pieces although its profile asks for ts pieces (the same player version on Linux is).",
+   "Whether browsers would accept a list whose first length is 0.1 s shorter; not needed if the app gets a list of its own.",
+   "How the player behaves when the PC is asleep rather than refusing connections; only a refused or closed connection was tried.",
+   "Whether several downloads in a row go on while the phone is locked; iOS may put off new ones.",
+   "Whether a Chromecast accepts a plain-http server at home, and which receiver 0.55.2 really uses.",
+   "When 0.56 will be released, and whether it will look exactly like today's main line."
+  ]
+ },
+ "find:real-server": {
+  "report": "WHAT WAS DONE\n\nThe newest Jellyfin server, 12.4.0 (published 26 October 2026), was fetched from the makers' registry. On 23 December 2026 \"latest\", \"12\" and \"12.4\" all point to it. Docker does not run here, so I unpacked the image and started the program as an ordinary user with its own folders, on a pretend home network with no way out. The index, settings and all ten layers match the published checksums, and Docker Hub and ghcr.io give the same index.\n\nIt read an invented library: 9 films (one in two versions, one in two parts), 2 shows (one with two seasons, a special and a double episode) and 3 own videos, with pictures and info files beside them. My script played several apps against it. The result is 1519 requests and answers with all headers, every message of the live connections, and the server's own description. The server and all my processes are stopped, by process id. I changed nothing in the repository.\n\nSTART WITH /tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/INDEX.txt. Below, \"09/002\" means rec/09-…/002-*.json.\n\nAN EVENING, STEP BY STEP\n\n1. Finding the server. The app shouts \"Who is JellyfinServer?\" by UDP to port 7359, or a person types the address. Then it asks GET /System/Info/Public without a sign-in.\n2. Short code. POST /QuickConnect/Initiate gives six digits (as text) and a long secret. The app polls GET /QuickConnect/Connect?secret=. A signed-in device approves with POST /QuickConnect/Authorize?code= (the answer is a bare true). The app swaps the secret for a token at POST /Users/AuthenticateWithQuickConnect; the answer has the same form as with a password.\n3. Every later request carries Authorization: MediaBrowser … Token=\"…\". Where a player cannot send headers, ?ApiKey=… stands in the address.\n4. First page: /UserViews, /UserItems/Resume, /Shows/NextUp, /Items/Latest. Then /Items, /Shows/{id}/Seasons and /Shows/{id}/Episodes.\n5. \"How do I play this\": POST /Items/{id}/PlaybackInfo with the device's profile. If no TranscodingUrl comes back, the app builds /Videos/{id}/stream?static=true… itself. Otherwise it follows the TranscodingUrl.\n6. While playing: /Sessions/Playing, /Progress and /Stopped, always answered 204. The live connection at /socket tells other devices about new marks.\n7. For a journey: /Items/{id}/Download?ApiKey=…. Afterwards the place comes home through POST /UserItems/{id}/UserData.\n\nWHAT YOU WOULD GET WRONG FROM THE DESCRIPTION ALONE (most harmful first)\n\n1. The product name. The description says only \"text, may be empty\". Streamyfin's sign-in page checks only the version (10.10 or newer). Afterwards it asks the same address on every network change and expects ProductName to be exactly \"Jellyfin Server\". With any other word you can sign in, but the first page then says there is no connection. The plan's rule about Jellyfin's name needs a decision here.\n2. Obligatory fields. The makers' Kotlin library (Android apps) throws away the WHOLE answer if one obligatory field is missing. Every track needs 10 fields, every source 17, every list TotalRecordCount and StartIndex. The same happens with an unknown word in an obligatory field, or an id in capitals without dashes. A date without a time zone does not fail; it silently becomes \"never\". The exact list is rec/kotlin-required.txt.\n3. The addresses a repackaged or converted film comes from (master.m3u8, main.m3u8, hls1/…) and the stop address are not in the description at all. Apps do not build them; they follow what they are handed. So ours can have its own form.\n4. SupportsDirectPlay and SupportsDirectStream always had the same value. Repackaging and converting both arrive as a TranscodingUrl. SupportsTranscoding stays true even when the film plays as it is.\n5. The sign-in header is described only as \"API key in Authorization\". Before signing in, the app must give Client, Device, DeviceId and Version; one missing means 400. The older ways (X-Emby-Token, X-Emby-Authorization, api_key=) are refused in a new 12.4 server until the owner turns them on.\n6. What reports do is not described. Past 90 per cent a film counts as watched, even while running. Under 5 per cent no place is kept. A film under 300 seconds stopped half way counts as watched. A stop WITHOUT a place marks the film as watched.\n7. Track numbers. Subtitle files beside the film come first, so number 0 can be a subtitle and the picture number 4.\n8. Unknown words in lists are dropped silently. An unknown kind means no filter, so everything comes back. Yes/no and numbers are strict: recursive=1 is a 400.\n9. Missing values are left out, not sent as null. The exception is ChannelId, which is always there and null.\n10. Some lists are bare, not wrapped in Items: Latest, Ancestors, Sessions, special features.\n11. 401 is a heavy word. Streamyfin ends the sign-in on any 401 except from the short-code addresses. A missing right must be 403.\n12. Error bodies are mixed: empty (most 401 and 403), JSON or plain text. A refusal to play is a 200 with an empty MediaSources and an ErrorCode.\n13. Pictures: the form follows the Accept header (WebP or JPEG). With the tag in the address they are kept for a year.\n14. The live connection's address, its keep-alive and the moments it speaks are not described; only the message forms are.\n\nFORMS IN SHORT\n\n- Ids go out as 32 small hex letters. They are taken with dashes, in capitals or in braces. Inside handed-out addresses the film's id has dashes.\n- Lengths and places are in ten-millionths of a second. Whole numbers only: \"10.0\" is refused.\n- Dates end in Z, mostly with 7 digits after the point, sometimes 6, 5 or 3.\n- Lists in an address are repeated or separated by commas. A bar or name[] is not understood.\n- Paths and parameter names are taken in any case. Unknown parameters are ignored.\n- Bodies must say JSON (415 otherwise). Field names in them are taken in any case.\n\nWHERE OUR SERVER SHOULD NOT COPY THE REAL ONE (a comparison must leave these out on purpose)\n\n- Film files, single subtitles and fonts open to anyone who knows the id. Even a conversion starts without a sign-in. After a sign-in is ended, the file still answers.\n  Refusing is safe for Streamyfin: it puts ApiKey on the film addresses, and the real server's subtitle addresses carry it too.\n- A person without the right to play or to download still gets the file.\n- 401 instead of 403 when an ordinary person deletes a film.\n- After a season is marked, asking for a single episode still gives the old mark until a restart.\n- Asking for an unknown genre or year answers 200 and invents it.\n- A film whose file is gone is still called playable.\n\nREADY TESTS FOR OUR SERVER (commands are in INDEX.txt)\n\n- replay.py asks another server the recorded questions and lists differences in form and, if wanted, in values.\n- kotlin_reader.py loads the saved answers into the makers' own Kotlin library. Java is enough.\n- play_table.py shows where playing is decided differently.\n- official_library.mjs runs an evening through the TypeScript library Streamyfin uses.\nAll four were tried on the recorded server itself and work. The plan's \"every field, every response loads\" can be tested with them.\n\nMY ADVICE FOR M5\n\n- Report 12.4.0 as the version. The Kotlin library names 12.0 as its smallest server, Streamyfin 10.10.\n- Always send every field in kotlin-required.txt, filled or false.\n- Keep /System/Info/Public open and fast. Streamyfin gives up after 8 seconds and then calls the server gone.\n- Answer unknown words in lists as the real server does, but write them to the log: that is how we learn what an app wanted.\n- Treat a stop without a place as \"keep the last reported place\", not as watched.\n- Support the current sign-in header and ApiKey first. Add the older ways only if a recording of Infuse shows it needs them.",
+  "facts": [
+   {
+    "claim": "Jellyfin 12.4.0 is the newest published server on 23 Dec 2026 (published 26 Oct 2026; latest = 12 = 12.4). Index sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 is the same at Docker Hub and ghcr.io; settings and ten layers match their checksums.",
+    "source": "Docker Hub and ghcr.io registries, read 23 Dec 2026",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The description (OpenAPI 3.0.4) has 364 operations; 56 name no sign-in, among them film streams, pictures, single subtitle files, fonts, public information, short code and sign-in. The sign-in scheme is described only as 'API key header parameter, Authorization'.",
+    "source": "rec/api-description-12.4.0.json",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Not in the description but answering: master.m3u8, main.m3u8, live.m3u8, hls1/main/N.mp4, DELETE /Videos/ActiveEncodings, /socket, and the older /Users/{id}/Items…, /PlayedItems, /FavoriteItems, /PlayingItems, /Views, /Images/Primary.",
+    "source": "rec/described-and-recorded.txt; 10/032-051, 14/009-032, 12/070-075",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Streamyfin 0.55.2 treats a server as gone unless ProductName is exactly 'Jellyfin Server'; the first page then shows a no-connection state instead of rows. It asks on start and on every network change, with 8 seconds' patience.",
+    "source": "Streamyfin v0.55.2 (9 Oct 2026): utils/serverUrl/probes/jellyfin.ts, providers/NetworkStatusProvider.tsx, components/home/Home.tsx line 510",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin's sign-in page checks only that the address answers and that the version is 10.10 or newer (an unreadable version is accepted). Without a typed scheme it tries https first, then http, 10 seconds each.",
+    "source": "Streamyfin v0.55.2: utils/jellyfin/checkServer.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The makers' Kotlin library 1.9.4 (26 Oct 2026) was made for server 12.4.0 and names 12.0.0 as the smallest server expected to work.",
+    "source": "jellyfin-sdk-kotlin v1.9.4: jellyfin-core Jellyfin.kt; ApiConstants in the published jar",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "858 of 860 recorded answers and live messages load in the Kotlin library with its own settings. The two that do not are old live-TV addresses my script matched to the wrong form.",
+    "source": "scripts/kotlin_reader.py, run 23 Dec 2026",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The Kotlin library refuses the whole answer for: a missing obligatory field, an unknown or wrongly written word in an obligatory field (Type 'movie'), an id in capitals without dashes, an empty id, a length with a point, a list that is null.",
+    "source": "tried one change at a time, work/throwaway/strict.py; rec/kotlin-required.txt",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The Kotlin library accepts unknown extra fields, ids with dashes, missing or null optional fields, unknown words in optional fields and numbers written as text.",
+    "source": "tried one change at a time, work/throwaway/strict.py",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "A date the Kotlin library cannot read (no time zone, only a day, nonsense) raises no error but becomes the smallest possible date.",
+    "source": "jellyfin-model-jvm 1.9.4 sources, DateTimeSerializer; loading confirmed by trial",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The makers' TypeScript libraries 0.13.0 (used by Streamyfin 0.55.2) and 1.0.2 (newest, 23 Oct 2026) both work with 12.4.0; both name 10.10.0 as smallest server. Only the intended 404 and 401 came back as errors.",
+    "source": "chapters 21 and 22",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Before signing in the TypeScript library sends Token=\"\" (empty) and percent-encodes names. The Kotlin library leaves Token out, percent-encodes too and writes ids with dashes. Both repeat list parameters.",
+    "source": "chapters 21, 22; Kotlin AuthorizationHeaderBuilder.kt and UrlBuilder.kt v1.9.4",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "UDP 'Who is JellyfinServer?' to port 7359 is answered with one JSON object: Address, Id, Name, EndpointAddress null. Words of older programs get no answer.",
+    "source": "rec/01-finding-the-server/discovery-udp.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "A short code lives 10 minutes whether asked about or not (200 at 580 s, 404 'Unknown secret' at 600 s).",
+    "source": "chapter 23",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "After approval, signing in with the secret worked at 20 to 310 seconds and was refused with 404 at about 600 seconds, while the state question still said approved.",
+    "source": "chapters 23b and 23/006-007",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Short code answers: wrong secret 404, sign-in before approval 404, unknown code 404, code typed with dash or blank 404, approving for another person 403, approving twice 500, switched off: start gives 401.",
+    "source": "02/041-057, 02/107-109",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Signing in needs Client, Device, DeviceId and Version in the header; one missing or no header at all is 400. Values may stand without quotes; a wrong password or unknown name is 401 with text.",
+    "source": "02/001-033",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "In a new 12.4 server X-Emby-Token, X-MediaBrowser-Token, X-Emby-Authorization, the scheme Emby and ?api_key= are refused; all work once the owner sets EnableLegacyAuthorization. ?ApiKey= works in any case of letters.",
+    "source": "02/064-087",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The same person signing in again on the same DeviceId ends the earlier token; another person on that DeviceId does not.",
+    "source": "02/088-093",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "A person without a password signs in with Pw empty, null or left out; any other word is 401. HasPassword says true all the same.",
+    "source": "chapter 26",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Ids go out as 32 small hex letters although described as uuid; the film's id has dashes inside TranscodingUrl and DeliveryUrl. Dashes, capitals and braces are accepted when sent; a word instead of an id is 400.",
+    "source": "rec/described-and-recorded.txt; 19/001-014",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Dates end in Z with 7, 6, 5 or 3 digits after the point; 'never' is 0001-01-01T00:00:00.0000000Z.",
+    "source": "rec/described-and-recorded.txt",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Fields without a value are left out. Null appears for ChannelId (always) and for ParentId on roots, genres, people and some views.",
+    "source": "rec/fields.txt, rec/described-and-recorded.txt",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Unknown words for kinds, sorting, filters and fields are dropped silently: includeItemTypes=Film gave all 32 items. A bar or name[] in place of commas is dropped too.",
+    "source": "19/027-048, 04/003",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "recursive=1 or yes, a limit that is text, a fraction or too big, and a date word are 400. limit=-1 or an empty limit means no limit; limit=0 gives only the count.",
+    "source": "19/015-045, 04/013",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Report bodies: field names in any case; numbers as text accepted; 10.0, yes/no as text, number or null, a comma at the end and an unknown word are 400; no or wrong content type is 415.",
+    "source": "19/077-107",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Subtitle files beside a film come first in MediaStreams, so index 0 can be a subtitle; the numbering is the one apps send back as AudioStreamIndex and SubtitleStreamIndex (-1 = none).",
+    "source": "05/002, 09/034-060",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "/Items/Latest, Ancestors, Images, SpecialFeatures, LocalTrailers, Sessions, GroupingOptions and Recommendations answer with a bare list, not {Items, TotalRecordCount, StartIndex}.",
+    "source": "03/015-017, 05/016-023",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "In PlaybackInfo SupportsDirectPlay and SupportsDirectStream always had the same value; repackaging and converting both come as TranscodingUrl; SupportsTranscoding stays true when the film plays as it is.",
+    "source": "rec/how-to-play-table.txt (chapter 09)",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "With the iPhone-like profile: MP4 with H.264 or hvc1 HEVC plays as it is; H.264 in Matroska is repackaged with AAC, AC-3 or E-AC-3 kept; DTS and TrueHD sound, XviD and VP9 are converted; styled and picture subtitles are burned in.",
+    "source": "rec/how-to-play-table.txt; 10/032-046, 10b/001-039",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "HDR kept for a device that can show it is offered as two entries: HEVC with VIDEO-RANGE=PQ first, H.264 SDR second.",
+    "source": "10b/010, chapters 10c and 10d",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "An HDR film whose file named no bit rate was converted every time; with bit-rate figures in the file the picture was kept.",
+    "source": "a first run on 23 Dec 2026 whose recording was replaced; only the note remains",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "No profile, an empty body or GET calls every film playable as it is; an empty profile {} allows nothing; another film's source gives 200 with MediaSources [] and ErrorCode NoCompatibleStream. Streamyfin reads that ErrorCode.",
+    "source": "09/089-102; Streamyfin utils/jellyfin/media/getStreamUrl.ts",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "TranscodingUrl is relative to the server, carries ApiKey=<the person's token> and no start time.",
+    "source": "09/002, 09/076",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "/Videos/{id}/stream answers without any sign-in, with a wrong or ended token and for a person who may not play; without static=true it even starts a conversion unsigned.",
+    "source": "10/012-014, 10/031, 10b/051, 10b/054, 17/013",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Chunk lists, chunks, preview sheets, subtitle lists and downloads need the token (401); single subtitle files, subtitle pieces, fonts and pictures do not.",
+    "source": "10/036-038, 10b/008-009, 08/070, 16/005, 11/012, 11/068",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Subtitle addresses handed out (DeliveryUrl) contain ApiKey, and Streamyfin fetches outside subtitles for a download with the Authorization header, so a server that demands a sign-in there loses nothing with Streamyfin.",
+    "source": "11/001, 11/006; Streamyfin additionalDownloads.test.ts",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Film files: 206 with Content-Range, 416 past the end, two or broken ranges give 200 and the whole file, Last-Modified but no ETag. Converted single streams have no length and Accept-Ranges: none.",
+    "source": "10/001-011, 10b/048-050",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Pictures: WebP if Accept names it, else JPEG; with tag kept a year (immutable), even if the tag is wrong; never enlarged; a missing picture is 404, an unknown kind 400.",
+    "source": "08/002-049",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Start raises PlayCount at once; past 90 % the film is Played with place 0 even while running; under 5 % no place; a 60-second film stopped half way is Played; stop without PositionTicks gives Played and one more count; 'failed' does not.",
+    "source": "12/002-038; limits 5/90/300 in the server's settings",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "An app that falls silent: the sessions list counts its place on by itself and says playing for minutes; after about 555 seconds the server ends it. The saved place is the last reported one (100 s).",
+    "source": "chapter 12c; run/server-first-run.log",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "NextUp with enableResumable=false, which Streamyfin sends, leaves out an episode that is already begun; the list can then be empty.",
+    "source": "12/049-050, 13/011-014",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "After a season is marked, lists and the isPlayed filter show its episodes as watched, but asking for one episode by id still says not watched until the server restarts; after unmarking it is wrong the other way round.",
+    "source": "25/049-073, chapter 25b",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The cause is a memory of single marks that a season's mark does not refresh.",
+    "source": "chapter 25b (right after a restart)",
+    "sure": "my inference"
+   },
+   {
+    "claim": "POST /UserItems/{id}/UserData sets place, date and Played independently and keeps the date given; it is what Streamyfin sends after a journey.",
+    "source": "14/033-039, 18/047-049; Streamyfin source",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The sound language wish works only with PlayDefaultAudioTrack=false; 'ger' and 'deu' are then both understood. Otherwise the track marked as default wins.",
+    "source": "25/007-026",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Live connection: opened with ?ApiKey= or the header, 403 without. The server first says ForceKeepAlive 60; the app must send KeepAlive. Broken JSON or an unknown word closes it. Of several connections of one sign-in only one gets events.",
+    "source": "15/socket-*.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "UserDataChanged comes about half a second after a mark, only to the person concerned; LibraryChanged came about 91 seconds after a film was laid in.",
+    "source": "15/socket-phone.json, 15/socket-owner.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Ending a device's sign-in gives 401 at once on everything signed, including the next chunk, and closes the live connection within 0.02 s; the film file and pictures still answer.",
+    "source": "17/009-019 and live-connection-old-phone.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "/Items/{id}/Download gives the whole file with length, ranges and the name on disk; HEAD is 405; without the right 403, but the sister address /File and the stream still give the film.",
+    "source": "chapter 16",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "An ordinary person deleting a film gets 401 although signed in. Streamyfin ends the sign-in on any 401 except from the short-code addresses.",
+    "source": "18/060; Streamyfin utils/jellyfin/sessionExpiry.ts",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "A film whose file is gone is still offered as playable; then the file answers 404 and the first chunk 500. An unreadable file is offered as convertible and the list answers 500.",
+    "source": "chapter 24",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Restart: connections refused, then 503 text/html 'loading' without Retry-After. It took 34 s with a live connection open and 3 s without. Sign-ins hold, and old chunk addresses go on working.",
+    "source": "chapters 20 and 25b",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "On a cold start the public information answers for about two seconds with small first letters (serverName), then refuses, then 503, then the usual form after 5.5 s.",
+    "source": "rec/20b-a-cold-start/changes.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "POST /System/Restart is open to local access or the owner; an ordinary person's request on the home network really restarted the server.",
+    "source": "description (LocalAccessOrRequiresElevation); a first run of chapter 18 whose recording was replaced",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "From 10.11 to 12.4 the description went from 388 to 364 operations; 25 are gone (all chunk lists, PlayingItems, MusicGenres …), one is new; most of the gone ones that I asked still answer.",
+    "source": "TypeScript library 0.13.0 (API 10.11.1) held against the 12.4.0 description; 19/121-143",
+    "sure": "seen in source or description"
+   }
+  ],
+  "files": [
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/INDEX.txt : start here. Where everything is, the people, the library with ids, the chapters, one example per address and answer number, commands for testing another server, how to start the real one again",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/ALL-EXCHANGES.txt : one line for each of the 1519 exchanges, in order",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/api-description-12.4.0.json : the server's own API description",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/<chapter>/NNN-name.json : one exchange each, with full request and answer; the untouched bytes are in raw/, live connections in live-connection*.json and socket-*.json",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/fields.txt : for each kind of object, which fields are always, sometimes or never sent, with an example",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/kotlin-required.txt : the fields and words without which the makers' Kotlin library refuses a whole answer",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/how-to-play-table.txt : what the server decided for each film, device profile, sound and subtitle track",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/rec/described-and-recorded.txt : all recordings held against the description",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/lib/media : the invented library (663 MB); put it into our own server to compare",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/scripts/replay.py : asks another server the recorded questions and lists the differences; --save keeps its answers",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/scripts/kotlin_reader.py : loads saved answers into the makers' Kotlin library (needs only Java)",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/scripts/play_table.py : where another server decides differently how a film is played",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/scripts/official_library.mjs : an evening asked by the makers' TypeScript library, against any address",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/scripts/profiles.py : the three device profiles",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/scripts/start-server.sh and on-phone.sh : start the real server again with the same people and library, and ask it from the pretend phone",
+   "/tmp/claude-0/s/468649698126/scratchpad/jf-real/image/root : the unpacked program. Its web page (jellyfin/jellyfin-web) and *.xml files must not be read (the plan's licence rule)"
+  ],
+  "unknown": [
+   "What Infuse asks: its program is closed and nothing of it was recorded, including which way of signing in it uses and whether it needs the older headers.",
+   "What Swiftfin asks: I did not read its source or that of the Swift library.",
+   "No real iPhone took part: which headers iOS adds, and how Apple's player takes these chunk lists, is not known.",
+   "'As Streamyfin asks' means parameters read from its source and sent by my script; the app itself never ran.",
+   "The Kotlin library was used only to read answers; no Android app and no Kotlin code that asks was run.",
+   "Older servers (10.10, 10.11) were not recorded; their behaviour may differ, only their list of operations was compared.",
+   "Not in the library, so not seen: Dolby Vision, HDR10+, music, photos, live TV, very large lists.",
+   "No graphics card here, so nothing about conversion with one, and the times in the files say nothing about speed.",
+   "The exact moment between 310 and 600 seconds when an approved short code can no longer be used.",
+   "How long the real server keeps a conversion running after an app goes away was not measured.",
+   "Whether the product name 'Jellyfin Server' in the public information is acceptable under the plan's rule about Jellyfin's name: that is a decision, not a finding."
+  ]
+ }
+}
