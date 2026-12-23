@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/subs/substest"
@@ -130,6 +132,62 @@ func TestReadingABroadcastCaptionsSize(t *testing.T) {
 		if w, h, ok := dvbSize(c.caption); w != c.w || h != c.h || ok != c.ok {
 			t.Errorf("%s: %d by %d, %v", name, w, h, ok)
 		}
+	}
+}
+
+// The clock of a TV channel starts over from zero every 26 and a half hours.
+// A caption that a recording has from just before that has no time any more
+// in the file ffmpeg copies it into, and is never drawn. So it is counted as
+// lost, and the track is not said to begin with it.
+func TestACaptionFromBeforeTheClockStartsOverIsLost(t *testing.T) {
+	const (
+		shows = "\x0F\x10\x00\x01\x00\x08\x05\x00\x01\x00\x00\x00\x00\x00\x0F\x80\x00\x01\x00\x00"
+		takes = "\x0F\x10\x00\x01\x00\x02\x05\x00\x0F\x80\x00\x01\x00\x00"
+	)
+	up := func(ms int64) textCaption { return textCaption{startMs: ms, words: shows} }
+	down := func(ms int64) textCaption { return textCaption{startMs: ms, words: takes} }
+	for name, c := range map[string]struct {
+		codec    string
+		captions []textCaption
+		first    int64
+		lost     int
+	}{
+		"none is":             {"S_DVBSUB", []textCaption{up(0), down(2000), up(5000)}, 0, 0},
+		"two are":             {"S_DVBSUB", []textCaption{up(-14318), down(-12000), up(-9000), down(-5000), up(21803), down(23000)}, 21803, 2},
+		"twelve are":          {"S_DVBSUB", append(slices.Repeat([]textCaption{up(-9000), down(-8000)}, 12), up(300)), 300, 12},
+		"all are":             {"S_DVBSUB", []textCaption{up(-14318), down(-12000)}, -1, 1},
+		"one of a DVD's":      {"S_VOBSUB", []textCaption{{-3000, 1000, "a picture"}, {2000, 1000, "a picture"}}, 2000, 1},
+		"it is not said what": {"S_DVBSUB", []textCaption{{-3000, 0, "nothing that is known"}, up(100)}, 100, 0},
+	} {
+		got, err := keepMKS(written(t, "p0.mks", textMKS(c.codec, c.captions...)))
+		if err != nil || got.FirstMs != c.first || got.lost != c.lost {
+			t.Errorf("%s: begins at %d and has lost %d (%v), want %d and %d", name, got.FirstMs, got.lost, err, c.first, c.lost)
+		}
+	}
+
+	// And in a real one: the clock starts over 95,443.7 seconds after zero,
+	// here a little more than four seconds into the recording.
+	tl := tools(t)
+	film := filepath.Join(t.TempDir(), "midnight.ts")
+	made(t, tl, "-copyts", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=9", "-f", "lavfi", "-i", "sine=duration=9",
+		"-fix_sub_duration", "-i", written(t, "two.sup", pgs(t, 720, 576, []substest.Caption{
+			{StartMs: 1000, EndMs: 2000, X: 200, Y: 400, W: 300, H: 60, Colour: color.NRGBA{255, 0, 0, 255}},
+			{StartMs: 6000, EndMs: 7000, X: 200, Y: 400, W: 300, H: 60, Colour: color.NRGBA{255, 0, 0, 255}},
+		})),
+		"-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "mp2", "-c:s", "dvbsub", "-output_ts_offset", "95438", "-f", "mpegts", film)
+	dir, res, _ := extracted(t, tl, film)
+	if len(res.Tracks) != 1 || !res.Tracks[0].Done || res.Tracks[0].Lost != 1 || res.Tracks[0].FirstMs < 1000 || res.Tracks[0].FirstMs > 2500 {
+		t.Fatalf("%+v", res)
+	}
+	// What is counted is what a player cannot find a time for.
+	var untimed int
+	for _, line := range asked(t, tl, "-show_entries", "packet=pts_time", "-of", "csv=p=0", filepath.Join(dir, "p0.mks")) {
+		if strings.HasPrefix(line, "N/A") {
+			untimed++
+		}
+	}
+	if untimed == 0 {
+		t.Error("the caption that is counted as lost has a time")
 	}
 }
 
