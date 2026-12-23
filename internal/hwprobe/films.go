@@ -7,7 +7,7 @@ import (
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 )
 
-// The test never opens a film of the owner's. It makes its own: four short
+// The test never opens a film of the owner's. It makes its own: five short
 // ones that are converted in every way the card offers, and twelve tiny ones
 // that only show which formats a card can decode.
 //
@@ -44,7 +44,7 @@ const (
 	hlg            // the HDR of television, and of what iPhones record
 )
 
-// film is one of the four, with everything the test has to know about it. The
+// film is one of the five, with everything the test has to know about it. The
 // times are in milliseconds on the film's own clock.
 type film struct {
 	id, file      string
@@ -66,6 +66,8 @@ type film struct {
 	w, h int // what it is converted to
 	maxK int // and the most that may take, in thousands of bits a second
 
+	// makeLimit is for making it behind everything else the PC does. If that is
+	// not enough it is made once more, in its turn and in twice the time.
 	makeLimit, runLimit time.Duration
 
 	// Worked out from the above by the program's own arithmetic (see plan).
@@ -89,8 +91,16 @@ func usualFilms() map[string]*film {
 			encode: fmt.Sprintf(x265, "6000k", ""),
 			frames: 72, first: 0, last: 2961, end: 3003, w: 1280, h: 720, maxK: 5000,
 			makeLimit: 30 * time.Second, runLimit: 45 * time.Second},
-		// Key frames six seconds apart in a kind of file that has no list of
-		// them: a jump has to start reading long before the place it is for.
+		// Key frames five and a half seconds apart: a jump begins at the one before
+		// the place it is for, and everything from there on has to be decoded first.
+		&film{id: "far", file: "far.mkv", width: 1280, height: 720, seconds: 14, needs: []string{"libx264"},
+			encode: "-c:v libx264 -preset veryfast -b:v 4000k -maxrate 6000k -bufsize 8000k -profile:v high -g 132 -keyint_min 132 -sc_threshold 0 -bf 2 -f matroska",
+			frames: 336, first: 0, last: 13972, end: 14014, jump: 4, lead: 2000, w: 1280, h: 720, maxK: 5000,
+			makeLimit: 30 * time.Second, runLimit: 45 * time.Second},
+		// The same in a kind of file that has no list of its key frames, as
+		// recordings from television: a jump has to start reading long before the
+		// place. Such films are never decoded on the card (1.5), so this one is only
+		// for the path where the card does nothing but encode.
 		&film{id: "gaps", file: "gaps.ts", width: 1280, height: 720, seconds: 14, needs: []string{"libx264"},
 			encode: "-c:v libx264 -preset veryfast -b:v 4000k -maxrate 6000k -bufsize 8000k -profile:v high -g 144 -keyint_min 144 -sc_threshold 0 -bf 2 -f mpegts",
 			frames: 336, first: 1483, last: 15456, end: 15497, clockStart: 1483, jump: 3, lead: 6506, w: 1280, h: 720, maxK: 5000,
@@ -112,7 +122,7 @@ func plan(films ...*film) map[string]*film {
 
 // filmOrder is the order the films are made in, which is also the order they
 // are listed in wherever all of them are.
-var filmOrder = []string{"sdr", "hdr", "gaps", "hlg"}
+var filmOrder = []string{"sdr", "hdr", "far", "gaps", "hlg"}
 
 // inBT709 says of every frame that its colours are those of ordinary video. It
 // is said of an ordinary film, and of every converted one.

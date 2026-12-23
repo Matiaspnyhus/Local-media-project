@@ -26,6 +26,16 @@ func filesIn(t *testing.T, dir string) (names []string) {
 	return names
 }
 
+// over is what a test does at its end.
+func over(t *testing.T, dir string, r *Report, state string) {
+	t.Helper()
+	r.State = state
+	if err := write(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	remove(dir, []string{runningName})
+}
+
 func TestFourReportsAreKept(t *testing.T) {
 	dir := t.TempDir()
 	if r, err := Latest(dir); r != nil || err != nil {
@@ -42,10 +52,10 @@ func TestFourReportsAreKept(t *testing.T) {
 		if err := begin(dir, r); err != nil {
 			t.Fatal(err)
 		}
-		r.State = stateFinished
-		if err := write(dir, r); err != nil {
-			t.Fatal(err)
+		if now, err := Latest(dir); err != nil || now.App != fmt.Sprint(i) || now.State != stateRunning {
+			t.Errorf("while test %d runs the newest is %+v, %v", i, now, err)
 		}
+		over(t, dir, r, stateFinished)
 		if last, err := Latest(dir); err != nil || last.App != fmt.Sprint(i) || last.State != stateFinished {
 			t.Errorf("after test %d the newest is %+v, %v", i, last, err)
 		}
@@ -79,6 +89,50 @@ func TestFourReportsAreKept(t *testing.T) {
 	}
 }
 
+// Films that are started at the wrong moment cut one test short after the other.
+// What the last whole one found out is still there after any number of them.
+func TestTheLastWholeTestStays(t *testing.T) {
+	dir := t.TempDir()
+	if r, err := LastWhole(dir); r != nil || err != nil {
+		t.Errorf("where there is no report: %v, %v", r, err)
+	}
+	apps := func() (all []string) {
+		for _, name := range reportNames {
+			if r, err := read(dir, name); err == nil {
+				all = append(all, r.App)
+			}
+		}
+		return all
+	}
+	made := func(app, state string) {
+		r := &Report{Version: Version, State: stateRunning, App: app}
+		if err := begin(dir, r); err != nil {
+			t.Fatal(err)
+		}
+		over(t, dir, r, state)
+	}
+	made("older", stateFinished)
+	made("whole", stateFinished)
+	for i := range 6 {
+		made(fmt.Sprint("cut short ", i), stateCancelled)
+		if r, err := LastWhole(dir); err != nil || r == nil || r.App != "whole" {
+			t.Fatalf("after %d that were cut short the last whole one is %+v, %v", i+1, r, err)
+		}
+	}
+	if got := apps(); !slices.Equal(got, []string{"cut short 5", "cut short 4", "cut short 3", "whole"}) {
+		t.Errorf("the reports are %q", got)
+	}
+	// One that ran out of time did as much as it could, and the next takes its turn.
+	made("long", stateOutOfTime)
+	made("cut short 6", stateCancelled)
+	if r, _ := LastWhole(dir); r.App != "long" {
+		t.Errorf("the last whole one is %q", r.App)
+	}
+	if got := apps(); !slices.Equal(got, []string{"cut short 6", "long", "cut short 5", "cut short 4"}) {
+		t.Errorf("the reports are %q", got)
+	}
+}
+
 // What the file holds is told to the owner in a sentence beside the download. A
 // new name at the top means that the sentence may have to change: it is in the
 // document, section 4.
@@ -88,8 +142,8 @@ func TestTopOfTheReport(t *testing.T) {
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		names = append(names, name)
 	}
-	want := []string{"version", "app", "state", "cause", "started", "tookMs", "sinceLastTestSec", "inFlight", "pc", "nvidiaSmi", "converter", "films", "runs", "comparisons",
-		"decoding", "notTried", "notKnown", "privateWordsNotSearchable"}
+	want := []string{"version", "app", "state", "cause", "started", "tookMs", "sinceLastTestSec", "inFlight", "slept", "pc", "nvidiaSmi", "converter", "films", "runs",
+		"comparisons", "decoding", "notTried", "notKnown", "privateWordsNotSearchable", "stills"}
 	if !slices.Equal(names, want) {
 		t.Errorf("the report holds %q: look at the sentence beside the download, then change this list", names)
 	}
@@ -144,6 +198,19 @@ func TestReportStaysSmall(t *testing.T) {
 	}
 	if b, err = r.encode(); err != nil || len(b) > maxReport {
 		t.Errorf("%d bytes of failures alone, %v", len(b), err)
+	}
+
+	// Pictures are worth more than what the drivers said, as long as there is room
+	// for any. The first ones are those of the way that is most likely to be used.
+	for i := range 9 {
+		r.Stills = append(r.Stills, Still{Of: fmt.Sprint(i), JPEG: make([]byte, maxStill)})
+	}
+	back = Report{}
+	if b, err = r.encode(); err != nil || len(b) > maxReport || json.Unmarshal(b, &back) != nil {
+		t.Fatalf("%d bytes with pictures, %v", len(b), err)
+	}
+	if n := len(back.Stills); n < 4 || n > 6 || back.Stills[0].Of != "0" || len(back.Stills[n-1].JPEG) != maxStill || len(r.Stills) != 9 {
+		t.Errorf("%d pictures are left", n)
 	}
 }
 
@@ -249,6 +316,53 @@ func TestProgramGoesDownBetweenRuns(t *testing.T) {
 	}
 }
 
+// The test is over, and its last word cannot be written: the disk is full, or
+// something has hold of the file. What is on the disk then says that a run is
+// going on. The next start must not take that for a PC that went down.
+func TestTheLastReportCannotBeWritten(t *testing.T) {
+	exe := standIn{How: "pretend", Rules: []answer{refusedCard}}.use(t)
+	o := options(t, exe, exe)
+	inTheWay := filepath.Join(o.Dir, newName)
+	b := quickBench()
+	b.power = func() *Power { // the last thing that is asked before the report is written for the last time
+		if err := os.MkdirAll(filepath.Join(inTheWay, "in the way"), 0o700); err != nil {
+			t.Error(err)
+		}
+		return nil
+	}
+	r, err := runTest(context.Background(), o, b)
+	if err != nil || r.State != stateUnwritten {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	look := func(when string) {
+		t.Helper()
+		last, err := Latest(o.Dir)
+		if err != nil || last == nil || last.State != stateUnwritten || last.InFlight != nil || len(last.Runs) != len(r.Runs) {
+			t.Fatalf("%s: %+v, %v", when, last, err)
+		}
+		if v := Judge(last); v.DownWith != "" || !slices.Equal(v.Notes, []string{"could-not-write"}) || v.Vendors[nvidia].Word == wordWentDown || v.Vendors[intel].Word == wordWentDown {
+			t.Errorf("%s: %+v", when, v)
+		}
+	}
+	look("at once")
+	if err := Recover(o.Dir); err == nil {
+		t.Error("nobody was told that the report still cannot be written")
+	}
+	look("at the next start, with the disk as full as before")
+	os.Remove(filepath.Join(inTheWay, "in the way"))
+	os.Remove(inTheWay)
+	if err := Recover(o.Dir); err != nil {
+		t.Error(err)
+	}
+	look("once there is room")
+	if last, _ := readAsItIs(o.Dir, reportNames[0]); last.State != stateUnwritten {
+		t.Errorf("the disk still says %q", last.State)
+	}
+	if got := filesIn(t, o.Dir); !slices.Equal(got, []string{reportNames[0]}) {
+		t.Errorf("the folder holds %q", got)
+	}
+}
+
 // When the report cannot be written there is no use in a run that opens a card:
 // what it finds out would be lost, and a crash could not be explained.
 func TestReportCannotBeWritten(t *testing.T) {
@@ -283,6 +397,9 @@ func TestReportCannotBeWritten(t *testing.T) {
 	}
 	if left := filesIn(t, o.WorkDir); len(left) != 0 {
 		t.Errorf("left behind: %q", left)
+	}
+	if isRunning(o.Dir) {
+		t.Error("the disk says that the test is still running")
 	}
 
 	// And when not even the first can be written, there is no test.

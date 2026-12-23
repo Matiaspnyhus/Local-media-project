@@ -1,8 +1,11 @@
 package hwprobe
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image/jpeg"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
@@ -81,9 +84,12 @@ func onProcessor(args []string) (all []string) {
 				}
 				return ""
 			}
-			most, _ := strconv.Atoi(strings.TrimSuffix(value("-maxrate"), "k"))
-			all = append(all, strings.Fields(fmt.Sprintf("-c:v libx264 -preset veryfast -crf 22 -maxrate %dk -bufsize %dk -profile:v high -bf %s -sc_threshold 0 -g %s -forced-idr 1",
-				most, 2*most, value("-bf"), value("-g")))...)
+			ceiling := ""
+			if most, _ := strconv.Atoi(strings.TrimSuffix(value("-maxrate"), "k")); most > 0 {
+				ceiling = fmt.Sprintf("-maxrate %dk -bufsize %dk ", most, 2*most)
+			}
+			all = append(all, strings.Fields(fmt.Sprintf("-c:v libx264 -preset veryfast -crf 22 %s-profile:v high -bf %s -sc_threshold 0 -g %s -forced-idr 1",
+				ceiling, value("-bf"), value("-g")))...)
 			i = end - 1
 		default:
 			for _, size := range []*regexp.Regexp{cardSize, intelSize} {
@@ -136,6 +142,27 @@ var mistakes = map[string]func([]string) []string{
 	"HDR not made normal": inPicture(func(p string) string {
 		return regexp.MustCompile(`tonemapx=[^,]*:format=`).ReplaceAllString(p, "format=")
 	}),
+	// Its brightness is right, and its colours are a fifth too weak.
+	"pale colours": inPicture(func(p string) string { return p + ",lutyuv=u=128+(val-128)*0.8:v=128+(val-128)*0.8" }),
+	// The picture is right, and what the film says of it is not. A device goes by
+	// that: it may show the picture in the wrong colours or the wrong shape, or
+	// refuse it.
+	"says that it is HDR": inPicture(func(p string) string {
+		i := strings.LastIndex(p, "setparams=")
+		return p[:i] + "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt709:range=tv"
+	}),
+	// (The file says it, and the picture data does not.)
+	"says nothing of its colours": before("-fps_mode", "-bsf:v", "h264_metadata=colour_primaries=2:transfer_characteristics=2:matrix_coefficients=2"),
+	"dots that are not square":    inPicture(func(p string) string { return p + ",setsar=4/3" }),
+	"a level that phones refuse":  before("-fps_mode", "-level", "6.2"),
+	"ten bits where eight will do": func(a []string) []string {
+		return setting("-profile:v", "high10")(inPicture(func(p string) string { return p + ",format=yuv420p10le" })(a))
+	},
+}
+
+// before puts more words in front of one.
+func before(word string, more ...string) func([]string) []string {
+	return func(a []string) []string { return slices.Insert(slices.Clone(a), slices.Index(a, word), more...) }
 }
 
 func withoutKeys(a []string) []string {
@@ -166,7 +193,7 @@ func inPicture(change func(string) string) func([]string) []string {
 	}
 }
 
-// smallFilms are the four films with very few dots, so that converting them takes
+// smallFilms are the five films with very few dots, so that converting them takes
 // a moment and not half a minute. Nothing else about them is different: they are
 // as long, have as many frames, and are cut at the same places.
 func smallFilms() map[string]*film {
@@ -187,10 +214,10 @@ func twinBench() *bench {
 	return b
 }
 
-// unmeasured leaves out what the speeds say: on a PC that does other things
-// meanwhile, and with looks as short as here, they say nothing.
+// unmeasured leaves out what the speeds and the waiting say: on a PC that does
+// other things meanwhile, and with looks as short as here, they say nothing.
 func unmeasured(words []string) []string {
-	return slices.DeleteFunc(slices.Clone(words), func(w string) bool { return w == notSpeed || w == notFaster })
+	return slices.DeleteFunc(slices.Clone(words), func(w string) bool { return w == notSpeed || w == notFaster || w == notPrompt })
 }
 
 // The whole test, on real films. Every path has to come through every check.
@@ -228,13 +255,20 @@ func TestTwin(t *testing.T) {
 				continue
 			}
 			if film == "hlg" { // it is too short for a jump
-				if c := g.like[path+"/hlg/whole:picture"]; path != software && (c == nil || c.Average < sameAverage || c.Lowest < sameLowest) {
+				if c := g.like[path+"/hlg/whole:picture"]; path != software && (c == nil || !c.close()) {
 					t.Errorf("%s with hlg: %+v", path, c)
 				}
 				continue
 			}
-			g.checks(path, film, true, func(w string) { t.Errorf("against %s with %s stands: %s", path, film, w) })
+			g.checks(path, film, func(w string) {
+				if w != notPrompt {
+					t.Errorf("against %s with %s stands: %s", path, film, w)
+				}
+			})
 		}
+	}
+	if len(r.Stills) > 0 {
+		t.Errorf("there are %d pictures of films that are the same", len(r.Stills))
 	}
 	for _, c := range r.Comparisons {
 		if c.Frames != c.Wanted || c.Average < 30 {
@@ -285,22 +319,31 @@ func TestMistakesAreNoticed(t *testing.T) {
 		name, path, film string
 		want             []string // what has to stand against the path
 		may              []string // and what may
+		short            bool     // the whole film is enough to see it, and no jump is made
 	}
 	list := []mistake{
-		{"no key frames asked for", nvidiaEncode, "sdr", []string{notKeys}, nil},
-		{"the card counts for itself", nvidiaFull, "sdr", []string{notKeys}, nil},
-		{"a key frame at every new scene", nvidiaEncode, "sdr", []string{notKeys}, nil},
-		{"frames stored out of order", nvidiaFull, "sdr", []string{notOrder, notTimes}, nil},
-		{"a clock of its own", nvidiaEncode, "sdr", []string{notKeys, notTimes, notPicture}, nil},
-		{"another size after a jump", nvidiaFull, "sdr", []string{notHeader, notPicture, notJoin}, nil},
-		{"the picture is one frame late", nvidiaEncode, "sdr", []string{notPicture, notJoin}, nil},
-		{"two colours changed over", nvidiaFull, "sdr", []string{notPicture, notJoin}, nil},
-		{"far too many bits", nvidiaEncode, "sdr", []string{notRate}, nil},
+		{"no key frames asked for", nvidiaEncode, "sdr", []string{notKeys}, nil, false},
+		{"the card counts for itself", nvidiaFull, "sdr", []string{notKeys}, nil, false},
+		{"a key frame at every new scene", nvidiaEncode, "sdr", []string{notKeys}, nil, false},
+		// (On so few dots another way of storing the same picture is already seen.)
+		{"frames stored out of order", nvidiaFull, "sdr", []string{notOrder, notTimes}, []string{notSure}, false},
+		{"a clock of its own", nvidiaEncode, "sdr", []string{notKeys, notTimes, notPicture}, nil, false},
+		{"another size after a jump", nvidiaFull, "sdr", []string{notHeader, notMarks, notPicture, notJoin}, nil, false},
+		{"the picture is one frame late", nvidiaEncode, "sdr", []string{notPicture, notJoin}, nil, false},
+		{"two colours changed over", nvidiaFull, "sdr", []string{notPicture, notJoin}, nil, false},
+		{"far too many bits", nvidiaEncode, "sdr", []string{notRate}, []string{notSure}, false},
 		// The speed is measured for this one alone.
-		{"far too slow", nvidiaFull, "sdr", []string{notSpeed}, []string{notFaster}},
+		{"far too slow", nvidiaFull, "sdr", []string{notSpeed}, []string{notFaster}, false},
 		// (Its join is only just good enough.)
-		{"wide colours left as they are", nvidiaFull, "hdr", []string{notSure}, []string{notJoin}},
-		{"HDR not made normal", nvidiaFull, "hdr", []string{notPicture, notJoin}, nil},
+		{"wide colours left as they are", nvidiaFull, "hdr", []string{notSure}, []string{notJoin}, false},
+		{"HDR not made normal", nvidiaFull, "hdr", []string{notPicture, notJoin}, nil, false},
+		{"pale colours", nvidiaFull, "hdr", []string{notSure}, nil, true},
+		// The pictures of these are as they should be.
+		{"says that it is HDR", nvidiaFull, "hdr", []string{notMarks}, nil, true},
+		{"says nothing of its colours", nvidiaFull, "sdr", []string{notSure}, nil, true},
+		{"dots that are not square", nvidiaEncode, "sdr", []string{notMarks}, nil, true},
+		{"a level that phones refuse", nvidiaEncode, "sdr", []string{notLevel}, nil, true},
+		{"ten bits where eight will do", nvidiaFull, "sdr", []string{notMarks}, []string{notSure}, true},
 	}
 	twin := func(faults map[string]string) string {
 		return standIn{How: "twin", Real: ffmpeg, Faults: faults}.use(t)
@@ -316,7 +359,7 @@ func TestMistakesAreNoticed(t *testing.T) {
 		if !slices.Contains(m.want, notSpeed) {
 			// Without a look at its speed a path counts as not tried to the end.
 			// Whether the rest was made is asked below.
-			words = slices.DeleteFunc(words, func(w string) bool { return w == notMade })
+			words = slices.DeleteFunc(unmeasured(words), func(w string) bool { return w == notMade })
 		}
 		for _, w := range m.want {
 			if !slices.Contains(words, w) {
@@ -331,14 +374,18 @@ func TestMistakesAreNoticed(t *testing.T) {
 		var figures []string
 		base := m.path + "/" + m.film + "/"
 		whole, jump := g.runs[base+"whole"], g.runs[base+"jump"]
-		if !well(whole) || !well(jump) {
-			t.Errorf("%s: its two runs were not made, or not well", m.name)
+		kinds := []string{"whole", "jump"}
+		if m.short {
+			kinds = kinds[:1]
+		}
+		if !well(whole) || !m.short && !well(jump) {
+			t.Errorf("%s: its runs were not made, or not well", m.name)
 			return
 		}
-		if keysRight(whole) && keysRight(jump) && g.like[base+"jump:join"] == nil {
+		if !m.short && keysRight(whole) && keysRight(jump) && g.like[base+"jump:join"] == nil {
 			t.Errorf("%s: its two runs were not put together", m.name)
 		}
-		for _, kind := range []string{"whole", "jump"} {
+		for _, kind := range kinds {
 			id := base + kind
 			e := g.runs[id]
 			if g.like[id+":picture"] == nil {
@@ -347,9 +394,26 @@ func TestMistakesAreNoticed(t *testing.T) {
 			figures = append(figures, fmt.Sprintf("%s: key frames %v, missing %v, extra %v, %d kbit", kind, e.KeysMs, e.MissingMs, e.ExtraMs, e.AverageKbit))
 			for _, with := range []string{"picture", "join"} {
 				if x := g.like[id+":"+with]; x != nil {
-					figures = append(figures, fmt.Sprintf("%s:%s: %.1f, at worst %.1f", kind, with, x.Average, x.Lowest))
+					figures = append(figures, fmt.Sprintf("%s:%s: %.1f, at worst %.1f (%.1f, %.1f and %.1f)", kind, with, x.Average, x.Lowest, x.Y, x.U, x.V))
 				}
 			}
+		}
+		// (Whatever is said of a picture, it is compared as it was stored.)
+		if said := []string{"says that it is HDR", "says nothing of its colours", "dots that are not square", "a level that phones refuse"}; slices.Contains(said, m.name) {
+			if x := g.like[base+"whole:picture"]; x == nil || x.worstPlane() < 60 {
+				t.Errorf("%s: its picture is right, and was taken for another one", m.name)
+			}
+		}
+		// Where the pictures differ there is one for a person to look at.
+		differ := func(x *Comparison) bool { return x != nil && x.Frames > 0 && !x.close() }
+		if differ(g.like[base+"whole:picture"]) || differ(g.like[base+"jump:picture"]) {
+			card, processor := colours(t, r, m.path+"/"+m.film)
+			figures = append(figures, fmt.Sprintf("the still: colours of %.1f beside %.1f", card, processor))
+			if m.name == "pale colours" && card > 0.9*processor {
+				t.Errorf("%s: the small picture does not show it", m.name)
+			}
+		} else if len(r.Stills) > 0 {
+			t.Errorf("%s: there is a picture of what is the same", m.name)
 		}
 		t.Logf("%s: %q\n    %s", m.name, words, strings.Join(figures, "\n    "))
 		seen++
@@ -362,11 +426,17 @@ func TestMistakesAreNoticed(t *testing.T) {
 		for _, m := range list {
 			f := films[m.film]
 			tasks = append(tasks, task{do: func(x *test) {
-				// What was compared for the mistake before this one is not this one's.
+				// What was made for the mistake before this one is not this one's.
+				x.r.Runs = slices.DeleteFunc(x.r.Runs, func(e *Entry) bool { return strings.HasPrefix(e.ID, m.path+"/") })
 				x.r.Comparisons = slices.DeleteFunc(x.r.Comparisons, func(c *Comparison) bool { return strings.HasPrefix(c.ID, m.path+"/") })
+				x.r.Stills = nil
 				twin(map[string]string{m.path: m.name})
 			}})
-			tasks = append(tasks, group(m.path, f)...)
+			runs := group(m.path, f)
+			if m.short {
+				runs = runs[:1]
+			}
+			tasks = append(tasks, runs...)
 			if slices.Contains(m.want, notSpeed) {
 				tasks = append(tasks, speedTask(m.path, f, "speed", way{}))
 			}
@@ -385,12 +455,46 @@ func TestMistakesAreNoticed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.State != stateFinished || seen < 10 {
+	if r.State != stateFinished || seen < 13 {
 		t.Errorf("it ended as %s, and %d mistakes were looked at", r.State, seen)
 	}
 	if left := filesIn(t, o.WorkDir); len(left) > 0 {
 		t.Errorf("left behind: %q", left)
 	}
+}
+
+// colours looks at the small picture the report has of a path with a film, and
+// says how strong the colours are in its two halves: the card's, and the
+// processor's.
+func colours(t *testing.T, r *Report, of string) (card, processor float64) {
+	t.Helper()
+	i := slices.IndexFunc(r.Stills, func(s Still) bool { return s.Of == of })
+	if i < 0 {
+		t.Errorf("there is no picture of %s", of)
+		return 0, 0
+	}
+	picture, err := jpeg.Decode(bytes.NewReader(r.Stills[i].JPEG))
+	if err != nil {
+		t.Errorf("the picture of %s cannot be read: %v", of, err)
+		return 0, 0
+	}
+	all := picture.Bounds()
+	if all.Dx() != 960 || all.Dy() != 270 {
+		t.Errorf("the picture of %s is %v", of, all)
+	}
+	for y := range all.Dy() {
+		for x := range all.Dx() {
+			r, g, b, _ := picture.At(x, y).RGBA()
+			strong := math.Hypot(float64(r)-float64(g), float64(b)-float64(g)) / 257
+			if x < all.Dx()/2 {
+				card += strong
+			} else {
+				processor += strong
+			}
+		}
+	}
+	half := float64(all.Dx() / 2 * all.Dy())
+	return card / half, processor / half
 }
 
 // The converter as it is, on this PC. On the machines this is usually run on
@@ -416,7 +520,7 @@ func TestTheRealConverter(t *testing.T) {
 			t.Log("HDR is not tried: this converter cannot make it normal the way the program does")
 			continue
 		}
-		g.checks(software, film, true, func(w string) { t.Errorf("against the processor with %s stands: %s", film, w) })
+		g.checks(software, film, func(w string) { t.Errorf("against the processor with %s stands: %s", film, w) })
 		if v := g.slowest(software, film); v == nil {
 			t.Errorf("the processor's speed with %s was not measured", film)
 		} else {

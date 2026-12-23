@@ -28,16 +28,18 @@ func written() (all [][2]string) {
 	}
 	add("list/times", timesWords("sdr.mkv"))
 	add("list/packets", packetWords("software-sdr-whole.mp4"))
+	add("list/marks", marksWords("software-sdr-whole.mp4"))
 	for _, r := range everyRun(films) {
 		add(r.id, r.words(0))
 	}
 	add("compare/picture", samePictureWords("nvidia-full-hdr-whole.mp4", "software-hdr-whole.mp4"))
-	for _, id := range []string{"sdr", "hdr", "gaps"} {
+	for _, id := range []string{"sdr", "hdr", "far", "gaps"} {
 		add("compare/join/"+id, joinWords("nvidia-full-"+id+"-join.mp4", "software-"+id+"-whole.mp4", films[id]))
 	}
 	for _, id := range []string{"sdr", "hdr"} {
 		add("compare/source/"+id, sourceWords("nvidia-encode-"+id+"-whole.mp4", films[id]))
 	}
+	add("compare/still", stillWords("nvidia-full-hdr-whole.mp4", "software-hdr-whole.mp4", 6005))
 	return all
 }
 
@@ -96,7 +98,7 @@ func TestCommandsHoldNoPath(t *testing.T) {
 	}
 }
 
-// What the document says of the four films, which is what the program's own
+// What the document says of the five films, which is what the program's own
 // arithmetic makes of them. If that changes, the reports from before can not be
 // compared with those from after, and Version has to go up.
 func TestCuts(t *testing.T) {
@@ -108,6 +110,7 @@ func TestCuts(t *testing.T) {
 		"sdr":  {[]int64{0, 3003, 6006, 9009}, []int64{0, 3, 6, 9}, 0, [2]int{1920, 1080}},
 		"hdr":  {[]int64{0, 3003}, []int64{0, 3}, 0, [2]int{1920, 1080}},
 		"hlg":  {[]int64{0}, []int64{0}, 0, [2]int{1280, 720}},
+		"far":  {[]int64{0, 3003, 6006, 9009, 12012}, []int64{0, 3, 6, 9, 12}, 0, [2]int{1280, 720}},
 		"gaps": {[]int64{1502, 5005, 8008, 11011, 14014}, []int64{2, 5, 8, 11, 14}, 1483, [2]int{1280, 720}},
 	} {
 		f := usualFilms()[id]

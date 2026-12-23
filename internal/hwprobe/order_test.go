@@ -42,12 +42,12 @@ func tested(t *testing.T, ctx context.Context, s standIn, change func(*Options, 
 	if a, b := asJSON(t, r), asJSON(t, onDisk); a != b {
 		t.Errorf("the report on the disk is another one:\n%s\n%s", a, b)
 	}
-	have := map[string]int{}
+	have, before := map[string]int{}, map[string]*Entry{}
 	for _, e := range r.Runs {
-		have[e.ID]++
-		if e.Slept {
-			have[e.ID] = 0 // it was made again
+		if b := before[e.ID]; b == nil || !b.Slept && b.Ended != notStarted {
+			have[e.ID]++ // otherwise it was made again, and rightly so
 		}
+		before[e.ID] = e
 	}
 	for _, n := range r.NotTried {
 		have[n.ID]++
@@ -96,19 +96,21 @@ var table = [][]string{
 	{"nvidia-encode/sdr/whole", "nvidia-encode/sdr/jump", "nvidia-full/sdr/whole", "nvidia-full/sdr/jump"},
 	{"software/hdr/whole", "software/hdr/jump"},
 	{"nvidia-full/hdr/whole", "nvidia-full/hdr/jump"},
-	{"software/sdr/speed", "software/hdr/speed", "nvidia-encode/sdr/speed", "nvidia-encode/hdr/speed", "nvidia-full/sdr/speed", "nvidia-full/hdr/speed"},
+	{"nvidia-full/sdr/speed", "nvidia-full/hdr/speed", "software/sdr/speed", "software/sdr/full-speed", "software/hdr/speed", "nvidia-encode/sdr/speed", "nvidia-encode/hdr/speed"},
 	{"nvidia-encode/sdr/again", "nvidia-encode/sdr/count", "nvidia-full/hdr/pair-1", "nvidia-full/hdr/pair-2",
-		"software/gaps/whole", "software/gaps/jump", "nvidia-full/gaps/whole", "nvidia-full/gaps/jump"},
+		"software/far/whole", "software/far/jump", "nvidia-full/far/whole", "nvidia-full/far/jump",
+		"software/gaps/whole", "software/gaps/jump", "nvidia-encode/gaps/whole", "nvidia-encode/gaps/jump"},
 	{"intel-encode/sdr/whole", "intel-encode/sdr/jump", "intel-full/sdr/whole", "intel-full/sdr/jump", "intel-full/hdr/whole", "intel-full/hdr/jump",
-		"intel-encode/sdr/speed", "intel-encode/hdr/speed", "intel-full/sdr/speed", "intel-full/hdr/speed"},
+		"intel-full/sdr/speed", "intel-full/hdr/speed", "intel-encode/sdr/speed", "intel-encode/hdr/speed"},
 	{"nvidia-full/hdr/download", "nvidia-full/hdr/download-speed", "nvidia-encode/sdr/fast", "nvidia-encode/sdr/fast-speed",
 		"decode/nvidia/h264-8", "decode/nvidia/h264-10", "decode/nvidia/h264-i", "decode/nvidia/hevc-8", "decode/nvidia/hevc-10", "decode/nvidia/hevc-12",
 		"decode/nvidia/vp9-8", "decode/nvidia/vp9-10", "decode/nvidia/av1-8", "decode/nvidia/av1-10", "decode/nvidia/mpeg2", "decode/nvidia/mpeg4",
 		"decode/intel/h264-8", "decode/intel/h264-10", "decode/intel/h264-i", "decode/intel/hevc-8", "decode/intel/hevc-10", "decode/intel/hevc-12",
 		"decode/intel/vp9-8", "decode/intel/vp9-10", "decode/intel/av1-8", "decode/intel/av1-10", "decode/intel/mpeg2", "decode/intel/mpeg4",
-		"nvidia-encode/sdr/cq20", "nvidia-encode/sdr/cq26", "nvidia-encode/sdr/target", "intel-encode/sdr/quality",
+		"software/sdr/crf22", "nvidia-encode/sdr/cq20", "nvidia-encode/sdr/cq23", "nvidia-encode/sdr/cq26", "intel-encode/sdr/quality",
+		"nvidia-encode/sdr/target", "intel-encode/sdr/quality-ceiling",
 		"software/hlg/whole", "nvidia-full/hlg/whole"},
-	{"software/hdr/long", "nvidia-encode/hdr/long", "nvidia-full/hdr/long", "intel-encode/hdr/long", "intel-full/hdr/long"},
+	{"nvidia-full/hdr/long", "software/hdr/long", "nvidia-encode/hdr/long", "intel-full/hdr/long", "intel-encode/hdr/long"},
 }
 
 // touches says whether a command opens a card.
@@ -164,7 +166,7 @@ func TestWholeOrder(t *testing.T) {
 			want = append(want, run+":join", run+":picture")
 		case p[0] != software && slices.Contains([]string{"whole", "download", "fast"}, kind):
 			want = append(want, run+":picture")
-		case slices.Contains([]string{"cq20", "cq26", "target", "quality"}, kind):
+		case slices.Contains([]string{"crf22", "cq20", "cq23", "cq26", "quality", "target", "quality-ceiling"}, kind):
 			want = append(want, run+":source")
 		}
 	}
@@ -248,7 +250,8 @@ func TestNoCard(t *testing.T) {
 		}
 		b.smi = func() string { return "" }
 	})
-	want := []string{"nvidia-encode/open", "intel-encode/open", "software/sdr/whole", "software/sdr/jump", "software/hdr/whole", "software/hdr/jump", "software/sdr/speed", "software/hdr/speed"}
+	want := []string{"nvidia-encode/open", "intel-encode/open", "software/sdr/whole", "software/sdr/jump", "software/hdr/whole", "software/hdr/jump",
+		"software/sdr/speed", "software/sdr/full-speed", "software/hdr/speed"}
 	if got := idsOf(r); !slices.Equal(got, want) {
 		t.Errorf("the runs are %q", got)
 	}

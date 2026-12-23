@@ -44,6 +44,7 @@ type standIn struct {
 	Rules   []answer          // for pretend: the first one that fits is followed
 	Speeds  map[string]float64
 	Dir     string // for the victim
+	Talks   bool   // for the one that is left behind: it goes on writing
 }
 
 // answer is what the pretended converter does with some of its commands.
@@ -59,11 +60,13 @@ type answer struct {
 	Hang   bool   // it says that and never ends
 	Touch  string // a file it makes first, for a test that waits for it
 	Leaves bool   // it ends, but leaves another program behind that has hold of its output
+	Talks  bool   // and that one goes on writing into it
 	Work   bool   // it says that, and then does what it was asked to do
 	Out    string
 	Flood  int     // so many bytes of output
 	Like   float64 // how much alike two pictures are, in decibels; the worst frame has LikeLow
 	Low    float64
+	Extra  bool // where the speed is measured there is a key frame that nobody asked for
 }
 
 func (a answer) fits(command string) bool {
@@ -90,6 +93,13 @@ func TestMain(m *testing.M) {
 		case "victim":
 			victim(s)
 		case "left behind":
+			for s.Talks {
+				if _, err := os.Stat(s.Log); err != nil {
+					break
+				}
+				fmt.Println("and another word")
+				time.Sleep(100 * time.Millisecond)
+			}
 			hang(s.Log)
 		}
 		os.Exit(0)
@@ -164,7 +174,7 @@ func (s standIn) pretend(args []string) {
 			}
 		}
 		if a.Leaves {
-			set, _ := json.Marshal(standIn{How: "left behind", Log: a.Touch})
+			set, _ := json.Marshal(standIn{How: "left behind", Log: a.Touch, Talks: a.Talks})
 			other := exec.Command(os.Args[0])
 			other.Env, other.Dir = append(os.Environ(), standInVar+"="+string(set)), os.TempDir()
 			other.Stdout, other.Stderr = os.Stdout, os.Stderr
@@ -298,6 +308,11 @@ func (s standIn) work(args []string, command string, a answer) {
 		for _, f := range framesIn(last) {
 			fmt.Print(f.line + "\r\n")
 		}
+	case has("stream=profile,level"):
+		look := `"width": 1920, "height": 1080, "pix_fmt": "yuv420p", "color_range": "tv", "color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709"`
+		fmt.Printf(`{"frames": [{%s, "sample_aspect_ratio": "1:1"}], "programs": [], "streams": [{"profile": "High", "level": 40, "has_b_frames": 0, %s}]}`, look, look)
+	case has("-f image2pipe"):
+		os.Stdout.WriteString("\xff\xd8 a pretended picture")
 	case has("psnr=stats_file=-"):
 		n := 48
 		if strings.HasSuffix(after("-i"), ".mp4") {
@@ -305,7 +320,7 @@ func (s standIn) work(args []string, command string, a answer) {
 			n = len(all)
 			if _, span, cut := strings.Cut(command, "trim=start="); cut {
 				from, rest, _ := strings.Cut(span, ":end=")
-				to, _, _ := strings.Cut(rest, "[")
+				to, _, _ := strings.Cut(rest, ",")
 				n = 0
 				for _, f := range all {
 					if at, _, _ := strings.Cut(f.line, ","); inSpan(at, from, to) {
@@ -326,7 +341,7 @@ func (s standIn) work(args []string, command string, a answer) {
 			fmt.Printf("n:%d mse_avg:2.06 psnr_avg:%.2f psnr_y:%.2f psnr_u:inf psnr_v:48.00 \r\n", i+1, v, v)
 		}
 	case has("-f framecrc") && has("-stream_loop"):
-		s.crawl(command)
+		s.crawl(command, a)
 	case has("-f framecrc"):
 		fmt.Print("#software: Lavf62.12.103\n#tb 0: 1001/24000\n")
 		for i := range int64(openFrames) {
@@ -434,9 +449,12 @@ func framesIn(file string) (all []frame) {
 	return all
 }
 
+// extraKey is the frame that is a key frame too many.
+const extraKey = 40
+
 // crawl writes a line for every frame at the speed the test gave for this path
 // and film, until nobody reads them any more.
-func (s standIn) crawl(command string) {
+func (s standIn) crawl(command string, a answer) {
 	path, film := pathOf(command), "sdr"
 	if strings.Contains(command, "-i hdr.mkv") {
 		film = "hdr"
@@ -447,11 +465,18 @@ func (s standIn) crawl(command string) {
 		// can be half of it, or twice.
 		speed = map[string]float64{software: 4, intelEncode: 16, nvidiaEncode: 20, intelFull: 24, nvidiaFull: 30}[path]
 	}
-	began := time.Now()
+	began, key := time.Now(), int64(0)
 	for n := int64(0); ; time.Sleep(3 * time.Millisecond) {
 		var lines strings.Builder
 		for ; float64(n) < time.Since(began).Seconds()*speed*rateNum/rateDen+1; n++ {
-			fmt.Fprintf(&lines, "0, %10d, %10d,        1,     3782, 0x9cad76d4, F=0x0\n", n, n)
+			flags := ", F=0x0"
+			if n == (key*keyEvery*rateNum+rateDen-1)/rateDen {
+				flags, key = "", key+1
+			}
+			if n == extraKey && a.Extra {
+				flags = ""
+			}
+			fmt.Fprintf(&lines, "0, %10d, %10d,        1,     3782, 0x9cad76d4%s\n", n, n, flags)
 		}
 		if _, err := os.Stdout.WriteString(lines.String()); err != nil {
 			os.Exit(0)
@@ -465,6 +490,9 @@ func quickBench() *bench {
 	b := usual()
 	b.system = "windows" // so that Intel's path is tried as well
 	b.settle, b.window, b.longWindow, b.ends, b.pause = 10*time.Millisecond, 60*time.Millisecond, 120*time.Millisecond, 40*time.Millisecond, 0
+	b.busyPause, b.patience = 20*time.Millisecond, 200*time.Millisecond
+	b.freeRoom = func(string) (int64, error) { return 1 << 40, nil }
+	b.fullSpeed = func(*os.Process) error { return nil }
 	b.look = func() (PC, []string) {
 		return PC{Cores: 8, Adapters: []Adapter{
 			{Vendor: nvidia, Name: "NVIDIA GeForce RTX 3060 Laptop GPU", Driver: "32.0.15.6094", DriverDate: "8-14-2024", Works: true},
