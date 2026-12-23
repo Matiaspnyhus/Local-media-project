@@ -215,6 +215,35 @@ func TestAFullDiskIsNotBlamedOnTheFolder(t *testing.T) {
 	}
 }
 
+// Somebody who signs in may be the first to notice that the disk is full. They
+// can do nothing about it, so the owner is told as well.
+func TestTheOwnerIsToldWhenAFullDiskKeepsOthersOut(t *testing.T) {
+	e, c := showEnv(t)
+	e.s.db.SetMaxOpenConns(1) // the limit belongs to a connection
+	for _, q := range []string{
+		`CREATE TABLE ballast(x)`,
+		`CREATE TRIGGER heavy AFTER INSERT ON sessions BEGIN DELETE FROM ballast; INSERT INTO ballast VALUES(zeroblob(3000000)); END`,
+	} {
+		if _, err := e.s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pages int
+	e.s.db.QueryRow(`PRAGMA page_count`).Scan(&pages)
+	if _, err := e.s.db.Exec(`PRAGMA max_page_count=` + strconv.Itoa(pages+10)); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("told before anything is the matter: %+v", n)
+	}
+	if why := e.says(500, "POST", "/api/login", nil, map[string]string{"name": "owner", "password": "a good password"}); !strings.Contains(why, "Nobody can be signed in") || !strings.Contains(why, "is full") {
+		t.Errorf("whoever signs in is told %q", why)
+	}
+	if n := e.notices(c)["saving"]; !strings.Contains(n.Text, "is full") {
+		t.Errorf("the owner is told %+v", n)
+	}
+}
+
 // Windows: another drive has the letter now, and there is a folder of the
 // same name on it. The film is not in it, and has not been moved either.
 func TestAFilmWhoseLetterHasAnotherDrive(t *testing.T) {
