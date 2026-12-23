@@ -3,6 +3,7 @@ package hls
 import (
 	"bytes"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -135,6 +136,50 @@ func TestAnOrdinaryFilmIsOnlyMadeSmaller(t *testing.T) {
 		}
 		if want := runFfmpeg(t, ffmpeg, nil, a...); len(got) < 10000 || !bytes.Equal(got, want) {
 			t.Errorf("begun at chunk %d: %d bytes, and %d if it is only made smaller, which are not the same", from, len(got), len(want))
+		}
+	}
+}
+
+// A phone held upright records a picture that lies on its side, and notes on
+// the file how it is to be turned. Converted, the picture itself stands
+// upright, at the size it had, and nothing tells the player to turn it once
+// more.
+func TestAClipThatIsToBeTurnedStandsUpright(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, name) }
+	const says = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+	src := []string{"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=2"}
+	runFfmpeg(t, ffmpeg, nil, append(src, "-vf", says, "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", in("lying.mp4"))...)
+	runFfmpeg(t, ffmpeg, nil, append(src, "-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv",
+		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:crf=12", "-tag:v", "hvc1", in("lying-hdr.mp4"))...)
+	for _, c := range []struct {
+		film, turn, by string // how far it is turned, against the clock, and the same as a step
+		w, h           int
+	}{
+		{"lying", "-90", "transpose=clock", 180, 320}, {"lying", "90", "transpose=cclock", 180, 320}, {"lying", "180", "hflip,vflip", 320, 180},
+		{"lying-hdr", "-90", "transpose=clock", 180, 320},
+	} {
+		what := c.film + " turned by " + c.turn
+		film, upright := in(c.film+c.turn+".mp4"), in(c.film+c.turn+"-upright.mkv")
+		runFfmpeg(t, ffmpeg, nil, "-display_rotation:v:0", c.turn, "-i", in(c.film+".mp4"), "-c", "copy", film)
+		spec, facts := convertSpec(t, ffprobe, film)
+		spec.AudioTrack = -1
+		if facts.Rotation == 0 || spec.Convert.W != c.w || spec.Convert.H != c.h {
+			t.Errorf("%s: read as turned by %d degrees, and converted to %d by %d, want %d by %d", what, facts.Rotation, spec.Convert.W, spec.Convert.H, c.w, c.h)
+		}
+		got := convertedOnce(t, ffmpeg, spec)
+		// The film that says nothing about turning, turned first and then taken
+		// through the same steps.
+		runFfmpeg(t, ffmpeg, nil, "-i", in(c.film+".mp4"), "-vf", c.by+","+strings.TrimSuffix(strings.TrimPrefix(stepsOf(t, spec), "[0:v:0]"), "[v]"), "-c:v", "ffv1", upright)
+		for i, v := range alike(t, ffmpeg, got, upright, 0, 20, 45) {
+			if v < sameFrame {
+				t.Errorf("%s: picture %d does not stand upright as it should (%.1f dB alike)", what, i, v)
+			}
+		}
+		out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation:stream_tags=rotate", "-of", "csv=p=0", got).Output()
+		if size := strings.TrimRight(strings.TrimSpace(string(out)), ","); err != nil || size != fmt.Sprintf("%d,%d", c.w, c.h) {
+			t.Errorf("%s: what comes out is %q (%v), want %d by %d and nothing about turning", what, size, err, c.w, c.h)
 		}
 	}
 }
