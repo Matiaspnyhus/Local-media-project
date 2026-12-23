@@ -859,12 +859,45 @@ func (s *storing) placeNew(t *tree, sp *spot) error {
 		item = twin.item
 		err = s.joinName(item, sp.name)
 	} else if item == "" {
-		item, err = t.create(sp.name)
+		if item, err = t.create(sp.name); err == nil {
+			if err = s.insert(e, item); err == nil {
+				err = s.fromNamesakes(e)
+			}
+		}
+		return err
 	}
 	if err != nil {
 		return err
 	}
 	return s.insert(e, item)
+}
+
+// fromNamesakes gives a new film what everybody has watched of the one with
+// the same title and year in another library folder, and a new episode what
+// they have watched of the one with its number. It is a better copy on the
+// new drive, and next the old one is deleted to make room for others.
+// (Until then both are listed, each with its own folder.)
+func (s *storing) fromNamesakes(e *entry) error {
+	for _, lib := range slices.Sorted(maps.Keys(s.folders)) {
+		if lib == s.folder.ID {
+			continue
+		}
+		t, err := s.in(lib)
+		if err != nil {
+			return err
+		}
+		there, err := t.find(e.name())
+		if err != nil {
+			return err
+		}
+		if there == "" {
+			continue
+		}
+		if err := s.pass(there, nil, e.item, func(user string, m Mark) error { return s.learn(e, user, m) }); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // insert stores a new file of an item.
