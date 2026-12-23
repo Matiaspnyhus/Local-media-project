@@ -539,3 +539,33 @@ func TestEmptyListsAreLists(t *testing.T) {
 		t.Errorf("%+v", home)
 	}
 }
+
+// A film that could not be opened a few times is due again in eight minutes.
+// The program sleeps until then, instead of trying every minute.
+func TestAFilmThatIsDueLater(t *testing.T) {
+	e, _ := showEnv(t)
+	run := func(q string, args ...any) {
+		t.Helper()
+		if _, err := e.s.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime`)
+	due := func() time.Duration {
+		e.s.inspect("ffprobe") // (it is not needed: nothing is due)
+		k := e.s.keep
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.inspectAt.IsZero() {
+			return 0
+		}
+		return k.inspectAt.Sub(k.now()).Round(time.Minute)
+	}
+	if in := due(); in != 0 {
+		t.Errorf("all is inspected, and something is due in %v", in)
+	}
+	run(`UPDATE files SET probed=0, tries=4, retry_at=? WHERE rel_path LIKE '%clip%'`, time.Now().Add(8*time.Minute).Unix())
+	if in := due(); in != 8*time.Minute {
+		t.Errorf("it is due in %v, want 8 minutes", in)
+	}
+}
