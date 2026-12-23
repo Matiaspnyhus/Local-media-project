@@ -21,13 +21,16 @@ const (
  ... atrim             A->A       Pick one continuous section from the input, drop the rest.
  ... ass               V->V       Render ASS subtitles onto input video using the libass library.
  TS. bwdif             V->V       Deinterlace the input image.
+ TS. colorspace        V->V       Convert between colorspaces.
  ... format            V->V       Convert the input video to one of the specified pixel formats.
  ... fps               V->V       Force constant framerate.
  TSC overlay           VV->V      Overlay a video source on top of the input.
  ... overlay_vaapi     VV->V      Overlay one video on top of another
  ..C scale             V->V       Scale the input video size and/or convert the image format.
  ... scale_vaapi       V->V       Scale to/from VAAPI surfaces.
+ ... setparams         V->V       Force field, or color property for the output video frame.
  ... setsar            V->V       Set the pixel sample aspect ratio.
+ T.. sidedata          V->V       Manipulate video frame side data.
  ... subtitles         V->V       Render text subtitles onto input video using the libass library.
  .S. tonemap           V->V       Conversion to/from different dynamic ranges.
  ... tonemap_opencl    V->V       Perform HDR to SDR conversion with tonemapping.
@@ -79,7 +82,7 @@ func TestAbilitiesAreReadFromFfmpegsLists(t *testing.T) {
 	if !a.Tonemapx || !a.AMF || !a.Basics || !a.X264 {
 		t.Errorf("with tonemapx and h264_amf listed: %+v", a)
 	}
-	// Each of the filters every conversion uses is needed.
+	// Each of the filters a film in normal colour needs is needed.
 	for _, name := range basicFilters {
 		without := strings.ReplaceAll(listedFilters, " "+name+" ", " "+name+"_gone ")
 		if a := only(without, listedEncoders); a.Basics || a.CanConvert() || !a.X264 {
@@ -104,12 +107,48 @@ func TestAbilitiesAreReadFromFfmpegsLists(t *testing.T) {
 	}
 }
 
+// HDR can be made into normal colour in one step or in two, and the kind of
+// Dolby Vision with colours of its own only in the first way.
+func TestWhichFfmpegCanMakeHDRNormal(t *testing.T) {
+	basic := Abilities{X264: true, Basics: true}
+	with := func(f func(*Abilities)) Abilities { a := basic; f(&a); return a }
+	for _, c := range []struct {
+		name         string
+		a            Abilities
+		hdr, dolby   Tone
+		noHDR, noDoV error
+	}{
+		{"the one that is shipped", with(func(a *Abilities) { a.Tonemapx, a.Zscale, a.Tonemap = true, true, true }), ToneTonemapx, ToneTonemapx, nil, nil},
+		{"one with tonemapx alone", with(func(a *Abilities) { a.Tonemapx = true }), ToneTonemapx, ToneTonemapx, nil, nil},
+		{"one from a Linux distribution", with(func(a *Abilities) { a.Zscale, a.Tonemap = true, true }), ToneZscale, NoTone, nil, ErrDolbyVision},
+		{"one with only half of the second way", with(func(a *Abilities) { a.Zscale = true }), NoTone, NoTone, ErrHDR, ErrDolbyVision},
+		{"one with only the other half", with(func(a *Abilities) { a.Tonemap = true }), NoTone, NoTone, ErrHDR, ErrDolbyVision},
+		{"one with neither", basic, NoTone, NoTone, ErrHDR, ErrDolbyVision},
+	} {
+		for light, want := range map[Light]struct {
+			tone Tone
+			err  error
+		}{NormalLight: {NoTone, nil}, PQ: {c.hdr, c.noHDR}, HLG: {c.hdr, c.noHDR}, DolbyVision: {c.dolby, c.noDoV}} {
+			if tone, err := c.a.toneFor(light); tone != want.tone || err != want.err {
+				t.Errorf("%s, for light of kind %d: way %d (%v), want %d (%v)", c.name, light, tone, err, want.tone, want.err)
+			}
+		}
+		if c.a.ToneMaps() != (c.noHDR == nil) || c.a.ToneMapsDolbyVision() != (c.noDoV == nil) {
+			t.Errorf("%s: says it can make HDR normal: %v, and Dolby Vision's own colours: %v", c.name, c.a.ToneMaps(), c.a.ToneMapsDolbyVision())
+		}
+	}
+	// One that cannot convert a picture at all cannot convert an HDR one.
+	if a := (Abilities{Basics: true, Tonemapx: true, Zscale: true, Tonemap: true}); a.ToneMaps() || a.ToneMapsDolbyVision() {
+		t.Errorf("without an encoder, HDR can be made normal: %+v", a)
+	}
+}
+
 // The ffmpeg that is here, asked for real. Every build this program is
 // tested with can convert a picture; what else it can do differs.
 func TestAbilitiesOfTheRealFfmpeg(t *testing.T) {
 	ffmpeg, _ := tools(t)
 	a, err := ReadAbilities(context.Background(), ffmpeg)
-	if err != nil || !a.CanConvert() || !a.Overlay {
+	if err != nil || !a.CanConvert() || !a.Overlay || !a.ToneMaps() || !a.Bwdif {
 		t.Errorf("this ffmpeg: %+v (%v)", a, err)
 	}
 	t.Logf("this ffmpeg: %+v", a)

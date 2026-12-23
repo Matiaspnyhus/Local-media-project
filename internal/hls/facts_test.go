@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,6 +37,29 @@ const (
 	probedPhone = `{"packets":[{"pts_time":"0.000000"}],"programs":[],"streams":[{"width":1920,"height":1080,"sample_aspect_ratio":"1:1",
 		"color_space":"bt709","field_order":"progressive","r_frame_rate":"30/1","avg_frame_rate":"163830/5987","start_time":"0.000000","duration":"59.870000",
 		"tags":{},"side_data_list":[{"rotation":-90}]}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000","duration":"59.904000"}}`
+	// The three above are answers to the question in its short form, without
+	// the notes and the first frame (see ProbePicture). In the ones below
+	// packets and frames come in one list, which has another name.
+	//
+	// HDR10, which says so on the file and on its frames.
+	probedHDR = `{"packets_and_frames":[{"type":"packet","pts_time":"0.000000"},{"type":"frame","pix_fmt":"yuv420p10le","interlaced_frame":0,"top_field_first":0,
+		"color_range":"tv","color_space":"bt2020nc","color_primaries":"bt2020","color_transfer":"smpte2084","side_data_list":[
+		{"side_data_type":"H.26[45] User Data Unregistered SEI message"},{"side_data_type":"Mastering display metadata"},{"side_data_type":"Content light level metadata"}]}],
+		"programs":[],"stream_groups":[],"streams":[{"codec_name":"hevc","width":3840,"height":2160,"sample_aspect_ratio":"1:1","pix_fmt":"yuv420p10le","color_range":"tv",
+		"color_space":"bt2020nc","color_transfer":"smpte2084","color_primaries":"bt2020","field_order":"progressive","r_frame_rate":"24000/1001","avg_frame_rate":"24000/1001",
+		"start_time":"0.000000","tags":{"DURATION":"00:00:12.012000000"}}],"format":{"format_name":"matroska,webm","start_time":"0.000000","duration":"12.012000"}}`
+	// Dolby Vision profile 5, which says nothing else about its colours.
+	probedDolby = `{"packets_and_frames":[{"type":"packet","pts_time":"0.000000"},{"type":"frame","pix_fmt":"yuv420p10le","interlaced_frame":0,"top_field_first":0,
+		"color_range":"pc","side_data_list":[{"side_data_type":"H.26[45] User Data Unregistered SEI message"},{"side_data_type":"Dolby Vision RPU Data"},
+		{"side_data_type":"Dolby Vision Metadata","components":[{"pieces":[{}]},{"pieces":[{}]},{"pieces":[{}]}]}]}],"programs":[],"stream_groups":[],
+		"streams":[{"codec_name":"hevc","width":640,"height":360,"pix_fmt":"yuv420p10le","color_range":"pc","r_frame_rate":"24/1","avg_frame_rate":"24/1",
+		"start_time":"0.000000","duration":"0.208333","tags":{},"side_data_list":[{"dv_profile":5,"dv_bl_signal_compatibility_id":0}]}],
+		"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000","duration":"0.208333"}}`
+	// A camcorder's tape in an AVI file. The file says nothing of its
+	// frames being made up of half-pictures; the frames do.
+	probedTape = `{"packets_and_frames":[{"type":"packet","pts_time":"0.000000"},{"type":"frame","pix_fmt":"yuv420p","interlaced_frame":1,"top_field_first":0}],
+		"programs":[],"stream_groups":[],"streams":[{"codec_name":"dvvideo","width":720,"height":576,"sample_aspect_ratio":"16:15","pix_fmt":"yuv420p","r_frame_rate":"25/1",
+		"avg_frame_rate":"25/1","start_time":"0.000000","duration":"2.000000"}],"format":{"format_name":"avi","start_time":"0.000000","duration":"2.000000"}}`
 )
 
 func TestPictureFactsAreReadFromWhatFfprobeSays(t *testing.T) {
@@ -81,6 +105,104 @@ func TestPictureFactsAreReadFromWhatFfprobeSays(t *testing.T) {
 	var back PictureFacts
 	if err := json.Unmarshal(stored, &back); err != nil || back != want {
 		t.Errorf("stored as %s and read back as %+v (%v)", stored, back, err)
+	}
+}
+
+// What the first frame says about its colours and its half-pictures, and the
+// note about Dolby Vision.
+func TestPictureFactsFromTheFirstFrame(t *testing.T) {
+	const mp4 = "mov,mp4,m4a,3gp,3g2,mj2"
+	for _, c := range []struct {
+		name, answer string
+		want         PictureFacts
+	}{
+		{"HDR10", probedHDR, PictureFacts{EndMs: 12012, Codec: "hevc", Pixels: "yuv420p10le", RateNum: 24000, RateDen: 1001, Width: 3840, Height: 2160, SarNum: 1, SarDen: 1,
+			FieldOrder: "progressive", Range: "tv", Matrix: "bt2020nc", Primaries: "bt2020", Transfer: "smpte2084", Format: "matroska,webm"}},
+		{"Dolby Vision 5", probedDolby, PictureFacts{EndMs: 208, Codec: "hevc", Pixels: "yuv420p10le", RateNum: 24, RateDen: 1, Width: 640, Height: 360, SarNum: 1, SarDen: 1,
+			Range: "pc", DoVi: 5, Format: mp4}},
+		// The profile was lost from the file. Its frames have the notes.
+		{"Dolby Vision 5 that only its frames tell of", strings.Replace(probedDolby, `{"dv_profile":5,"dv_bl_signal_compatibility_id":0}`, `{}`, 1),
+			PictureFacts{EndMs: 208, Codec: "hevc", Pixels: "yuv420p10le", RateNum: 24, RateDen: 1, Width: 640, Height: 360, SarNum: 1, SarDen: 1, Range: "pc", DoVi: 5, Format: mp4}},
+		{"a camcorder's tape", probedTape, PictureFacts{EndMs: 2000, Codec: "dvvideo", Pixels: "yuv420p", RateNum: 25, RateDen: 1, Width: 720, Height: 576, SarNum: 16, SarDen: 15,
+			FieldOrder: "bb", Format: "avi"}},
+	} {
+		f, _, err := parsePicture([]byte(c.answer))
+		if err != nil || f != c.want {
+			t.Errorf("%s:\n got %+v (%v)\nwant %+v", c.name, f, err, c.want)
+		}
+		stored, _ := json.Marshal(f)
+		var back PictureFacts
+		if err := json.Unmarshal(stored, &back); err != nil || back != f {
+			t.Errorf("%s: stored as %s and read back as %+v (%v)", c.name, stored, back, err)
+		}
+	}
+
+	// A frame, and the file around it. What the frame says counts, and what
+	// the file says fills the gaps.
+	answer := func(frame, stream string) []byte {
+		return []byte(`{"packets_and_frames":[{"type":"packet","pts_time":"0"},{"type":"frame","interlaced_frame":0` + frame + `},{"type":"frame","color_space":"fcc","interlaced_frame":1}],
+			"streams":[{"width":1920,"height":1080,"start_time":"0"` + stream + `}],"format":{"format_name":"x"}}`)
+	}
+	const hdr = `,"color_range":"tv","color_space":"bt2020nc","color_primaries":"bt2020","color_transfer":"smpte2084"`
+	const none = `,"color_range":"unknown","color_space":"unknown","color_primaries":"reserved","color_transfer":"unknown"`
+	for _, c := range []struct {
+		what, frame, stream                  string
+		rng, matrix, primaries, transfer     string
+		fieldOrder, pixels                   string
+		dovi, base                           int
+		wantLight                            Light
+		wantInterlaced, wantPossiblyHalfPics bool
+	}{
+		{"HDR that only the frames tell of", hdr, "", "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"HDR that only the file tells of", "", hdr, "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"the same, with frames that say they do not know", none, hdr, "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"some of it here and some of it there", `,"color_space":"bt2020nc","color_transfer":"arib-std-b67"`, `,"color_primaries":"bt2020","color_range":"tv","color_transfer":"bt709"`,
+			"tv", "bt2020nc", "bt2020", "arib-std-b67", "", "", 0, 0, HLG, false, true},
+		{"nothing anywhere", none, none, "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+		{"half-pictures, though the file says otherwise", `,"interlaced_frame":1,"top_field_first":1`, `,"field_order":"progressive"`, "", "", "", "", "tt", "", 0, 0, NormalLight, true, true},
+		{"half-pictures whose order the file knows better", `,"interlaced_frame":1,"top_field_first":1`, `,"field_order":"tb"`, "", "", "", "", "tb", "", 0, 0, NormalLight, true, true},
+		{"numbers written as text", `,"interlaced_frame":"1","top_field_first":"0"`, `,"side_data_list":[{"dv_profile":"8","dv_bl_signal_compatibility_id":"4"}]`, "", "", "", "", "bb", "", 8, 4, HLG, true, true},
+		{"what an iPhone records", hdr, `,"codec_name":"hevc","side_data_list":[{"dv_profile":8,"dv_bl_signal_compatibility_id":4},{"rotation":-90}]`, "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 8, 4, PQ, false, false},
+		{"a profile there is not", "", `,"side_data_list":[{"dv_profile":0},{"dv_profile":1e9},{"dv_profile":"x"},{"dv_profile":-5}]`, "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+		{"Dolby Vision's notes on frames that say they are HDR10", hdr + `,"side_data_list":[{"side_data_type":"Dolby Vision RPU Data"}]`, "", "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"the frame knows better what its pixels are", `,"pix_fmt":"yuvj420p"`, `,"pix_fmt":"yuv420p"`, "", "", "", "", "", "yuvj420p", 0, 0, NormalLight, false, true},
+		{"a picture stored as RGB", `,"pix_fmt":"gbrp","color_space":"gbr"`, "", "", "gbr", "", "", "", "gbrp", 0, 0, NormalLight, false, false},
+		{"a word far too long to be one", `,"color_space":"` + strings.Repeat("x", 40) + `"`, "", "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+	} {
+		f, _, err := parsePicture(answer(c.frame, c.stream))
+		if err != nil || f.Range != c.rng || f.Matrix != c.matrix || f.Primaries != c.primaries || f.Transfer != c.transfer || f.FieldOrder != c.fieldOrder || f.Pixels != c.pixels || f.DoVi != c.dovi || f.DoViBase != c.base {
+			t.Errorf("%s: read as %+v (%v)", c.what, f, err)
+		}
+		if f.Colour().Light != c.wantLight || f.Interlaced() != c.wantInterlaced || f.mayInterlace() != c.wantPossiblyHalfPics {
+			t.Errorf("%s: light of kind %d, half-pictures %v, possibly %v; want %d, %v, %v", c.what, f.Colour().Light, f.Interlaced(), f.mayInterlace(), c.wantLight, c.wantInterlaced, c.wantPossiblyHalfPics)
+		}
+	}
+	// Formats that never have two half-pictures in a frame, and a picture
+	// that is turned before anything could be done about them.
+	for _, codec := range []string{"hevc", "vvc", "av1", "vp8", "vp9"} {
+		if (PictureFacts{Codec: codec}).mayInterlace() {
+			t.Errorf("a film in %s is taken to have half-pictures", codec)
+		}
+	}
+	for turn, want := range map[int]bool{0: true, 90: false, 180: false, 270: false} {
+		if f := (PictureFacts{Codec: "h264", Rotation: turn}); f.mayInterlace() != want {
+			t.Errorf("a film turned by %d degrees: half-pictures are made whole: %v, want %v", turn, !want, want)
+		}
+	}
+}
+
+// Kept facts are looked up again when their number is another. So the number
+// must go up with every change to what is found: this list is what goes with
+// the number below it, and a change to one is a change to both.
+func TestTheFactsGoUpInNumberWhenTheyChange(t *testing.T) {
+	const version, found = 1, "start last containerStart end codec pixels rateNum rateDen width height sarNum sarDen rotation fieldOrder range matrix primaries transfer dovi doviBase format keyGap soundLasts"
+	var names []string
+	for of, n := reflect.TypeOf(PictureFacts{}), 0; n < of.NumField(); n++ {
+		name, _, _ := strings.Cut(of.Field(n).Tag.Get("json"), ",")
+		names = append(names, name)
+	}
+	if got := strings.Join(names, " "); got != found || FactsVersion != version {
+		t.Errorf("version %d of the facts is\n%s\nand here is version %d:\n%s\nWhen the facts change, raise FactsVersion, and write both down here.", version, found, FactsVersion, got)
 	}
 }
 
