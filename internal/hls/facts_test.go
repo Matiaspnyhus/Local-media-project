@@ -595,6 +595,7 @@ func TestTheKindOfPictureOfRealFiles(t *testing.T) {
 // thing each time, and made into the very same normal picture.
 func TestHDRIsFoundWhereverTheFilmSaysSo(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
 	dir := t.TempDir()
 	in := func(name string) string { return filepath.Join(dir, name) }
 	for name, notes := range map[string]string{

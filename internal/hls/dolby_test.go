@@ -258,6 +258,7 @@ func toDolby(nits rgb) rgb {
 // it. It is never converted as if it were anything else.
 func TestDolbyVisionsOwnColoursAreShownAsNormalOnes(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
 	to2020, back := between(xy709, xy2020), between(xy2020, xy709)
 	var stored [][3]uint16
 	var want []rgb

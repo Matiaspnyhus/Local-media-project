@@ -386,6 +386,7 @@ func toneWays(t *testing.T, l Light) (ways []Tone) {
 // are the colours of things.
 func TestHDRIsShownAsNormalColour(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
 	to2020, back := between(xy709, xy2020), between(xy2020, xy709)
 	for _, c := range []struct {
 		name  string
