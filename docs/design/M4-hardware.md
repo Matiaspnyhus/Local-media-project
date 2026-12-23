@@ -40,14 +40,14 @@ Sections: 1 the design, 2 what was checked and what was wrong, 3 the test (`inte
 A play's command has the same shape on every path:
 
 ```
--hide_banner -nostdin -loglevel error GLOBAL INPUT [-ss JUMP -noaccurate_seek] -i FILE
+-hide_banner -nostdin -loglevel error GLOBAL INPUT [-ss JUMP -noaccurate_seek] -reinit_filter:v 0 -i FILE
 -filter_complex "[0:v:0]PICTURE[v]" -map "[v]" ENCODER [-force_key_frames T,T,…] SOUND ENDING
 ```
 
-`SOUND` and `ENDING` are the program's own and the same for every path. So is the pace at which a film is read (today `-readrate` in front of `-i`; the program is about to keep that pace itself).
+`SOUND` and `ENDING` are the program's own and the same for every path. So is how a run is paced and followed: today `-readrate` in front of `-i`; on the branch `prog/converter` the program keeps the pace itself, and has ffmpeg report every picture that is done (`-stats_enc_post:v pipe:2 -stats_enc_post_fmt:v made:{t}` before `pipe:1`). That works with any encoder. The test leaves it out, because those lines would crowd out what the drivers say.
 
 - `R` is the lattice's frame rate, `24000/1001` for every test film. `A` = clock(anchor). `P` = clock(Cuts[N] − max(100, 3000·Den/Num)): three frames before the cut. clock(ms) writes seconds with three decimals: `5.881`.
-- `W` and `H` are the size of the converted picture. `M` is the most it may take, in thousands of bits a second (10000 at 1080p, 5000 at 720p), and `M6` = 0.6·M. `G` is the frames in two chunks and two more: 146.
+- `W` and `H` are the size of the converted picture, `FW` and `FH` that of the film's own frames. `M` is the most it may take, in thousands of bits a second (10000 at 1080p, 5000 at 720p), and `M6` = 0.6·M. `G` is the frames in two chunks and two more: 146.
 
 | path | GLOBAL | INPUT |
 |---|---|---|
@@ -56,10 +56,11 @@ A play's command has the same shape on every path:
 | `intel-encode` | `-init_hw_device d3d11va=dx11:,vendor_id=0x8086 -init_hw_device qsv=qs@dx11` | nothing |
 | `intel-full` | the same, then `-filter_hw_device qs` | `-hwaccel d3d11va -hwaccel_device dx11 -hwaccel_output_format d3d11 -noautorotate -threads 2` |
 
-`PICTURE` is one string without spaces, made of these pieces (the last three have the names they have in `internal/hls`):
+`PICTURE` is one string without spaces, made of these pieces (the last three have the names they have in `internal/hls`, and the last is also what an ordinary film is told it is):
 
 ```
 CLOCK       fps=R:start_time=A                 and in a jump: fps=R:start_time=A,trim=start=P
+SAME        scale=FW:FH:flags=bicubic:interl=-1
 WHOLE       bwdif=mode=send_frame:parity=auto:deint=interlaced
 FILM        setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv
 FILM, HLG   setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv
@@ -72,23 +73,23 @@ inBT709     setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:ran
 
 ```
 software, nvidia-encode
-  ordinary  WHOLE,CLOCK,scale=W:H:flags=bicubic,noHDRNotes,setsar=1,format=yuv420p,inBT709
-  HDR       CLOCK,scale=W:H:flags=bicubic,format=yuv420p10le,FILM,tonemapx=CURVE:format=yuv420p,noNotes,setsar=1,format=yuv420p,inBT709
+  ordinary  inBT709,SAME,WHOLE,CLOCK,scale=W:H:flags=bicubic,noHDRNotes,setsar=1,format=yuv420p,inBT709
+  HDR       FILM,SAME,CLOCK,scale=W:H:flags=bicubic,format=yuv420p10le,tonemapx=CURVE:format=yuv420p,noNotes,setsar=1,format=yuv420p,inBT709
 intel-encode
-  ordinary  WHOLE,CLOCK,scale=W:H:flags=bicubic,noHDRNotes,setsar=1,format=nv12,inBT709
-  HDR       CLOCK,scale=W:H:flags=bicubic,format=yuv420p10le,FILM,tonemapx=CURVE:format=nv12,noNotes,setsar=1,format=nv12,inBT709
+  ordinary  inBT709,SAME,WHOLE,CLOCK,scale=W:H:flags=bicubic,noHDRNotes,setsar=1,format=nv12,inBT709
+  HDR       FILM,SAME,CLOCK,scale=W:H:flags=bicubic,format=yuv420p10le,tonemapx=CURVE:format=nv12,noNotes,setsar=1,format=nv12,inBT709
 nvidia-full
-  ordinary  CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic:format=yuv420p,noHDRNotes,setsar=1,inBT709
-  HDR       CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic,FILM,tonemap_cuda=CURVE:tonemap_mode=max:tradeoff=disabled:format=yuv420p,noNotes,setsar=1,inBT709
+  ordinary  inBT709,CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic:format=yuv420p,noHDRNotes,setsar=1,inBT709
+  HDR       FILM,CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic,tonemap_cuda=CURVE:tonemap_mode=max:tradeoff=disabled:format=yuv420p,noNotes,setsar=1,inBT709
 nvidia-full, brought down to memory at the end (for subtitles that go into the picture)
-  ordinary  CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic:format=yuv420p,hwdownload,format=yuv420p,noHDRNotes,setsar=1,format=yuv420p,inBT709
-  HDR       CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic,FILM,tonemap_cuda=CURVE:tonemap_mode=max:tradeoff=disabled:format=yuv420p,hwdownload,format=yuv420p,noNotes,setsar=1,format=yuv420p,inBT709
+  ordinary  inBT709,CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic:format=yuv420p,hwdownload,format=yuv420p,noHDRNotes,setsar=1,format=yuv420p,inBT709
+  HDR       FILM,CLOCK,scale_cuda=w=W:h=H:interp_algo=bicubic,tonemap_cuda=CURVE:tonemap_mode=max:tradeoff=disabled:format=yuv420p,hwdownload,format=yuv420p,noNotes,setsar=1,format=yuv420p,inBT709
 intel-full
-  ordinary  CLOCK,hwmap=derive_device=qsv,vpp_qsv=w=W:h=H:format=nv12:passthrough=0,noHDRNotes,setsar=1,inBT709
-  HDR       CLOCK,hwmap=derive_device=qsv,vpp_qsv=w=W:h=H:passthrough=0,hwdownload,format=p010le,FILM,tonemapx=CURVE:format=nv12,noNotes,setsar=1,format=nv12,inBT709
+  ordinary  inBT709,CLOCK,hwmap=derive_device=qsv,vpp_qsv=w=W:h=H:format=nv12:passthrough=0,noHDRNotes,setsar=1,inBT709
+  HDR       FILM,CLOCK,hwmap=derive_device=qsv,vpp_qsv=w=W:h=H:passthrough=0,hwdownload,format=p010le,tonemapx=CURVE:format=nv12,noNotes,setsar=1,format=nv12,inBT709
 ```
 
-`WHOLE` stands in front for the kinds of film for which the program puts it there: everything but HEVC, VVC, AV1, VP8, VP9, turned pictures and RGB.
+`WHOLE` stands there for the kinds of film for which the program puts it there: everything but HEVC, VVC, AV1, VP8, VP9, turned pictures and RGB. `SAME` and `-reinit_filter` are left out for turned pictures and RGB.
 
 `ENCODER`:
 
@@ -103,10 +104,12 @@ For the lighter settings (rungs 2, 4 and 5) the preset is `superfast` for the pr
 
 ### 1.3 The program's own words win
 
-The words of `PICTURE` for the processor are those of `internal/hls` (`colour.go`, `convert.go`) as they stood on 2026-12-23 on the branch `prog/picture`, unfinished. They differ from the older ones in `M4.md` and on the working branch, so this work can be held to the program only when that branch has landed. **The builder starts by comparing the words here with what has landed.** If a step has changed, the card's step changes with it, by this table, and the pin test (3.13) fails whenever the two part again.
+The words of `PICTURE` for the processor are those of `internal/hls` (`colour.go`, `convert.go`) as they stood on 2026-12-23 on the branch `prog/picture` (at `ff7fdd1`), unfinished. They differ from the older ones in `M4.md` and on the working branch, so this work can be held to the program itself only when that branch has landed. If a step changes, the card's step changes with it, by this table, and the pin test (3.13) fails whenever the two part. That has happened once already, on the day the test was built: a film's colours are now said first, and frames of another size are made like the others (`FILM`, `SAME`, `-reinit_filter`). For the test's films every frame stayed the same to the last bit (*ran*, both ffmpeg versions), so the figures in section 2 stand.
 
 | the processor's step | on NVIDIA | in `intel-full` |
 |---|---|---|
+| `-reinit_filter:v 0` | the same. It keeps ffmpeg from building all steps anew when the frames begin to say other colours. When a card's frames change their size, ffmpeg does it all the same (*source*) | the same |
+| `scale=FW:FH:…:interl=-1` (`SAME`) | left out: it cannot follow card frames. A film that may need it is not for this path (1.5) | left out |
 | `bwdif=…` | left out: the path takes no film that needs it | left out |
 | `fps=…`, `trim=…`, `setparams=…`, `sidedata=…`, `setsar=1` | the same, in the same place: they change what is written on a frame, never its pixels, and pass card frames on (*source*) | the same |
 | `scale=W:H:flags=bicubic` | `scale_cuda=w=W:h=H:interp_algo=bicubic` | `hwmap=derive_device=qsv,vpp_qsv=w=W:h=H:passthrough=0` |
@@ -119,12 +122,12 @@ The words of `PICTURE` for the processor are those of `internal/hls` (`colour.go
 
 ### 1.4 Why these words
 
-- **`fps` and `trim` stay first, side by side.** They hand card frames on untouched and repeat a frame by pointing at it (*source*). Intel's filter counts in a clock made from the frame rate it is given, which is exact only after `fps` (*source*).
+- **`fps` and `trim` come before anything that looks into a card's frames, side by side.** They hand card frames on untouched and repeat a frame by pointing at it (*source*). Intel's filter counts in a clock made from the frame rate it is given, which is exact only after `fps` (*source*).
 - **Key frames, NVIDIA.** Without `-forced-idr 1` a key frame that was asked for is one a player cannot start at, and ffmpeg does not mark it (*source*). `-bf 0`: no frames stored out of order, so decode time equals show time and the header does not depend on where a run began. Key frames at scene changes exist only with look-ahead. `-rc-lookahead 0` is no off switch: it leaves that to the preset, and p6 and p7 may use it (ffmpeg's own source says so), so those two are never used. `-no-scenecut 1` reaches the driver only when look-ahead is asked for (*source*); it is there in case somebody does ask for it one day.
 - **`-g 10000000`** is a distance between key frames longer than any film. NVIDIA nowhere says whether a key frame that was asked for starts the count again. If it does not, `-g 146` would put one nobody asked for 146 frames after wherever a run began. ffmpeg accepts the number (*ran*) and hands it on in a field of 32 bits (*source*). What the driver says is a *guess*, so the test tries both, and 500 should the driver refuse the large number (3.5).
 - **Key frames, Intel.** This build would use three out-of-order frames and a distance of 250 by itself (*source*), and Intel's runtime may add key frames at scene changes when it is not told otherwise (*source*). Here `-g` cannot be huge: the field has 16 bits. Never `-extbrc`, `-look_ahead_depth` or `-scenario`.
 - **How many bits.** With `-cq`, ffmpeg throws away `-b:v` and `-bufsize`, so they are not given (*source*). Intel gets a plain target and a ceiling, the one way every Intel driver accepts. `-cq 23` and 0.6 are *guesses*; the test tries others beside them.
-- **HDR on NVIDIA** needs `tonemap_mode=max:tradeoff=disabled`. Without them the card's filter picks a newer method that works in other colours than the processor's. Worked out here from both sources: about 28 dB against the processor's picture without the words and 38 with them on a PQ frame, 23 and 41 to 43 on an HLG one. The filter goes by what the frames say of themselves (*source*), so `FILM` stands right before it, as in the program.
+- **HDR on NVIDIA** needs `tonemap_mode=max:tradeoff=disabled`. Without them the card's filter picks a newer method that works in other colours than the processor's. Worked out here from both sources: about 28 dB against the processor's picture without the words and 38 with them on a PQ frame, 23 and 41 to 43 on an HLG one. The filter goes by what the frames say of themselves (*source*), and so `FILM` is said to every frame first, as in the program. `scale_cuda` and `vpp_qsv` hand on what is said on a frame (*source*).
 - **`-profile:v high`, and never `-level`.** Left alone, NVIDIA's encoder makes "main", and Intel's lets its runtime choose (*ran*: the help texts). A level that does not fit keeps NVIDIA's from starting, which is why Jellyfin gives none (*source*).
 - **Captions stay.** All three encoders carry the captions of American television over by themselves, and the program keeps them on purpose. The draft had switched them off on the card.
 
@@ -142,6 +145,7 @@ Decided before a run, from the film's facts and the report's decoding table. ffm
 | H.264 10-bit, HEVC 12-bit, any 4:2:2 or 4:4:4 | no | yes | no | yes |
 | MPEG-2, VC-1, MPEG-4, VP8 | no: light work for a processor | yes | no | yes |
 | interlaced, or a recording that may turn so | no: `bwdif` has to come first | yes | no | yes |
+| a recording whose frames may change their size (anything in a transport stream, HEVC too) | no: ffmpeg then builds all steps anew and counts the film's frames from its start again (*source*; seen on the processor by those who built `SAME`) | yes | no | yes |
 | turned (a phone's clip) | no: turning cannot be done on card frames | yes | no | yes |
 | other colours: full range, BT.601, wide colour that is not HDR, RGB | no: `scale_cuda` changes neither range nor colours (*source*) | yes | no | yes |
 | with subtitles put into the picture | yes, brought down to memory | yes | no | yes |
@@ -325,9 +329,9 @@ VC-1 cannot be made by any ffmpeg; the report says so.
 
 so every time in an output is 1000 ms later than in the film.
 
-- **whole**: `HEAD GLOBAL INPUT -i NAME -filter_complex [0:v:0]PICTURE[v] -map [v] ENCODER -force_key_frames T[1],T[2],… ENDING`; the key frames are left out when there are none.
-- **jump** to chunk N: the same with `-ss JUMP -noaccurate_seek` before `-i`, `JUMP` = clock(Cuts[N] − lead − container start), `trim` in the picture, and the targets from T[N] on. The first fragment holds the three frames before the cut, which the program throws away.
-- **speed**: `HEAD GLOBAL INPUT -stream_loop -1 -i NAME -filter_complex … -map [v] ENCODER -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1`. It writes one line for each frame: `0, dts, pts, duration, size, 0x…`, counted in 1001/24000 s; lines that begin with `#` are not frames. The window opens one second after the first of them and lasts 4 s (long runs: 25 s, with the first and the last 4 s also taken by themselves). Then the package ends the run, which counts as `ok`. Speed = film time between the first and the last line in the window, divided by the time between their arrivals. The time to the first line is kept too.
+- **whole**: `HEAD GLOBAL INPUT -reinit_filter:v 0 -i NAME -filter_complex [0:v:0]PICTURE[v] -map [v] ENCODER -force_key_frames T[1],T[2],… ENDING`; the key frames are left out when there are none.
+- **jump** to chunk N: the same with `-ss JUMP -noaccurate_seek` after `INPUT`, `JUMP` = clock(Cuts[N] − lead − container start), `trim` in the picture, and the targets from T[N] on. The first fragment holds the three frames before the cut, which the program throws away.
+- **speed**: `HEAD GLOBAL INPUT -reinit_filter:v 0 -stream_loop -1 -i NAME -filter_complex … -map [v] ENCODER -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1`. It writes one line for each frame: `0, dts, pts, duration, size, 0x…`, counted in 1001/24000 s; lines that begin with `#` are not frames. The window opens one second after the first of them and lasts 4 s (long runs: 25 s, with the first and the last 4 s also taken by themselves). Then the package ends the run, which counts as `ok`. Speed = film time between the first and the last line in the window, divided by the time between their arrivals. The time to the first line is kept too.
 - **open**: `HEAD GLOBAL -f lavfi -i testsrc2=size=1920x1080:rate=24000/1001:duration=2,format=FMT ENCODER -force_key_frames 1 -an -f framecrc pipe:1`, FMT `yuv420p` for NVIDIA and `nv12` for Intel. Right are 48 frames, key frames being the first and the 25th (a line of any other frame has a field `F=0x0`).
 - **decode/<vendor>/<sample>**: both sides read the same sample, the first on the card. The card's filter is in the row on purpose: if ffmpeg decodes on the processor instead, the run fails.
 
@@ -347,22 +351,23 @@ Four of them in full, for the literal tests:
 -rc-lookahead 0 -no-scenecut 1 -fps_mode vfr -force_key_frames 1 -an -f framecrc pipe:1
 
 -hide_banner -nostdin -nostats -loglevel level+verbose -init_hw_device cuda=cu:0 -filter_hw_device cu -hwaccel cuda
--hwaccel_output_format cuda -noautorotate -threads 1 -i sdr.mkv -filter_complex
-"[0:v:0]fps=24000/1001:start_time=0.000,scale_cuda=w=1920:h=1080:interp_algo=bicubic:format=yuv420p,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
+-hwaccel_output_format cuda -noautorotate -threads 1 -reinit_filter:v 0 -i sdr.mkv -filter_complex
+"[0:v:0]setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,fps=24000/1001:start_time=0.000,scale_cuda=w=1920:h=1080:interp_algo=bicubic:format=yuv420p,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
 -map "[v]" -c:v h264_nvenc -preset p4 -tune hq -profile:v high -rc vbr -cq 23 -maxrate 10000k -bf 0 -g 10000000
 -forced-idr 1 -rc-lookahead 0 -no-scenecut 1 -fps_mode vfr -force_key_frames 3,6,9 -sn -dn -map_metadata -1
 -map_chapters -1 -copyts -avoid_negative_ts disabled -output_ts_offset 1.000 -max_muxing_queue_size 2048 -f mp4
 -movflags +frag_keyframe+delay_moov+default_base_moof+frag_discont pipe:1
 
 -hide_banner -nostdin -nostats -loglevel level+warning -init_hw_device cuda=cu:0 -filter_hw_device cu -hwaccel cuda
--hwaccel_output_format cuda -noautorotate -threads 1 -ss 1.003 -noaccurate_seek -i hdr.mkv -filter_complex
-"[0:v:0]fps=24000/1001:start_time=0.000,trim=start=2.878,scale_cuda=w=1920:h=1080:interp_algo=bicubic,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,tonemap_cuda=tonemap=mobius:desat=0:peak=1000:t=bt709:m=bt709:p=bt709:r=tv:apply_dovi=0:tonemap_mode=max:tradeoff=disabled:format=yuv420p,sidedata=mode=delete,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
+-hwaccel_output_format cuda -noautorotate -threads 1 -ss 1.003 -noaccurate_seek -reinit_filter:v 0 -i hdr.mkv
+-filter_complex
+"[0:v:0]setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,fps=24000/1001:start_time=0.000,trim=start=2.878,scale_cuda=w=1920:h=1080:interp_algo=bicubic,tonemap_cuda=tonemap=mobius:desat=0:peak=1000:t=bt709:m=bt709:p=bt709:r=tv:apply_dovi=0:tonemap_mode=max:tradeoff=disabled:format=yuv420p,sidedata=mode=delete,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
 -map "[v]" -c:v h264_nvenc -preset p4 -tune hq -profile:v high -rc vbr -cq 23 -maxrate 10000k -bf 0 -g 10000000
 -forced-idr 1 -rc-lookahead 0 -no-scenecut 1 -fps_mode vfr -force_key_frames 3 -sn -dn -map_metadata -1 -map_chapters
 -1 -copyts -avoid_negative_ts disabled -output_ts_offset 1.000 -max_muxing_queue_size 2048 -f mp4 -movflags +frag_keyframe+delay_moov+default_base_moof+frag_discont pipe:1
 
--hide_banner -nostdin -nostats -loglevel level+warning -stream_loop -1 -i sdr.mkv -filter_complex
-"[0:v:0]bwdif=mode=send_frame:parity=auto:deint=interlaced,fps=24000/1001:start_time=0.000,scale=1920:1080:flags=bicubic,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
+-hide_banner -nostdin -nostats -loglevel level+warning -reinit_filter:v 0 -stream_loop -1 -i sdr.mkv -filter_complex
+"[0:v:0]setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,scale=1920:1080:flags=bicubic:interl=-1,bwdif=mode=send_frame:parity=auto:deint=interlaced,fps=24000/1001:start_time=0.000,scale=1920:1080:flags=bicubic,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
 -map "[v]" -c:v h264_nvenc -preset p4 -tune hq -profile:v high -rc vbr -cq 23 -maxrate 10000k -bf 0 -g 10000000
 -forced-idr 1 -rc-lookahead 0 -no-scenecut 1 -fps_mode vfr -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1
 ```
