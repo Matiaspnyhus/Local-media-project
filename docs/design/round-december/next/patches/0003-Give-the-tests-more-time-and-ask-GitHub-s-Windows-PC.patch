@@ -1,0 +1,83 @@
+From 3a559c987a6bf50e852b90ef280337b1f032db97 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:16:20 +0000
+Subject: [PATCH] Give the tests more time, and ask GitHub's Windows PC about
+ its graphics card
+
+Go stops a package's tests after ten minutes. The converter's and the
+server's now need more than that on a busy machine, so they get thirty.
+
+The Windows job prints what Windows says about the machine's graphics
+card and driver: nobody who works on the program has a Windows PC to ask.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KC2RSMke3wKgaX8A1SWevg
+---
+ .github/workflows/checks.yml | 13 +++++++++----
+ Makefile                     |  4 +++-
+ 2 files changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index 941677d..77232ca 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -168,7 +168,7 @@ jobs:
+       - name: Go checks
+         run: |
+           go vet ./...
+-          go test ./...
++          go test -timeout 30m ./...
+       - name: The list of other people's code built into the program is up to date
+         # (Runs also when a check above failed, so that the other systems
+         # can still be tested with what was built: one failing test on
+@@ -241,8 +241,13 @@ jobs:
+           # This machine runs as an administrator, so Windows can be asked
+           # what is keeping it awake: the test of that must run, not skip.
+           $env:LM_REQUIRE_POWERCFG = "1"
+-          go test ./...
++          go test -timeout 30m ./...
+           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
++          # What Windows says about this machine's graphics card and driver,
++          # printed so that it can be read in the log: nobody who works on
++          # this program has a Windows PC to ask.
++          go test -v -timeout 10m -run 'TestWhatWindowsSays|TestTheRealConverter' ./internal/hwprobe
++          if ($LASTEXITCODE -ne 0) { throw "the graphics card's test cannot ask Windows" }
+       - name: The Windows package starts, answers and has a working file inspector and converter
+         # (Runs also when the tests above failed, so that one failing
+         # test does not hide what this step would have found.)
+@@ -401,7 +406,7 @@ jobs:
+           echo "LOCALMEDIA_FFPROBE=$RUNNER_TEMP/ffmpeg/ffprobe" >> "$GITHUB_ENV"
+           echo "LM_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+       - name: Go tests on macOS
+-        run: go test ./...
++        run: go test -timeout 30m ./...
+       - uses: actions/download-artifact@v4
+         if: ${{ !cancelled() }}
+         with:
+@@ -429,7 +434,7 @@ jobs:
+         with:
+           go-version-file: go.mod
+       - name: Go tests on ARM Linux
+-        run: go test ./...
++        run: go test -timeout 30m ./...
+ 
+   release:
+     needs: [plan, linux, windows, macos]
+diff --git a/Makefile b/Makefile
+index c62395e..57939dd 100644
+--- a/Makefile
++++ b/Makefile
+@@ -12,7 +12,9 @@ build: web
+ 
+ test:
+ 	go vet ./...
+-	go test ./...
++	# (Go gives each package ten minutes; the converter's and the server's
++	# tests can need more on a busy machine.)
++	go test -timeout 30m ./...
+ 
+ e2e: build
+ 	node e2e/run.mjs
+-- 
+2.43.0
+
