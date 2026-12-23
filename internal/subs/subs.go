@@ -222,10 +222,10 @@ type Track struct {
 	// Result.StartMs).
 	FirstMs int64 `json:"firstMs"`
 	// Width and Height are the size of picture a picture track was made
-	// for: its captions are placed, and sized, for a picture that big.
-	// Both are 0 for other kinds, and for a picture track that does not
-	// say (see PictureFacts): such a track is laid over the film by the
-	// film's own size.
+	// for: its captions are placed, and sized, for a picture that big. For
+	// a track that does not say (see PictureFacts) they are worked out from
+	// the film's own picture. Both are 0 for the other kinds, and if the
+	// film has no picture to go by.
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
 	// Done says the whole track was written. It is false for a kind that
@@ -458,6 +458,7 @@ var steadySound = map[string]bool{"ac3": true, "eac3": true, "aac": true, "mp3":
 // inventory is what is known about a file before it is read through.
 type inventory struct {
 	durationMs, startMs int64
+	width, height       int     // of its picture, as it is stored; 0 if it has none
 	clocks              []clock // what the reading can be followed by, the best first
 	tracks              []Track
 	attachments         []attachment
@@ -471,7 +472,7 @@ func inspect(ctx context.Context, wait patience, ffprobe, file string) (inventor
 	}
 	out, err := inTime(ctx, wait.look, func(ctx context.Context) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json",
-			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,duration,extradata_size:stream_tags:stream_disposition", "-i", file)
+			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition", "-i", file)
 		hideWindow(cmd)
 		cmd.WaitDelay = wait.stop
 		out, err := cmd.Output()
@@ -503,6 +504,7 @@ type stream struct {
 	CodecName     string            `json:"codec_name"`
 	SampleRate    string            `json:"sample_rate"`
 	Width         *int              `json:"width"`
+	Height        *int              `json:"height"`
 	Duration      string            `json:"duration"`
 	ExtradataSize int64             `json:"extradata_size"` // for an attachment, its size
 	Tags          map[string]string `json:"tags"`
@@ -544,6 +546,10 @@ func parseInspection(out []byte) (inventory, error) {
 	f.clocks = clocksOf(raw.Streams, f.durationMs)
 	for _, s := range raw.Streams {
 		switch s.CodecType {
+		case "video":
+			if f.width == 0 && s.Disposition["attached_pic"] != 1 && s.Width != nil && s.Height != nil && *s.Width > 0 && *s.Height > 0 {
+				f.width, f.height = *s.Width, *s.Height
+			}
 		case "subtitle":
 			title := tag(s.Tags, "title")
 			f.tracks = append(f.tracks, Track{

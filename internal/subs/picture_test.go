@@ -189,25 +189,47 @@ func TestReadingAMatroskaTrack(t *testing.T) {
 
 // A DVD's picture track kept in the kind of file DVDs themselves use
 // (".vob", ".mpg") comes without the text that describes it, and nothing
-// in the film says what size of picture it was made for. It is taken out
-// like any other, with a size of 0 by 0: whoever lays it over the film
-// then goes by the film's own picture.
-func TestADVDTrackWithoutItsDescriptionHasNoSize(t *testing.T) {
+// in what is taken out says what size of picture it was made for. ffmpeg
+// would take such a track for one made for 576 lines, and put the captions
+// of an American film, which has 480, a sixth too high. So the size is
+// noted from the film.
+func TestADVDTrackWithoutItsDescriptionGoesByTheFilm(t *testing.T) {
 	tl := tools(t)
 	film := filepath.Join(t.TempDir(), "disc.vob")
-	made(t, tl, "-copyts", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=6", "-f", "lavfi", "-i", "sine=duration=6",
-		"-fix_sub_duration", "-i", written(t, "two.sup", pgs(t, 1920, 1080, twoCaptions)),
+	made(t, tl, "-copyts", "-f", "lavfi", "-i", "testsrc2=size=720x480:rate=30000/1001:duration=6", "-f", "lavfi", "-i", "sine=duration=6",
+		"-fix_sub_duration", "-i", written(t, "two.sup", pgs(t, 720, 480, []substest.Caption{{StartMs: 2000, EndMs: 3500, X: 360, Y: 400, W: 300, H: 60, Colour: color.NRGBA{255, 255, 0, 255}}})),
 		"-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "mpeg2video", "-c:a", "mp2", "-c:s", "dvdsub", "-f", "vob", film)
 	dir, res, _ := extracted(t, tl, film)
 	if len(res.Tracks) != 1 {
 		t.Fatalf("tracks: %+v", res.Tracks)
 	}
 	tr := res.Tracks[0]
-	if tr.Codec != "dvd_subtitle" || tr.File != "p0.mks" || !tr.Done || tr.Width != 0 || tr.Height != 0 || tr.FirstMs < 2000 || tr.FirstMs > 3000 {
+	if tr.Codec != "dvd_subtitle" || tr.File != "p0.mks" || !tr.Done || tr.Width != 720 || tr.Height != 480 || tr.FirstMs < 2000 || tr.FirstMs > 3000 {
 		t.Errorf("the track: %+v", tr)
 	}
+	// The file by itself does not say.
 	if facts, err := ReadPicture(filepath.Join(dir, "p0.mks")); err != nil || facts != (PictureFacts{FirstMs: tr.FirstMs}) {
 		t.Errorf("ReadPicture: %+v, %v", facts, err)
+	}
+	for _, c := range []struct {
+		codec      string
+		w, h       int
+		wide, high int
+	}{
+		{"dvd_subtitle", 720, 576, 720, 576},
+		{"dvd_subtitle", 704, 480, 720, 480},
+		{"dvd_subtitle", 352, 480, 720, 480},
+		{"dvd_subtitle", 352, 576, 720, 576},
+		{"dvd_subtitle", 352, 240, 720, 480},
+		{"dvd_subtitle", 352, 288, 720, 576},
+		{"dvd_subtitle", 1920, 1080, 1920, 1080}, // no DVD, whatever it is
+		{"dvd_subtitle", 1024, 576, 1024, 576},
+		{"dvd_subtitle", 0, 0, 0, 0},
+		{"hdmv_pgs_subtitle", 704, 480, 704, 480},
+	} {
+		if w, h := madeFor(c.codec, c.w, c.h); w != c.wide || h != c.high {
+			t.Errorf("a %s track in a film of %d by %d: made for %d by %d, want %d by %d", c.codec, c.w, c.h, w, h, c.wide, c.high)
+		}
 	}
 }
 

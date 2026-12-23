@@ -25,14 +25,33 @@ type PictureFacts struct {
 	// Both are 0 when the file does not say. That is so for a DVD's track
 	// taken from a file of the kind DVDs themselves use (".vob", ".mpg"),
 	// where the text that describes the track is not in the film, and for
-	// a disc's track without a single caption. Such a track was made for
-	// the film's own picture, as near as anyone can tell: whoever lays it
-	// over the film goes by the film's size.
+	// a disc's track without a single caption. Extract, which has seen the
+	// film, then works the size out from that (see madeFor).
 	Width, Height int
 	// FirstMs is when the first caption is shown, in thousandths of a
 	// second on the clock the file was written with, or -1 if the track
 	// has no caption at all.
 	FirstMs int64
+}
+
+// madeFor is the size of picture a track was made for that does not say,
+// in a film whose own picture is stored in this size: the same, as near as
+// anyone can tell.
+//
+// For a DVD it can be told exactly. Its captions are placed on a picture of
+// 720 by 480 or 720 by 576, whichever sort of television it was made for,
+// also where the film itself is stored in fewer columns (704 or 352) or
+// half the lines, as a DVD's may be.
+func madeFor(codec string, w, h int) (int, int) {
+	if formOf(codec) == formMKS && w <= 720 {
+		switch h {
+		case 240, 480:
+			return 720, 480
+		case 288, 576:
+			return 720, 576
+		}
+	}
+	return w, h
 }
 
 // errNotWhole means a file ends in the middle of something, or does not

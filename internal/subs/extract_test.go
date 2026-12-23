@@ -854,7 +854,7 @@ func TestLoadRefusesAFolderThatIsNotWhole(t *testing.T) {
 func TestReadingWhatAFilmHolds(t *testing.T) {
 	long := strings.Repeat("x", 5000)
 	f, err := parseInspection([]byte(`{"format": {"start_time": "-0.023000", "duration": "5400.500000"}, "streams": [
-	 {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
+	 {"codec_type": "video", "codec_name": "mjpeg", "width": 600, "height": 900, "disposition": {"attached_pic": 1}},
 	 {"codec_type": "subtitle", "codec_name": "dvb_teletext", "tags": {"language": "und"}},
 	 {"codec_type": "subtitle", "codec_name": "ass", "tags": {"LANGUAGE": "ENG", "TITLE": "` + long + `"}, "disposition": {"default": 1, "hearing_impaired": 1}},
 	 {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle", "tags": {"title": "Director's Commentary"}, "disposition": {"forced": 1}},
@@ -863,8 +863,18 @@ func TestReadingWhatAFilmHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.durationMs != 5400500 || f.startMs != -23 || len(f.clocks) != 0 || len(f.tracks) != 3 || len(f.attachments) != 1 {
+	if f.durationMs != 5400500 || f.startMs != -23 || len(f.clocks) != 0 || len(f.tracks) != 3 || len(f.attachments) != 1 || f.width != 0 || f.height != 0 {
 		t.Fatalf("read as %+v", f)
+	}
+	// The size of its picture is that of the first picture that is one: a
+	// cover is not, nor is one that ffprobe could find out nothing about.
+	sized, err := parseInspection([]byte(`{"format": {}, "streams": [
+	 {"codec_type": "video", "codec_name": "mjpeg", "width": 600, "height": 900, "disposition": {"attached_pic": 1}},
+	 {"codec_type": "video", "codec_name": "h264", "width": 0, "height": 0},
+	 {"codec_type": "video", "codec_name": "mpeg2video", "width": 720, "height": 480, "disposition": {"attached_pic": 0}},
+	 {"codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080}]}`))
+	if err != nil || sized.width != 720 || sized.height != 480 {
+		t.Errorf("the size of the picture: %d by %d, %v", sized.width, sized.height, err)
 	}
 	want := []Track{
 		{N: 0, Kind: Other, Codec: "dvb_teletext", FirstMs: -1},
