@@ -183,11 +183,14 @@ mkdirSync(season, { recursive: true })
 for (const n of [1, 2]) copyFileSync(join(here, 'fixtures', 'Test Clip.mp4'), join(season, `Good Show - S01E0${n}.mp4`))
 // From M3 the film with Dolby sound is played through the converter, so the
 // test needs ffmpeg, and a film long enough to jump around in: 40 seconds,
-// with subtitles in a file beside it.
+// with subtitles in a file beside it. In Chromium, which cannot play Dolby
+// sound and is sent stereo instead, it has surround sound: something a
+// viewer loses, and is told about.
 const ffmpeg = process.env.LOCALMEDIA_FFMPEG || 'ffmpeg'
+const surround = browserName === 'chromium' ? ['-ac', '6', '-b:a', '192k'] : ['-b:a', '96k']
 const made = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y',
   '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=40', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=40',
-  '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '48', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', '-b:a', '96k',
+  '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '48', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', ...surround,
   join(media, 'Dolby.Sound.Test.mkv')], { encoding: 'utf8' })
 assert.equal(made.status, 0, `ffmpeg is needed for this test (set LOCALMEDIA_FFMPEG and LOCALMEDIA_FFPROBE, or put both on the PATH): ${made.error || made.stderr}`)
 writeFileSync(join(media, 'Dolby.Sound.Test.en.srt'),
@@ -377,6 +380,60 @@ try {
     assert.equal(a.told.h264, true, 'ordinary H.264 is still reported from that device')
   })
 
+  await step('the page tells the PC whether this device plays 4K smoothly, shows Dolby Vision, and can fill the screen', async () => {
+    // Each of these decides between sending a film as it is and converting
+    // it. Each is held against what the browser itself says: whether it
+    // plays a 4K picture smoothly, whether it shows the kind of Dolby Vision
+    // (profile 5) that needs a device made for it, and whether the whole
+    // page can fill the screen, not only the video in it.
+    const saysOf = (p) => p.evaluate(async () => {
+      // A browser that cannot be asked about 4K is taken to play it.
+      const asked = navigator.mediaCapabilities
+      const fourK = !asked ? { supported: true, smooth: true } : await asked.decodingInfo({
+        type: 'file',
+        video: { contentType: 'video/mp4; codecs="avc1.640033"', width: 3840, height: 2160, bitrate: 25_000_000, framerate: 24 },
+      })
+      return {
+        told: (await (await fetch('/api/diagnostics')).json()).device,
+        smooth: fourK.supported && fourK.smooth,
+        dolbyVision: document.createElement('video').canPlayType('video/mp4; codecs="dvh1.05.06"') !== '',
+        fullscreen: !!(document.fullscreenEnabled || document.webkitFullscreenEnabled),
+      }
+    })
+    const check = (r, who) => {
+      assert.equal(r.told.tall && r.told.tall.h264, r.smooth, `${who}: 4K H.264, what the page told the PC against what the browser says`)
+      assert.equal(r.told.video.dovi5, r.dolbyVision, `${who}: Dolby Vision profile 5, what the page told the PC against what the browser says`)
+      assert.equal(r.told.pageFullscreen, r.fullscreen, `${who}: filling the screen, what the page told the PC against what the browser says`)
+    }
+    const mine = await saysOf(page)
+    check(mine, 'this browser')
+    // And on a device that answers each question the other way, so that no
+    // answer can be right by never changing.
+    const context = await browser.newContext()
+    await context.addInitScript((not) => {
+      const decodingInfo = async () => ({ supported: true, smooth: !not.smooth, powerEfficient: false })
+      Object.defineProperty(Navigator.prototype, 'mediaCapabilities', { configurable: true, get: () => ({ decodingInfo }) })
+      const canPlayType = HTMLMediaElement.prototype.canPlayType
+      HTMLMediaElement.prototype.canPlayType = function (type) {
+        if (/dvh1\.05/.test(type)) return not.dolbyVision ? '' : 'probably'
+        return canPlayType.call(this, type)
+      }
+      for (const name of ['fullscreenEnabled', 'webkitFullscreenEnabled'])
+        Object.defineProperty(Document.prototype, name, { configurable: true, get: () => !not.fullscreen })
+    }, mine)
+    const contrary = await context.newPage()
+    await contrary.goto(base)
+    await contrary.fill('#name', 'owner')
+    await contrary.fill('#password', 'a good password')
+    const reported = contrary.waitForResponse((res) => /\/api\/capabilities$/.test(res.url()))
+    await contrary.press('#password', 'Enter')
+    assert.equal((await reported).status(), 200, 'the other device reported what it plays')
+    const theirs = await saysOf(contrary)
+    await context.close()
+    assert.deepEqual([theirs.smooth, theirs.dolbyVision, theirs.fullscreen], [!mine.smooth, !mine.dolbyVision, !mine.fullscreen], 'the other device answers the other way')
+    check(theirs, 'a device that answers the other way')
+  })
+
   await step('play a file, keyboard only', async () => {
     await focusByText(page, 'Test Clip')
     await page.keyboard.press('Enter')
@@ -428,6 +485,11 @@ try {
     assert.ok(Math.abs(v.duration - 40) < 0.5, `the timeline is the whole film: ${v.duration}`)
     const why = await page.textContent('[data-testid=how-text]')
     assert.match(why, /Repackaging the file/)
+    // What the viewer does not get is listed; and where nothing is lost,
+    // nothing is.
+    const lost = await page.locator('[data-testid=how-lost]').allTextContents()
+    if (v.method === 'audio' && browserName === 'chromium') assert.match(lost.join(' '), /Surround sound is played as stereo/, 'the panel lists what is different from the original')
+    else assert.deepEqual(lost, [], 'nothing is lost, and nothing may be listed')
     assert.equal(await converters(), 1, 'the PC holds one film open for conversion')
     // Safari's engine learns the size of a repackaged film's picture a
     // moment after the film opens, which the page once took for "no picture".
@@ -494,6 +556,8 @@ try {
     if (browserName === 'chromium') assert.ok(v.sound > 0, 'the converted sound is being decoded')
     assert.match(await page.textContent('[data-testid=how-text]'), /Converting the picture/)
     assert.match(await page.textContent('[data-testid=how-playing]'), /MPEG-4/, 'the panel says which format stood in the way')
+    assert.doesNotMatch(await page.textContent('[data-testid=how-playing]'), /later version|\(M\d\)/, 'the panel promises nothing')
+    assert.equal(await page.locator('[data-testid=how-lost]').count(), 0, 'a small film with ordinary sound loses nothing by being converted')
     assert.equal(await page.locator('[data-testid=play-problem]').count(), 0, `nothing is wrong, yet the page says: ${await page.locator('[data-testid=play-problem]').allTextContents()}`)
     const before = Date.now()
     await page.evaluate(() => (document.querySelector('video').currentTime = 20))
