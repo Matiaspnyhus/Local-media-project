@@ -162,12 +162,7 @@ func (a *app) run() (err error) {
 	}
 	fmt.Printf("\nData folder: %s\n\n", o.dataDir)
 
-	go func() {
-		srv.ScanAll()
-		for range time.Tick(15 * time.Minute) {
-			srv.ScanAll()
-		}
-	}()
+	srv.KeepLooking() // after new films, and after drives that come back
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.Serve(ln) }()
 	// A note of which process is running, removed again on the way out.

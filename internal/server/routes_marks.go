@@ -49,9 +49,11 @@ func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request) {
 	if ahead := s.clockAhead(u.SessionID, itemID); ahead > 0 {
 		report.Place, report.Length = max(report.Place-ahead, 0), max(report.Length-ahead, 0)
 	}
-	if err := library.SaveReport(s.db, u.ID, itemID, report); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not save progress.")
-		return
+	if stored, err := library.SaveReport(s.db, u.ID, itemID, report); err != nil || stored {
+		if why := s.saved(err); why != "" {
+			writeErr(w, http.StatusInternalServerError, why)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -88,12 +90,11 @@ func (s *Server) changeMark(w http.ResponseWriter, r *http.Request, change func(
 	if ids.Valid(itemID) {
 		err = change(currentUser(r).ID, itemID)
 	}
-	switch {
-	case errors.Is(err, library.ErrNoSuchItem):
+	if errors.Is(err, library.ErrNoSuchItem) {
 		writeErr(w, http.StatusNotFound, "Not found.")
-	case err != nil:
-		writeErr(w, http.StatusInternalServerError, "Could not save.")
-	default:
+	} else if why := s.saved(err); why != "" {
+		writeErr(w, http.StatusInternalServerError, why)
+	} else {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
 }

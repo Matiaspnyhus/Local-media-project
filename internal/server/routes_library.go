@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +44,7 @@ type itemView struct {
 	PCCannot   bool     `json:"pcCannot"` // a no that is this PC's doing, not the device's
 	Overview   string   `json:"overview,omitempty"`
 	Poster     bool     `json:"poster"`
+	Away       bool     `json:"away"` // its file cannot be reached now: the drive it is on is not connected, for one
 
 	updatedAt int64
 }
@@ -194,6 +198,7 @@ type version struct {
 	fileID, rel, libPath, container string
 	size, mtime, durationMs         int64
 	probed                          bool
+	away                            bool // out of reach when it was last looked for
 
 	// What judge adds.
 	plan   playback.Plan // how this device would get this copy, with the file's own main sound
@@ -398,7 +403,7 @@ func (s *Server) judge(u *User, copies []*version) error {
 
 // copiesOf lists the copies of one film or episode that are there to play.
 func (s *Server) copiesOf(itemID string) ([]*version, error) {
-	rows, err := s.db.Query(`SELECT f.id, f.rel_path, l.path, f.size, f.mtime, f.probed, f.container, f.duration_ms
+	rows, err := s.db.Query(`SELECT f.id, f.rel_path, l.path, f.size, f.mtime, f.probed, f.container, f.duration_ms, f.away
 		FROM versions v JOIN files f ON f.version_id=v.id JOIN libraries l ON l.id=f.library_id
 		WHERE v.item_id=? AND f.missing=0 AND f.part_index=0`, itemID)
 	if err != nil {
@@ -409,7 +414,7 @@ func (s *Server) copiesOf(itemID string) ([]*version, error) {
 	for rows.Next() {
 		v := &version{}
 		var probed int
-		if err := rows.Scan(&v.fileID, &v.rel, &v.libPath, &v.size, &v.mtime, &probed, &v.container, &v.durationMs); err != nil {
+		if err := rows.Scan(&v.fileID, &v.rel, &v.libPath, &v.size, &v.mtime, &probed, &v.container, &v.durationMs, &v.away); err != nil {
 			return nil, err
 		}
 		v.probed = probed == 1
@@ -432,7 +437,7 @@ func (s *Server) playedVersion(u *User, itemID string) (*version, error) {
 		return nil, err
 	}
 	if len(copies) > 1 {
-		copies = onDisk(copies)
+		copies = onDisk(s.ctx, copies)
 	}
 	if err := s.judge(u, copies); err != nil {
 		return nil, err
@@ -446,18 +451,47 @@ func (s *Server) playedVersion(u *User, itemID string) (*version, error) {
 // could not be fetched, while another copy of the film is there to play.
 // When none can be opened (a drive that is switched off) all are kept, and
 // the answer is what it is for any film whose file is away.
-func onDisk(copies []*version) []*version {
-	var there []*version
+//
+// All are asked at once, so that one on a drive that does not answer costs
+// the viewer no more than a moment when another is there.
+func onDisk(ctx context.Context, copies []*version) []*version {
+	type answer struct {
+		v     *version
+		there bool
+	}
+	answers := make(chan answer, len(copies))
 	for _, v := range copies {
-		if f, _, err := openMedia(v.libPath, v.rel); err == nil {
-			f.Close()
-			there = append(there, v)
+		go func() { answers <- answer{v, library.Reach(ctx, v.libPath, v.rel, reachWait) == ""} }()
+	}
+	var there []*version
+	enough := time.NewTimer(time.Hour)
+	defer enough.Stop()
+	for range copies {
+		select {
+		case a := <-answers:
+			if a.there {
+				there = append(there, a.v)
+				enough.Reset(2 * time.Second)
+			}
+			continue
+		case <-enough.C:
 		}
+		break
 	}
 	if len(there) == 0 {
 		return copies
 	}
 	return there
+}
+
+// reachable leaves out the copies that were out of reach when they were
+// last looked for, unless all of them were.
+func reachable(copies []*version) []*version {
+	here := slices.DeleteFunc(slices.Clone(copies), func(v *version) bool { return v.away })
+	if len(here) == 0 {
+		return copies
+	}
+	return here
 }
 
 // loadItems reads films and episodes matching where, with this user's
@@ -469,7 +503,7 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 		order = "i.sort_title"
 	}
 	q := `SELECT i.id, i.kind, i.title, i.year, COALESCE(i.season_number,0), COALESCE(i.episode_number,0), COALESCE(i.episode_end,0),
-		COALESCE(sh.id,''), COALESCE(sh.title,''), f.id, f.rel_path, f.probed, f.container, f.duration_ms, f.size,
+		COALESCE(sh.id,''), COALESCE(sh.title,''), f.id, f.rel_path, f.probed, f.container, f.duration_ms, f.size, f.away,
 		COALESCE(p.position_ms,0), COALESCE(p.duration_ms,0), COALESCE(p.played,0), COALESCE(p.updated_at,0), i.overview, i.poster <> ''
 		FROM items i
 		LEFT JOIN items sh ON sh.id = i.show_id
@@ -493,7 +527,7 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 		var probed, played int
 		var progDur int64
 		if err := rows.Scan(&v.ID, &v.Kind, &v.Title, &v.Year, &v.Season, &v.Episode, &v.EpisodeEnd, &v.ShowID, &v.ShowTitle,
-			&c.fileID, &c.rel, &probed, &c.container, &c.durationMs, &c.size, &v.PositionMs, &progDur, &played, &v.updatedAt, &v.Overview, &v.Poster); err != nil {
+			&c.fileID, &c.rel, &probed, &c.container, &c.durationMs, &c.size, &c.away, &v.PositionMs, &progDur, &played, &v.updatedAt, &v.Overview, &v.Poster); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -520,8 +554,9 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 		return nil, err
 	}
 	for i := range out {
-		c := preferred(copies[i])
+		c := preferred(reachable(copies[i]))
 		v := &out[i]
+		v.Away = c.away
 		v.DurationMs = c.durationMs
 		if v.DurationMs == 0 {
 			v.DurationMs = progDurs[i]
@@ -551,13 +586,18 @@ type showView struct {
 	Watched  int    `json:"watched"`
 	Overview string `json:"overview,omitempty"`
 	Poster   bool   `json:"poster"`
+	Away     bool   `json:"away"` // none of its episodes can be reached now
 }
 
 // loadShows lists shows with how many episodes each has and how many of
-// them this user has watched. The counts come from two grouped queries over
-// indexes, so the list stays quick with tens of thousands of episodes.
+// them this user has watched. What counts are the episodes that have a
+// file, whether it can be reached now or not. A show without any is not
+// listed: what was watched of it is still known should they come back.
+// The counts come from two grouped queries over indexes, so the list stays
+// quick with tens of thousands of episodes.
 func (s *Server) loadShows(u *User, where string, args ...any) ([]showView, error) {
-	rows, err := s.db.Query(`SELECT sh.id, sh.title, sh.year, sh.overview, sh.poster <> '' FROM items sh WHERE sh.kind = 'show' AND (`+where+`) ORDER BY sh.sort_title`, args...)
+	rows, err := s.db.Query(`SELECT sh.id, sh.title, sh.year, sh.overview, sh.poster <> '', sh.presence = 2 FROM items sh
+		WHERE sh.kind = 'show' AND sh.presence > 0 AND (`+where+`) ORDER BY sh.sort_title`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -565,7 +605,7 @@ func (s *Server) loadShows(u *User, where string, args ...any) ([]showView, erro
 	index := map[string]int{}
 	for rows.Next() {
 		var v showView
-		if err := rows.Scan(&v.ID, &v.Title, &v.Year, &v.Overview, &v.Poster); err != nil {
+		if err := rows.Scan(&v.ID, &v.Title, &v.Year, &v.Overview, &v.Poster, &v.Away); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -593,13 +633,13 @@ func (s *Server) loadShows(u *User, where string, args ...any) ([]showView, erro
 		return rows.Err()
 	}
 	if len(out) == 1 {
-		if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id = ? AND kind = 'episode'`, func(v *showView, n int) { v.Episodes = n }, out[0].ID); err != nil {
+		if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id = ? AND kind = 'episode' AND presence > 0`, func(v *showView, n int) { v.Episodes = n }, out[0].ID); err != nil {
 			return nil, err
 		}
-	} else if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id IS NOT NULL AND kind = 'episode' GROUP BY show_id`, func(v *showView, n int) { v.Episodes = n }); err != nil {
+	} else if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id IS NOT NULL AND kind = 'episode' AND presence > 0 GROUP BY show_id`, func(v *showView, n int) { v.Episodes = n }); err != nil {
 		return nil, err
 	}
-	err = fill(`SELECT e.show_id, count(*) FROM progress p JOIN items e ON e.id = p.item_id WHERE p.user_id = ? AND p.played = 1 AND e.show_id IS NOT NULL GROUP BY e.show_id`,
+	err = fill(`SELECT e.show_id, count(*) FROM progress p JOIN items e ON e.id = p.item_id WHERE p.user_id = ? AND p.played = 1 AND e.show_id IS NOT NULL AND e.presence > 0 GROUP BY e.show_id`,
 		func(v *showView, n int) { v.Watched = n }, u.ID)
 	return out, err
 }
@@ -628,18 +668,23 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "Could not read the library.")
 		return
 	}
-	var movies, shows, pending, unreadable, lookupsPending int
+	var movies, shows, lookupsPending int
 	s.db.QueryRow(`SELECT count(*) FROM items WHERE kind IN ('movie','show') AND lookup_state=0`).Scan(&lookupsPending)
-	s.db.QueryRow(`SELECT count(*) FROM items i WHERE i.kind IN ('movie','video') AND EXISTS (SELECT 1 FROM versions v JOIN files f ON f.version_id=v.id WHERE v.item_id=i.id AND f.missing=0)`).Scan(&movies)
-	s.db.QueryRow(`SELECT count(*) FROM items WHERE kind='show'`).Scan(&shows)
-	s.db.QueryRow(`SELECT count(*) FROM files WHERE probed=0 AND missing=0`).Scan(&pending)
-	s.db.QueryRow(`SELECT count(*) FROM files WHERE missing=0 AND probed=2`).Scan(&unreadable)
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.db.QueryRow(`SELECT count(*) FROM items WHERE kind IN ('movie','video') AND presence>0`).Scan(&movies)
+	s.db.QueryRow(`SELECT count(*) FROM items WHERE kind='show' AND presence>0`).Scan(&shows)
+	pending, unreadable, _ := library.Pending(s.db)
+	out := map[string]any{
 		"continue": orEmpty(cont), "nextUp": orEmpty(next),
 		"counts":     map[string]int{"movies": movies, "shows": shows},
 		"lookups":    map[string]any{"on": s.lookupsOn(), "pending": lookupsPending, "running": s.enriching.Load()},
 		"inspection": map[string]any{"available": s.ffprobe != "", "pending": pending, "unreadable": unreadable, "running": s.inspecting.Load()},
-	})
+		// The library folders that cannot be reached now, or not in full.
+		"away": s.foldersAway(),
+	}
+	if u.Role == "owner" {
+		out["notices"] = s.notices()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // nextUp finds, for every show the user is part-way through, the episode
@@ -663,7 +708,7 @@ func (s *Server) nextUp(u *User) ([]itemView, error) {
 		return nil, nil
 	}
 	// Step two: those shows' episodes in order, through the show index.
-	rows, err := s.db.Query(`SELECT e.show_id, e.id, e.season_number, e.episode_number, COALESCE(p.played,0), COALESCE(p.position_ms,0), COALESCE(p.duration_ms,0), COALESCE(p.updated_at,0)
+	rows, err := s.db.Query(`SELECT e.show_id, e.id, e.season_number, e.episode_number, e.presence=0, COALESCE(p.played,0), COALESCE(p.position_ms,0), COALESCE(p.duration_ms,0), COALESCE(p.updated_at,0)
 		FROM items e LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
 		WHERE e.kind = 'episode' AND e.show_id IN (?`+strings.Repeat(",?", len(showIDs)-1)+`)
 		ORDER BY e.show_id, e.season_number, e.episode_number`, append([]any{u.ID}, showIDs...)...)
@@ -675,7 +720,7 @@ func (s *Server) nextUp(u *User) ([]itemView, error) {
 	for rows.Next() {
 		var show string
 		var e episodeMark
-		rows.Scan(&show, &e.id, &e.season, &e.episode, &e.Watched, &e.Place, &e.Length, &e.At)
+		rows.Scan(&show, &e.id, &e.season, &e.episode, &e.gone, &e.Watched, &e.Place, &e.Length, &e.At)
 		if _, ok := byShow[show]; !ok {
 			order = append(order, show)
 		}
@@ -714,6 +759,7 @@ func (s *Server) nextUp(u *User) ([]itemView, error) {
 type episodeMark struct {
 	id              string
 	season, episode int
+	gone            bool // it has no file any more
 	library.Mark
 }
 
@@ -722,6 +768,9 @@ type episodeMark struct {
 // is the first one they have not watched after the one they watched last.
 // Whoever is in the middle of an episode finds that one under "Continue
 // watching", so nothing is next then. The episodes come in their order.
+//
+// An episode whose file is gone is not offered. But having watched it still
+// says how far the viewer is: many people delete what they have seen.
 func nextEpisode(eps []episodeMark) (id string, when int64) {
 	last := -1
 	for i, e := range eps {
@@ -735,11 +784,11 @@ func nextEpisode(eps []episodeMark) (id string, when int64) {
 			}
 		}
 	}
-	if last < 0 || eps[last].Resume() > 0 {
+	if last < 0 || eps[last].Resume() > 0 && !eps[last].gone {
 		return "", 0
 	}
 	for _, e := range eps[last+1:] {
-		if e.season == 0 || e.Watched && e.Resume() == 0 {
+		if e.season == 0 || e.gone || e.Watched && e.Resume() == 0 {
 			continue // specials are never "next"
 		}
 		if e.Resume() > 0 {
@@ -883,22 +932,30 @@ func (s *Server) handlePoster(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "No poster.")
 		return
 	}
-	dir := s.artworkDir()
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	if rel, ok := strings.CutPrefix(name, "local:"); ok {
-		// A picture the owner keeps beside the film, read from the library.
-		if s.db.QueryRow(`SELECT l.path FROM libraries l JOIN items i ON i.library_id=l.id WHERE i.id=?`, id).Scan(&dir) != nil {
+		// A picture the owner keeps beside the film.
+		var folder string
+		var away int64
+		err := s.db.QueryRow(`SELECT l.path, l.away_since FROM libraries l JOIN items i ON i.library_id=l.id WHERE i.id=?`, id).Scan(&folder, &away)
+		if err != nil || away > 0 {
 			writeErr(w, http.StatusNotFound, "No poster.")
 			return
 		}
-		name = rel
+		picture, at, err := library.Picture(r.Context(), folder, rel)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "No poster.")
+			return
+		}
+		http.ServeContent(w, r, rel, at, bytes.NewReader(picture))
+		return
 	}
-	f, st, err := openMedia(dir, name)
+	f, st, err := openMedia(s.artworkDir(), name)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "No poster.")
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, name, st.ModTime(), f)
 }
 

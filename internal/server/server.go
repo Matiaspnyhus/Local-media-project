@@ -92,12 +92,16 @@ type Server struct {
 	limiter    *loginLimiter
 	log        *logger
 	events     *eventLog
-	scanMu     sync.Mutex
+	scanMu     sync.Mutex // held while the library folders are looked through or changed, see looks.go
+	keep       *keeper
+	saves      saves // whether what viewers do can be saved, see notices.go
 	ffprobe    string
 	ffmpeg     string
 	hls        *hls.Manager // nil when there is no ffmpeg
 	inspectMu  sync.Mutex
 	inspecting atomic.Bool
+	inspectAsk atomic.Bool // files are to be inspected
+	inspectRun atomic.Bool // and somebody is at it
 	background sync.WaitGroup
 	update     Updater
 	lastStream atomic.Int64
@@ -153,6 +157,7 @@ func New(cfg Config) (*Server, error) {
 	if name, err := pcName(); err == nil {
 		s.names = namesOf(name)
 	}
+	s.keep = newKeeper()
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.newTMDB = metadata.New
 	s.lookupErr.Store("")
@@ -220,27 +225,56 @@ func (s *Server) Close() error {
 	return s.log.file.Close()
 }
 
-// inspectSoon starts inspecting new files in the background, unless that
-// is already happening.
+// inspectSoon has new and changed files inspected in the background. If
+// that is going on already, those that have turned up since come after it.
 func (s *Server) inspectSoon() {
-	if s.ffprobe == "" || !s.inspecting.CompareAndSwap(false, true) {
+	s.inspectAsk.Store(true)
+	if !s.inspectRun.CompareAndSwap(false, true) {
 		return
 	}
 	s.background.Add(1)
+	ffprobe := s.ffprobe
 	go func() {
 		defer s.background.Done()
+		defer func() {
+			s.inspectRun.Store(false)
+			if s.inspectAsk.Load() && s.ctx.Err() == nil {
+				s.inspectSoon() // it was asked for at the last moment
+			}
+		}()
 		defer s.survive("inspecting files")
-		defer s.inspecting.Store(false)
-		s.inspectMu.Lock() // one background job at a time
-		defer s.inspectMu.Unlock()
-		res, err := library.ProbePending(s.ctx, s.db, s.ffprobe)
-		if err != nil && s.ctx.Err() == nil {
-			s.log.Printf("inspecting files failed: %v", err)
-		}
-		if res.Inspected+res.Failed > 0 {
-			s.log.Printf("inspected %d files, %d could not be read", res.Inspected, res.Failed)
+		for s.inspectAsk.Swap(false) && s.ctx.Err() == nil {
+			s.inspect(ffprobe)
+			// By its fingerprint a file is known again when it has been
+			// moved. That is found out also where there is no inspector.
+			if err := library.PrintPending(s.ctx, s.db); err != nil && s.ctx.Err() == nil {
+				s.cannot("remember what the files look like", err)
+			}
 		}
 	}()
+}
+
+func (s *Server) inspect(ffprobe string) {
+	if ffprobe == "" {
+		return
+	}
+	s.inspectMu.Lock() // one background job at a time
+	defer s.inspectMu.Unlock()
+	s.inspecting.Store(true)
+	defer s.inspecting.Store(false)
+	res, err := library.Inspect(s.ctx, s.db, ffprobe, s.version)
+	if err != nil && s.ctx.Err() == nil {
+		s.cannot("inspect files", err)
+	}
+	if res.Inspected+res.Failed > 0 {
+		s.log.Printf("inspected %d files, %d could not be read", res.Inspected, res.Failed)
+	}
+	if s.inspectorFails(res); res.PutOff > 0 {
+		k := s.keep
+		k.mu.Lock()
+		k.inspectAt = k.now().Add(time.Minute + time.Second)
+		k.mu.Unlock()
+	}
 }
 
 // survive is deferred by everything the program does by itself, beside
@@ -306,9 +340,8 @@ func (s *Server) EnrichNow() {
 
 // InspectNow inspects pending files and waits; tests use it.
 func (s *Server) InspectNow() {
-	if s.ffprobe != "" {
-		library.ProbePending(s.ctx, s.db, s.ffprobe)
-	}
+	s.inspect(s.ffprobe)
+	library.PrintPending(s.ctx, s.db)
 }
 
 // Routes returns the route table (used by tests to prove nothing is open).

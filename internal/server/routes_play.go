@@ -267,7 +267,7 @@ func (s *Server) scopeOf(itemID string) (string, error) {
 // pick of sound and subtitles is read against that copy (see
 // playedVersion).
 const playedFile = ` FROM items i JOIN versions v ON v.item_id=i.id JOIN files f ON f.version_id=v.id JOIN libraries l ON l.id=f.library_id
-		WHERE i.id=? AND f.missing=0 ORDER BY f.part_index LIMIT 1`
+		WHERE i.id=? AND f.missing=0 ORDER BY f.away, f.part_index LIMIT 1`
 
 // handleChoice remembers the sound and subtitles a viewer picked, so the
 // same film, and the next episode of a show, start the same way.

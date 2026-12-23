@@ -98,7 +98,7 @@ func TestNobodyWaitsWhileInfoFilesAreRead(t *testing.T) {
 		defer mu.Unlock()
 		asked++
 		began := time.Now()
-		if err := SaveReport(h.d, "ann", one, Report{Place: 600_000 + int64(asked), Length: 6_000_000, Played: NotSaid}); err != nil {
+		if err := saveReport(h.d, "ann", one, Report{Place: 600_000 + int64(asked), Length: 6_000_000, Played: NotSaid}); err != nil {
 			t.Errorf("at %s: %v", p, err)
 		}
 		if took := time.Since(began); took > 2*time.Second {

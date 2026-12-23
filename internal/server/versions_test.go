@@ -475,15 +475,14 @@ func TestACopyThatIsGoneFromTheDiskIsNotHandedOut(t *testing.T) {
 		t.Errorf("the pick of the 1080p copy's second sound track was remembered as language %q, track %d", lang, index)
 	}
 
-	// With every copy gone nothing is left to choose from, and the answer is
-	// what it always was for a film whose file is gone: an address that
-	// answers "not available".
+	// With every copy gone Play says so. (It used to hand out an address
+	// that answered "not available", and the page's player then blamed the
+	// browser.)
 	if err := os.Remove(filepath.Join(dir, "Two Sizes (2019) - 1080p.mkv")); err != nil {
 		t.Fatal(err)
 	}
-	_, play = v.answers(t, v.c)
-	if code := fetched(play); which(play.DurationMs) != "2160p" || code != 404 {
-		t.Errorf("with both copies gone Play hands out the %s copy, and fetching it answers %d; want the 2160p copy as before, and 404", which(play.DurationMs), code)
+	if w := v.do("POST", "/api/items/"+v.film+"/play", remote, v.c, nil); w.Code != 404 || !strings.Contains(w.Body.String(), "moved, renamed or deleted") {
+		t.Errorf("with both copies gone Play answers %d %s", w.Code, w.Body)
 	}
 }
 
