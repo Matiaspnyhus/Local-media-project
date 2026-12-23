@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, type ApiError, type Diagnostics, type Prefs, type Settings, type UpdateStatus } from './api'
 import { builtInChunks } from './caps'
+import { Choice } from './Choice'
 
 export function SettingsCard({ onChanged }: { onChanged: () => void }) {
   const [st, setSt] = useState<Settings | null>(null)
@@ -54,9 +55,9 @@ export function SettingsCard({ onChanged }: { onChanged: () => void }) {
           </p>
           {st.lookups.problem && <p className="say bad">Lookups stopped: {st.lookups.problem}.</p>}
           <label className="check">
-              <input type="checkbox" checked={st.online} onChange={(e) => toggle(e.target.checked)} />
-              <span>Look up new films and shows online</span>
-            </label>
+            <input type="checkbox" checked={st.online} onChange={(e) => toggle(e.target.checked)} />
+            <span>Look up new films and shows online</span>
+          </label>
           <button onClick={remove}>Remove the key</button>
         </>
       ) : (
@@ -197,13 +198,13 @@ export function UpdateCard() {
             </p>
           )}
           <label className="check">
-              <input
-                type="checkbox"
-                checked={st.auto}
-                onChange={(e) => api.setAutoUpdate(e.target.checked).then(load, () => undefined)}
-              />
-              <span>Install new versions by themselves, when nobody is watching</span>
-            </label>
+            <input
+              type="checkbox"
+              checked={st.auto}
+              onChange={(e) => api.setAutoUpdate(e.target.checked).then(load, () => undefined)}
+            />
+            <span>Install new versions by themselves, when nobody is watching</span>
+          </label>
           <div className="buttons">
             <button onClick={check} disabled={!!waiting || st.checking}>
               Look for a newer version
@@ -256,43 +257,38 @@ export function PlaybackCard() {
       <p className="dim">
         Your own choices, used wherever you sign in. What you pick while watching is remembered for that show or film.
       </p>
-      <label className="field">
-          Sound in
-          <select data-testid="pref-sound" value={prefs.audioLang} onChange={(e) => save({ ...prefs, audioLang: e.target.value })}>
-            <option value="">whatever the file marks as its main sound</option>
-            {LANGUAGES.map(([code, name]) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      <label className="field">
-          Subtitles in
-          <select data-testid="pref-subtitles" value={prefs.subLang} onChange={(e) => save({ ...prefs, subLang: e.target.value })}>
-            <option value="">the same language as the sound</option>
-            {LANGUAGES.map(([code, name]) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      <label className="field">
-          Show subtitles
-          <select data-testid="pref-when" value={prefs.subs} onChange={(e) => save({ ...prefs, subs: e.target.value as Prefs['subs'] })}>
-            <option value="auto">when the sound is in another language</option>
-            <option value="always">always</option>
-            <option value="off">never</option>
-          </select>
-        </label>
+      <Choice
+        name="Sound in"
+        testid="pref-sound"
+        value={prefs.audioLang}
+        from={[['', 'whatever the file marks as its main sound'], ...LANGUAGES]}
+        onPick={(audioLang) => save({ ...prefs, audioLang })}
+      />
+      <Choice
+        name="Subtitles in"
+        testid="pref-subtitles"
+        value={prefs.subLang}
+        from={[['', 'the same language as the sound'], ...LANGUAGES]}
+        onPick={(subLang) => save({ ...prefs, subLang })}
+      />
+      <Choice
+        name="Show subtitles"
+        testid="pref-when"
+        value={prefs.subs}
+        from={[
+          ['auto', 'when the sound is in another language'],
+          ['always', 'always'],
+          ['off', 'never'],
+        ]}
+        onPick={(subs) => save({ ...prefs, subs: subs as Prefs['subs'] })}
+      />
       {msg && <p className="say" role="status">{msg}</p>}
       {diag && (
         <details className="how" data-testid="diagnostics">
           <summary>What this device can play</summary>
           <p>
             {diag.converter
-              ? 'This PC can repackage files, and convert their sound, for devices that cannot play them as they are.'
+              ? 'This PC can repackage films, and convert their sound or their picture, for devices that cannot play them as they are.'
               : 'This PC has no converter (ffmpeg was not found beside the program), so only files a device can play as they are will play.'}
             {diag.running > 0 && ` Being converted right now: ${diag.running}.`}
           </p>

@@ -1,7 +1,7 @@
 // Covers. A film with a poster shows it. A film without one gets a cover
 // of its own, drawn from its title: always the same one for the same
 // title and year, so a home video becomes as easy to recognise as any other.
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 export interface Tone {
   bg: string
@@ -44,6 +44,14 @@ export const wide = (s: string) => {
   let w = 0
   for (let i = 0; i < plain.length; i++) w += WIDTHS[plain.charCodeAt(i) - 32] || (plain.charCodeAt(i) < 0x2e80 ? 62 : 100)
   return w / 100
+}
+
+// A title is as large as its place asks for, unless a word in it would not
+// fit there in one piece: then it is a little smaller. This says how wide
+// the longest word is; how much room there is, styles.css knows.
+export function tight(title: string): CSSProperties | undefined {
+  const longest = Math.max(...title.split(/[\s-]+/).map(wide))
+  return longest > 4.5 ? ({ '--longest': longest } as CSSProperties) : undefined
 }
 
 // fit breaks a title into lines and finds the largest size at which they

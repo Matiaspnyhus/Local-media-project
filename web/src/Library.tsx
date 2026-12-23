@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { api, type ApiError, type Home, type Item, type Show, type State } from './api'
 import { BareShelf, Name } from './brand'
-import { Cover, wide } from './covers'
+import { Cover, tight } from './covers'
 import { forget, kept, leavePlace, meet, sessionStorageGet, sessionStorageSet, useArrive } from './memory'
 import { PlaybackCard, SettingsCard, UpdateCard } from './Settings'
 import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle, shorten, timeLeft } from './words'
@@ -146,7 +146,7 @@ export function Library({
   }, [])
 
   const opener = (p: Panel, words: string, hint = '') => (
-    <button className="quiet" id={`open-${p}`} onClick={() => setPanel(panel === p ? '' : p)} aria-expanded={panel === p}>
+    <button className="quiet" id={`open-${p}`} onClick={() => setPanel(panel === p ? '' : p)} aria-haspopup="dialog" aria-expanded={panel === p}>
       {words}
       {hint && <span className="hint">{hint}</span>}
     </button>
@@ -431,7 +431,10 @@ function underliner(query: string): Words {
 }
 
 // PanelFrame is a drawer that opens between the top of the page and the
-// shelves. The keyboard goes into it, and back to its button on closing.
+// shelves. To a screen reader it is a dialog named by its heading, but not
+// one that shuts off the rest of the page: Tab leads into the drawer, along
+// it and out of it again, to the shelves below. Close and Escape put it
+// away, and the keyboard back on the button that opened it.
 function PanelFrame({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const frame = useRef<HTMLElement>(null)
@@ -441,7 +444,16 @@ function PanelFrame({ title, onClose, children }: { title: string; onClose: () =
     if (frame.current && frame.current.getBoundingClientRect().top < 0) frame.current.scrollIntoView()
   }, [])
   return (
-    <section className="panel" ref={frame} aria-labelledby="panel-title">
+    <section
+      className="panel"
+      role="dialog"
+      aria-labelledby="panel-title"
+      tabIndex={-1} // so that after a click between its buttons, Escape still finds it
+      ref={frame}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing) onClose()
+      }}
+    >
       <div className="panel-head">
         <h2 id="panel-title" ref={heading} tabIndex={-1}>
           {title}
@@ -608,14 +620,6 @@ function Short({ title, most }: { title: string; most: number }) {
       <span className="rest">{rest}</span>
     </>
   )
-}
-
-// A title is as large as its place asks for, unless a word in it would not
-// fit there in one piece: then it is a little smaller. This says how wide
-// the longest word is; how much room there is, styles.css knows.
-function tight(title: string): CSSProperties | undefined {
-  const longest = Math.max(...title.split(/[\s-]+/).map(wide))
-  return longest > 4.5 ? ({ '--longest': longest } as CSSProperties) : undefined
 }
 
 function Needs({ it }: { it: Item }) {

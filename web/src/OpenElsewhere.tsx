@@ -228,16 +228,18 @@ export function OpenElsewhere({
           </div>
           <div className="way">
             <label htmlFor={linkId}>Or copy this link into any player that can open a network address</label>
-            <textarea
-              id={linkId}
-              className="link"
-              readOnly
-              rows={5}
-              value={offer.url}
-              data-testid="elsewhere-link"
-              onFocus={(e) => selectAll(e.currentTarget)}
-              onClick={(e) => selectAll(e.currentTarget)}
-            />
+            {/* As tall as it takes to show the whole link (styles.css). */}
+            <span className="whole-link" data-link={offer.url}>
+              <textarea
+                id={linkId}
+                readOnly
+                rows={1}
+                value={offer.url}
+                data-testid="elsewhere-link"
+                onFocus={(e) => selectAll(e.currentTarget)}
+                onClick={(e) => selectAll(e.currentTarget)}
+              />
+            </span>
           </div>
           <p className="terms" data-testid="elsewhere-terms">
             The link and the downloaded file play this one film without signing in. Both stop working at{' '}
