@@ -218,6 +218,13 @@ func TestTheVersionADevicePlaysMostCheaplyIsChosen(t *testing.T) {
 // The order itself, apart from any library.
 func TestTheOrderOfVersions(t *testing.T) {
 	plan := func(a playback.Answer, m playback.Method) playback.Plan { return playback.Plan{Playable: a, Method: m} }
+	// A copy whose picture is converted, as judge would describe it.
+	converted := func(rel string, width, height, rung, lines int) *version {
+		v := &version{rel: rel, plan: plan(playback.Yes, playback.Convert), pixels: width * height, size: 90}
+		v.plan.Video = playback.Video{Rung: rung, Height: lines}
+		v.frame, v.shown = shownAs(playback.Track{Width: width, Height: height}, v.plan.Video)
+		return v
+	}
 	inOrder := []*version{
 		{rel: "direct, 4K", plan: plan(playback.Yes, playback.Direct), pixels: 3840 * 2160, size: 10},
 		// These two differ in the size of the file alone. Their names are in
@@ -229,9 +236,18 @@ func TestTheOrderOfVersions(t *testing.T) {
 		{rel: "direct, 720p, copy 2", plan: plan(playback.Yes, playback.Direct), pixels: 1280 * 720, size: 20},
 		{rel: "repackaged", plan: plan(playback.Yes, playback.Remux), pixels: 3840 * 2160, size: 90},
 		{rel: "sound converted", plan: plan(playback.Yes, playback.Audio), pixels: 3840 * 2160, size: 90},
-		// (A way the decision rules of this version do not hand out yet;
-		// the order of copies is ready for it.)
-		{rel: "picture converted", plan: plan(playback.Yes, playback.Method("convert")), pixels: 3840 * 2160, size: 90},
+		// Where the picture is converted, what counts is what comes out.
+		converted("1080p, converted whole", 1920, 1080, 1, 1080),
+		converted("a wide 1080p, converted whole", 1920, 800, 1, 800),
+		converted("1080p, on a PC where that is as much as it can do", 1920, 1080, 2, 1080),
+		// The 4K copy is better than an old small one, and no better than a
+		// 720p one, which is far less work. (That the 720p copy has two
+		// lines less in it must not decide.)
+		converted("a wide 720p, converted whole", 1280, 532, 1, 532),
+		converted("a wide 1440p, shown as 720p", 2560, 1068, 3, 534),
+		converted("a wide 4K, shown as 720p", 3840, 1602, 3, 534),
+		converted("an old small one", 640, 480, 1, 480),
+		{rel: "converted, of a size nobody knows", plan: plan(playback.Yes, playback.Convert), size: 90},
 		{rel: "unknown", plan: plan(playback.Unknown, playback.Direct), pixels: 3840 * 2160, size: 90},
 		{rel: "not at all", plan: plan(playback.No, playback.None), pixels: 3840 * 2160, size: 90},
 	}
@@ -451,5 +467,47 @@ func TestACopyThatIsGoneFromTheDiskIsNotHandedOut(t *testing.T) {
 	_, play = v.answers(t, v.c)
 	if code := fetched(play); which(play.DurationMs) != "2160p" || code != 404 {
 		t.Errorf("with both copies gone Play hands out the %s copy, and fetching it answers %d; want the 2160p copy as before, and 404", which(play.DurationMs), code)
+	}
+}
+
+// Of two copies whose picture has to be converted either way, a device is
+// given the one that comes out better: the 1080p copy, converted at its full
+// size, not the 4K copy, which is shown at 720p and is four times the work
+// to read. The fault: copies that cost the same were ranked by the size of
+// the file's own picture, which was right while that picture was what the
+// device got.
+func TestOfTwoCopiesToConvertTheBetterResultIsChosen(t *testing.T) {
+	noHEVC := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true}, "pageFullscreen": true}
+	phone := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": false, "hevc": false}, "pageFullscreen": true}
+	stereo := sound("aac", "eng", "", true, false)
+	for _, tc := range []struct {
+		name         string
+		caps         map[string]any
+		small, large []string // what the 1080p copy and the 2160p copy hold
+		want, method string
+	}{
+		{"neither picture plays on the device", noHEVC, []string{picture("hevc", 8, 1920, 1080), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "1080p", "convert"},
+		{"a phone that does not play 4K smoothly, and a 1080p copy in an old format", phone, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "convert"},
+		{"the smaller copy is a small one, and the 4K copy comes out larger", noHEVC, []string{picture("mpeg4", 8, 640, 480), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "2160p", "convert"},
+		// Cheapest first still holds.
+		{"the 1080p copy plays as it is", phone, []string{picture("h264", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "direct"},
+		{"the 4K copy needs only its sound converted", noHEVC, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), sound("dts", "eng", "", true, false)}, "2160p", "audio"},
+		// Nothing tells these two apart but the size of the file.
+		{"two copies alike", noHEVC, []string{picture("mpeg4", 8, 1280, 720), stereo}, []string{picture("mpeg4", 8, 1280, 720), stereo}, "2160p", "convert"},
+	} {
+		v := twoVersions(t)
+		pretendPictures(t, v.env)
+		v.inspected(t, "1080p", "matroska", tc.small...)
+		v.inspected(t, "2160p", "matroska", tc.large...)
+		v.do("POST", "/api/capabilities", remote, v.c, tc.caps)
+		list, play := v.answers(t, v.c)
+		if which(list.DurationMs) != tc.want || list.Playable != "yes" || list.Method != tc.method {
+			t.Errorf("%s: the list judges the %s copy as %s/%s, want the %s copy, %s", tc.name, which(list.DurationMs), list.Playable, list.Method, tc.want, tc.method)
+		}
+		if which(play.DurationMs) != tc.want {
+			t.Errorf("%s: Play opens the %s copy, want the %s copy", tc.name, which(play.DurationMs), tc.want)
+		}
 	}
 }

@@ -431,6 +431,22 @@ func TestTheSettingsOfAConversion(t *testing.T) {
 		{"50 a second is halved there", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum = 50; return f }, 4, 1280, 720, 25, 1, hls.SuperFast, 5000, 20},
 		{"and so is 59.94", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum, f.RateDen = 60000, 1001; return f }, 4, 1280, 720, 30000, 1001, hls.SuperFast, 5000, 20},
 		{"but not at any other setting", func(f hls.PictureFacts) hls.PictureFacts { f.RateNum = 50; return f }, 3, 1280, 720, 50, 1, hls.VeryFast, 5000, 20},
+		// 1088 lines is how some files store 1080p.
+		{"1088 lines stay as they are at 1080p", func(f hls.PictureFacts) hls.PictureFacts { f.Height = 1088; return f }, 1, 1920, 1088, 25, 1, hls.VeryFast, 10000, 20},
+		{"and are made smaller like any other picture at 720p", func(f hls.PictureFacts) hls.PictureFacts { f.Height = 1088; return f }, 3, 1270, 720, 25, 1, hls.VeryFast, 5000, 20},
+		{"a picture really larger than 1080p is not let through", func(f hls.PictureFacts) hls.PictureFacts { f.Height = 1200; return f }, 1, 1728, 1080, 25, 1, hls.VeryFast, 10000, 20},
+		// A picture no larger than its frame keeps its size, also stood on
+		// end. (How a larger one is fitted is package hls's to say.)
+		{"a clip filmed upright stays whole at 1080p", func(f hls.PictureFacts) hls.PictureFacts { f.Width, f.Height = 1080, 1920; return f }, 1, 1080, 1920, 25, 1, hls.VeryFast, 10000, 20},
+		{"also when it is stored lying down and marked as turned", func(f hls.PictureFacts) hls.PictureFacts { f.Rotation = 90; return f }, 1, 1080, 1920, 25, 1, hls.VeryFast, 10000, 20},
+		{"a DVD's narrow pixels are made square", func(f hls.PictureFacts) hls.PictureFacts {
+			f.Width, f.Height, f.SarNum, f.SarDen = 720, 576, 64, 45
+			return f
+		}, 1, 1024, 576, 25, 1, hls.VeryFast, 10000, 20},
+		{"and count by the width they are shown at", func(f hls.PictureFacts) hls.PictureFacts {
+			f.Width, f.Height, f.SarNum, f.SarDen = 1920, 1080, 4, 3
+			return f
+		}, 1, 1920, 810, 25, 1, hls.VeryFast, 10000, 20},
 	} {
 		f := film
 		if tc.facts != nil {
@@ -982,6 +998,32 @@ func TestAReplacedFileIsPlayedAsItIsNow(t *testing.T) {
 	p, chunks = play("Another Film", "audio")
 	if chunks != 2 {
 		t.Errorf("the repackaged film is now 8 seconds long, which is 2 chunks, and its list has %d", chunks)
+	}
+	e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+}
+
+// A picture that is no larger than the setting's frame arrives at its own
+// size, also when it was filmed with the phone held upright. (Fitted by its
+// height, this clip came out 270 by 480, with the answer saying that nothing
+// was lost.)
+func TestAnUprightClipThatFitsKeepsItsSize(t *testing.T) {
+	e := newConvertEnv(t)
+	// Stored lying down and marked as turned, the way phones do it.
+	lying := filepath.Join(t.TempDir(), "lying.mp4")
+	makeFilm(t, lying, "640x360", "30", 8, "aac")
+	made(t, "mark a clip as turned", "-display_rotation", "90", "-i", lying, "-c", "copy", filepath.Join(e.media, "Upright Clip (2015).mp4"))
+	c := e.setup()
+	e.s.InspectNow()
+	clip := e.firstItem(c, "Upright Clip")
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	var p convertedAnswer
+	w := e.do("POST", "/api/items/"+clip+"/play", remote, c, map[string]any{"lower": 5}) // 480p, the lightest
+	decode(t, w, &p)
+	if p.Plan.Method != "convert" || p.Plan.Video.Rung != 5 || len(p.Plan.Lost) != 0 {
+		t.Fatalf("play: %s", w.Body)
+	}
+	if got := described(t, streamOf(t, e, p.URL, "seg-0.m4s"), "codec_name,width,height"); len(got) != 2 || got[0] != "h264,360,640" {
+		t.Errorf("the stream holds %q, want the clip upright at its own size, 360 by 640", got)
 	}
 	e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
 }

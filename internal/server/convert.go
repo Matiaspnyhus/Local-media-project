@@ -335,6 +335,37 @@ func (s *Server) lookAtPicture(look *factsLook, key, fileID, stamp, path string)
 	close(look.done)
 }
 
+// sizeFor is how large a film's picture is made at a setting whose frame is
+// lines high. A picture that is no larger than that frame by the decision's
+// own rule keeps its size, since that is what the viewer has been told:
+// 1920x1088, say, which is how some files store 1080p, and which fitted by
+// its height came out as 1906x1080. Only a larger picture has to be fitted,
+// and how that is done is the converter's to say.
+func sizeFor(f hls.PictureFacts, lines int) (w, h int) {
+	// First as large as it is shown: the right way up, with square pixels.
+	if w, h = f.Size(1 << 20); playback.Fits(w, h, lines) {
+		return w, h
+	}
+	return f.Size(lines)
+}
+
+// shownAs is how large the picture is that a device gets when this one is
+// converted as v says: the lines of the smallest frame that holds it, which
+// is what people call its size (480, 720 or 1080), and its pixels. Both are
+// 0 where the library does not know how large the film's own picture is.
+func shownAs(t playback.Track, v playback.Video) (frame, pixels int) {
+	if t.Width <= 0 || t.Height <= 0 {
+		return 0, 0
+	}
+	w, h := t.Width*v.Height/t.Height, v.Height
+	for _, frame = range []int{480, 720, 1080} {
+		if playback.Fits(w, h, frame) {
+			break
+		}
+	}
+	return frame, w * h
+}
+
 // convertSpec works out how one film's picture is converted for one play:
 // where it is cut, and the size and quality of the rung the decision
 // picked.
@@ -356,7 +387,7 @@ func convertSpec(f hls.PictureFacts, v playback.Video) (hls.Grid, *hls.Convert, 
 	if !g.Valid() {
 		return hls.Grid{}, nil, errors.New("the film does not say enough about its picture's timing to be cut into chunks")
 	}
-	c.W, c.H = f.Size(rung.Height)
+	c.W, c.H = sizeFor(f, rung.Height)
 	if c.W < 2 || c.H < 2 {
 		return hls.Grid{}, nil, fmt.Errorf("the film gives its picture's size as %d by %d", f.Width, f.Height)
 	}
