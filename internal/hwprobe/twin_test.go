@@ -142,8 +142,9 @@ var mistakes = map[string]func([]string) []string{
 	"HDR not made normal": inPicture(func(p string) string {
 		return regexp.MustCompile(`tonemapx=[^,]*:format=`).ReplaceAllString(p, "format=")
 	}),
-	// Its brightness is right, and its colours are a fifth too weak.
-	"pale colours": inPicture(func(p string) string { return p + ",lutyuv=u=128+(val-128)*0.8:v=128+(val-128)*0.8" }),
+	// Its brightness is right, and its colours are a tenth too weak. The mix of the
+	// two does not see that; only each half of the colour by itself does.
+	"pale colours": inPicture(func(p string) string { return p + ",lutyuv=u=128+(val-128)*0.9:v=128+(val-128)*0.9" }),
 	// The picture is right, and what the film says of it is not. A device goes by
 	// that: it may show the picture in the wrong colours or the wrong shape, or
 	// refuse it.
@@ -409,7 +410,7 @@ func TestMistakesAreNoticed(t *testing.T) {
 		if differ(g.like[base+"whole:picture"]) || differ(g.like[base+"jump:picture"]) {
 			card, processor := colours(t, r, m.path+"/"+m.film)
 			figures = append(figures, fmt.Sprintf("the still: colours of %.1f beside %.1f", card, processor))
-			if m.name == "pale colours" && card > 0.9*processor {
+			if m.name == "pale colours" && card > 0.95*processor {
 				t.Errorf("%s: the small picture does not show it", m.name)
 			}
 		} else if len(r.Stills) > 0 {

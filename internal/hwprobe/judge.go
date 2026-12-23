@@ -254,7 +254,7 @@ func (c *Comparison) close() bool { return c.worstPlane() >= sameAverage && c.Lo
 
 // worstPlane is the average of the part of the picture that is furthest off: its
 // brightness, or one of the two halves of its colour. The mix of all three would
-// hide a picture that is only pale, because three quarters of it are brightness.
+// hide a picture that is only pale, because two thirds of it are brightness.
 func (c *Comparison) worstPlane() float64 { return min(c.Y, c.U, c.V) }
 
 // slowest is the lowest speed that was measured for a path with a film, the one

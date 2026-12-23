@@ -238,6 +238,30 @@ func TestSecondTurn(t *testing.T) {
 	}
 }
 
+// No card can hang when the processor works alone, and everything a card makes is
+// held against what the processor made. So its runs get twice as long.
+func TestTheProcessorGetsLonger(t *testing.T) {
+	stop, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	slow := func(encoder string) answer {
+		return answer{Has: []string{encoder, "-i sdr.mkv", "-f mp4"}, Not: []string{"-ss", "cuda"}, WaitMs: 5500, Work: true}
+	}
+	r, _ := tested(t, stop, standIn{Rules: []answer{slow("libx264"), slow("h264_nvenc")}}, func(o *Options, b *bench) {
+		b.films = func() map[string]*film {
+			all := usualFilms()
+			all["sdr"].runLimit = 4 * time.Second
+			return all
+		}
+		at(stageProcessorHDR, func() { cancel(ErrStopped) })(o, b)
+	})
+	if e := find(t, r, "software/sdr/whole"); e.Ended != endedOK || e.TookMs < 5500 {
+		t.Errorf("the processor's run ended as %q after %d ms", e.Ended, e.TookMs)
+	}
+	if e := find(t, r, "nvidia-encode/sdr/whole"); e.Ended != timeLimit {
+		t.Errorf("the card's ended as %q after %d ms", e.Ended, e.TookMs)
+	}
+}
+
 // A card that is asked whether it still answers may say that it is busy: a game
 // is just starting, say. That can be over in a moment.
 func TestBusyForAMoment(t *testing.T) {
