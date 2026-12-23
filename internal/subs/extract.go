@@ -80,8 +80,10 @@ var (
 // where an error is returned the folder has no index, not even that of an
 // earlier run, and Load says ErrNotExtracted: a run counts only when ffmpeg
 // read the film to its end (ErrNotReadThrough if it could not), ended well,
-// and every file it was to write is there and complete. (With ErrBusy the
-// folder is another run's, and what becomes of it is that one's matter.)
+// and every file it was to write is there and complete. (There are two
+// exceptions. With ErrBusy the folder is another run's, and what becomes of
+// it is that one's matter. And if this PC refuses to remove the earlier
+// index, that is the error, and the index is still there.)
 //
 // A caller that may already have the result asks Load first; Extract
 // always does the work.
