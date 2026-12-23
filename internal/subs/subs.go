@@ -286,6 +286,16 @@ type Result struct {
 	// counts from the film's start has to take StartMs off.
 	DurationMs int64 `json:"durationMs"`
 	StartMs    int64 `json:"startMs"`
+	// MissingMs is how much of the film is not in its file, or not in a form
+	// that can be made out: all the stretches together in which the track
+	// that the reading was followed by has nothing. It is 0 for a film in
+	// good order. A file with a hole in it has it (from a download that
+	// never came to its end, or a disk that failed), and ffmpeg reads on
+	// behind the hole: the captions that were in it are missing from every
+	// track, and nobody can say how many there were. (An MP4 has the times
+	// of what is in a hole in another place, so there this stays 0, and the
+	// captions are counted as lost.)
+	MissingMs int64 `json:"missingMs,omitempty"`
 	// Tracks has every subtitle track of the film, in the film's order,
 	// taken out or not.
 	Tracks []Track `json:"tracks"`
@@ -388,6 +398,17 @@ const (
 	clockSound
 	clockPicture
 )
+
+// gapMs is how far apart two pieces of the track can be without anything
+// being missing between them. Sound does not pause: silence is sound too. A
+// picture may stand still for a while, in a film that was put together from
+// photographs or off a PC's screen, and then has no pieces either.
+func (c clock) gapMs() int64 {
+	if c.kind == clockSound {
+		return 2000
+	}
+	return 15000
+}
 
 // clocksOf puts the tracks that a film can be followed by in order, the
 // best first.

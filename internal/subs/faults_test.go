@@ -138,6 +138,61 @@ func TestAFilmThatIsStillArrivingIsNotAResult(t *testing.T) {
 	nothingKept(t, dir)
 }
 
+// A film with a hole in its middle, as a download leaves that fetches a film
+// in pieces and never gets the last of them. ffmpeg reads on behind the hole
+// and ends well, and what it found is a result: there is no more to be had
+// from that film, and it can be watched. But the captions that were in the
+// hole are missing, and the result says how much of the film is.
+func TestAHoleInAFilmIsRecorded(t *testing.T) {
+	tl := tools(t)
+	for _, name := range []string{"late", "recording"} {
+		whole := madeFilm(t, tl, name)
+		_, res, _ := extracted(t, tl, whole)
+		if res.MissingMs != 0 {
+			t.Errorf("%s: %d ms of a film in good order are said to be missing", name, res.MissingMs)
+		}
+		sizes := map[string]int64{}
+		for _, track := range res.Tracks {
+			sizes[track.File] = track.Size
+		}
+		b := mustRead(t, whole)
+		clear(b[len(b)*45/100 : len(b)*60/100])
+		dir, res, _ := extracted(t, tl, written(t, "hole"+filepath.Ext(whole), b))
+		// The film is as large at one place as at another, more or less.
+		if res.MissingMs < 5000 || res.MissingMs > 15000 {
+			t.Errorf("%s: %d ms are said to be missing, of 64 s of which 15 in a hundred are", name, res.MissingMs)
+		}
+		if kept, err := Load(dir); err != nil || kept.MissingMs != res.MissingMs {
+			t.Errorf("%s: read back: %v, %d ms missing", name, err, kept.MissingMs)
+		}
+		for _, track := range res.Tracks {
+			if !track.Done || track.Size == 0 || track.Size >= sizes[track.File] || track.FirstMs < res.StartMs+19000 {
+				t.Errorf("%s: %+v; whole it has %d bytes", name, track, sizes[track.File])
+			}
+		}
+	}
+	// The same by the clock alone: sound does not pause, a picture may.
+	film := inventory{durationMs: 100000}
+	for name, c := range map[string]struct {
+		kind  clockKind
+		times string
+		want  int64
+	}{
+		"sound":                         {clockSound, "0 100 1900 2000 12000 12100", 10000},
+		"sound, twice":                  {clockSound, "0 3000 3100 9100", 9000},
+		"sound that goes back":          {clockSound, "0 1000 500 1500 200 3400", 0},
+		"sound that begins late":        {clockSound, "20000 20100", 0},
+		"a picture that stands still":   {clockPicture, "0 14000 14040", 0},
+		"a picture with a hole in it":   {clockPicture, "0 40 20040 20080", 20000},
+		"nothing but a heading, or not": {clockSound, "#", 0},
+	} {
+		j := job{clock: clock{kind: c.kind}, through: true}
+		if _, got, _ := follow(strings.NewReader("# timecode format v2\n"+strings.ReplaceAll(c.times, " ", "\n")), film, j, -1, func(int) {}); got != c.want {
+			t.Errorf("%s: %d ms missing, want %d", name, got, c.want)
+		}
+	}
+}
+
 // None of the films these tests are made with is taken for one that is not
 // all there.
 func TestWholeFilmsAreTakenForWhole(t *testing.T) {
