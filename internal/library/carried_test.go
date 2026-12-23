@@ -168,6 +168,29 @@ func TestWhatWasWatchedStaysWithItsFilm(t *testing.T) {
 			h.look()
 			h.marked(map[string]string{"ann Films/Show/Show 1x00.mkv": "watched", "ann Films/Show/Show 1x01.mkv": ""})
 		}},
+		{"a better copy is put on the other drive, and then the old one is deleted", both, func(h *house) {
+			h.film("Films/One (2001).mkv", "one")
+			h.film("Films/Show S01E01.mkv", "episode 1")
+			h.film("Films/Show S01E02.mkv", "episode 2")
+			h.film("Films/Rest (1999).mkv", "rest")
+			h.film("More/Another (1999).mkv", "another")
+			h.look()
+			h.watch("ann", "Films/One (2001).mkv")
+			h.stop("ben", "Films/One (2001).mkv", 30)
+			h.watch("ann", "Films/Show S01E01.mkv")
+			h.film("More/One (2001)/One (2001) 2160p.mkv", "one, sharper")
+			h.film("More/Show/Show S01E01.mkv", "episode 1, sharper")
+			h.film("More/Show/Show S01E02.mkv", "episode 2, sharper")
+			h.film("More/One (2009).mkv", "one, filmed again")
+			h.look()
+			h.remove("Films/One (2001).mkv")
+			h.remove("Films/Show S01E01.mkv")
+			h.remove("Films/Show S01E02.mkv")
+			h.look()
+			h.shows("Another (1999); One (2001); One (2009); Rest (1999); Show 1x1; Show 1x2")
+			h.marked(map[string]string{"ann More/One (2001)/One (2001) 2160p.mkv": "watched", "ben More/One (2001)/One (2001) 2160p.mkv": "at 30",
+				"ann More/Show/Show S01E01.mkv": "watched", "ann More/Show/Show S01E02.mkv": "", "ann More/One (2009).mkv": ""})
+		}},
 		{"a better copy, and the old one moves to the other folder", both, func(h *house) {
 			if !h.prints {
 				return // nothing is known then that would tell
