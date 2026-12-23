@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -172,6 +174,46 @@ func readPackets(out []byte) (all []packet, ok bool) {
 	}
 	return all, len(all) > 0
 }
+
+// readMarks reads what ffprobe found a converted film to say of itself. What is
+// not one of its own short words is not handed on.
+func readMarks(out []byte) *Marks {
+	type look struct {
+		Format    string `json:"pix_fmt"`
+		Width     int    `json:"width"`
+		Height    int    `json:"height"`
+		Shape     string `json:"sample_aspect_ratio"`
+		Range     string `json:"color_range"`
+		Space     string `json:"color_space"`
+		Transfer  string `json:"color_transfer"`
+		Primaries string `json:"color_primaries"`
+	}
+	var said struct {
+		Frames  []look
+		Streams []struct {
+			look
+			Profile   string `json:"profile"`
+			Level     int    `json:"level"`
+			Reordered int    `json:"has_b_frames"`
+		}
+	}
+	if json.Unmarshal(out, &said) != nil || len(said.Frames) == 0 || len(said.Streams) == 0 {
+		return nil
+	}
+	word := func(s string) string {
+		if s != "" && !plainWord.MatchString(s) {
+			return "other"
+		}
+		return s
+	}
+	of := func(l look) Look {
+		return Look{word(l.Format), l.Width, l.Height, word(l.Shape), word(l.Range), word(l.Space), word(l.Transfer), word(l.Primaries)}
+	}
+	file := said.Streams[0]
+	return &Marks{Profile: word(file.Profile), Level: file.Level, Reordered: file.Reordered, File: of(file.look), Frame: of(said.Frames[0])}
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9:./ -]{1,30}$`)
 
 // readTimes reads the shorter list that is made of the test films themselves.
 func readTimes(out []byte) (all []int64, ok bool) {

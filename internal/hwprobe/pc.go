@@ -67,7 +67,7 @@ func (t *test) lookAtCard(when string) {
 		}
 		return
 	}
-	if t.cards[nvidia].why == cardStuck || t.ctx.Err() != nil || t.unwritten {
+	if t.cards[nvidia].why == cardStuck || t.ctx.Err() != nil || t.unwritten || t.lost {
 		return
 	}
 	if !t.mark(&Marker{ID: "nvidia-smi", Vendor: nvidia, Args: askNvidiaSmi, Started: t.b.now().UTC().Truncate(time.Millisecond)}) {

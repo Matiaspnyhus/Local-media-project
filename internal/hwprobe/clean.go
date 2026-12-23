@@ -2,6 +2,7 @@ package hwprobe
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -19,8 +20,9 @@ import (
 //
 // Only free text is searched: what processes said, and the names Windows gives
 // to things. Everything else in a report is a number or a word of this package.
-
-const keptExtensions = `dll|exe|sys|mkv|mp4|ts|json`
+//
+// It takes out what it recognises, and nobody can promise that this is all there
+// is. The sentence beside the download says so too.
 
 var (
 	// ffmpeg writes "[h264_nvenc @ 0x561c1ae74480]", on Windows without the 0x.
@@ -30,10 +32,27 @@ var (
 	hexLetter  = regexp.MustCompile(`[A-Fa-f]`)
 	// A serial number, or one of Windows' long names for a device.
 	longNumber = regexp.MustCompile(`\b[0-9A-Fa-f][0-9A-Fa-f-]{23,}\b`)
-	netAddress = regexp.MustCompile(`\b(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`)
-	pathStart  = regexp.MustCompile(`(^|[^A-Za-z0-9:/])([A-Za-z]:[\\/]|\\\\[^\\\s]|/[^/\s]+/)`)
-	pathStop   = regexp.MustCompile(`["'<>|*?]|: |$`)
-	keptFile   = regexp.MustCompile(`(?i)[^\\/]+\.(` + keptExtensions + `)([^A-Za-z0-9.]|$)`)
+	// Addresses in a network: the older kind, what may be one of the newer kind
+	// (two colons and more; whether it is one is for netip to say), and the number
+	// of a network card. Then those of people and of pages.
+	netAddress  = regexp.MustCompile(`\b(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`)
+	withColons  = regexp.MustCompile(`[\w.%-]*:[\w.%-]*:[\w.%:-]*`)
+	cardAddress = regexp.MustCompile(`\b[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5,7}\b`)
+	mailAddress = regexp.MustCompile(`[^\s@<>"'()\[\]]+@[^\s@<>"'()\[\]]+\.\pL{2,}`)
+	webAddress  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*)://[^\s"'<>]+|\bwww\.[^\s"'<>]+`)
+
+	// A path begins with a drive ("C:\", also right after "file:"), with two
+	// strokes and the name of another PC, or with one stroke and a folder. The
+	// folder of somebody is known by its name or by "~", wherever a piece of a path
+	// begins.
+	pathStart = regexp.MustCompile(`(?:^|[^A-Za-z0-9])([A-Za-z]:[\\/]|(?i:Users)[\\/]|~[^\\/\s]*[\\/])` +
+		`|(?:^|[^A-Za-z0-9/])(//+[^/\s]|/[^/\s]+/)` +
+		`|(?:^|[^A-Za-z0-9\\])(\\\\+[^\\\s]|\\[\pL\pN_.$][^\\"<>|*?]*\\)`)
+	pathStop = regexp.MustCompile(`["'<>|*?]|: |$`)
+	// Names at the end of a path that may say something: a program or a part of a
+	// driver, and one of the test's own files, which are known by their names.
+	driverFile = regexp.MustCompile(`(?i)([^\\/]+\.(dll|exe|sys))([^A-Za-z0-9.]|$)`)
+	testFile   = regexp.MustCompile(`([^\\/\s]+\.(mkv|mp4|ts|json))([^A-Za-z0-9.]|$)`)
 )
 
 // maxLine is where a line is cut off, and maxName a name.
@@ -57,14 +76,20 @@ const everyday = `user users home temp test admin administrator guest default pu
 type cleaner struct {
 	private []string
 	own     map[string]bool
+	files   map[string]bool // what the test itself calls its files
 	// unsearchable is how many private words could not be looked for.
 	unsearchable int
 }
 
 // newCleaner is told the names a report must not hold. Every word in them is
-// looked for by itself.
+// looked for by itself, if it has two letters at least. A PC may be called
+// "OMEN-15" or "RTX-3060". A number names nobody, and looking for it would take
+// away what a driver says of 15 frames, and the name of the card.
 func newCleaner(names []string) *cleaner {
-	c := &cleaner{own: ownWords()}
+	c := &cleaner{own: ownWords(), files: map[string]bool{newName: true}}
+	for _, f := range append(everyFile(usualFilms()), reportNames[:]...) {
+		c.files[f] = true
+	}
 	seen := map[string]bool{}
 	for _, n := range names {
 		for _, w := range wordsOf(n) {
@@ -72,7 +97,7 @@ func newCleaner(names []string) *cleaner {
 				continue
 			}
 			seen[w] = true
-			if utf8.RuneCountInString(w) < 2 || c.own[w] {
+			if lettersIn(w) < 2 || c.own[w] {
 				c.unsearchable++
 			} else {
 				c.private = append(c.private, w)
@@ -116,6 +141,15 @@ func wordsOf(s string) []string {
 
 func inWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
+func lettersIn(w string) (n int) {
+	for _, r := range w {
+		if unicode.IsLetter(r) {
+			n++
+		}
+	}
+	return n
+}
+
 // names returns what could name the person or the PC: the account the program
 // runs under and the name shown for it, the folder of that account, and the
 // name of the PC. What cannot be found out is left out.
@@ -144,6 +178,13 @@ func namesAtHand() []string {
 // the line has to go.
 func (c *cleaner) line(b []byte) (clean string, ok bool) {
 	s := readable(b)
+	s = webAddress.ReplaceAllStringFunc(s, func(x string) string {
+		if kind, _, _ := strings.Cut(x, ":"); strings.EqualFold(kind, "file") {
+			return x // that is a path, and it may go on after a space
+		}
+		return "[address]"
+	})
+	s = mailAddress.ReplaceAllString(s, "[address]")
 	s = atAddress.ReplaceAllString(s, "")
 	s = addressHex.ReplaceAllString(s, "[address]")
 	s = longNumber.ReplaceAllString(s, "[number]")
@@ -153,8 +194,17 @@ func (c *cleaner) line(b []byte) (clean string, ok bool) {
 		}
 		return x // a plain number
 	})
+	s = c.withoutPaths(s)
+	s = withColons.ReplaceAllStringFunc(s, func(x string) string {
+		for _, y := range []string{x, strings.TrimRight(x, ".:-")} {
+			if a, err := netip.ParseAddr(y); err == nil && a.Is6() && strings.Trim(y, ":") != "" {
+				return "[address]" + x[len(y):]
+			}
+		}
+		return x // a time, or a name out of a program
+	})
+	s = cardAddress.ReplaceAllString(s, "[address]")
 	s = netAddress.ReplaceAllString(s, "[address]")
-	s = withoutPaths(s)
 	if c.names(s) {
 		return "", false
 	}
@@ -187,11 +237,11 @@ func readable(b []byte) string {
 }
 
 // withoutPaths takes paths out and leaves "[path]". The name of a file at the
-// end of one is kept if it ends like one that says something: a driver's part,
-// or one of the test's own films. Where a path ends cannot always be told,
-// because names of folders may have spaces in them. Then too much goes rather
-// than too little.
-func withoutPaths(s string) string {
+// end of one is kept if it says something: a driver's part, or one of the test's
+// own films. Any other film's name goes with the rest. Where a path ends cannot
+// always be told, because names of folders may have spaces in them. Then too much
+// goes rather than too little.
+func (c *cleaner) withoutPaths(s string) string {
 	var out strings.Builder
 	for {
 		m := pathStart.FindStringSubmatchIndex(s)
@@ -199,14 +249,20 @@ func withoutPaths(s string) string {
 			out.WriteString(s)
 			return out.String()
 		}
-		at := m[4] // where the path itself begins
+		at := max(m[2], m[4], m[6]) // where the path itself begins: only one of them is there
 		out.WriteString(s[:at])
 		out.WriteString("[path]")
 		rest := s[at:]
-		// (Looked for from the third character on: a drive has a colon too.)
-		end := 2 + pathStop.FindStringIndex(rest[2:])[0]
-		if f := keptFile.FindStringSubmatchIndex(rest[:end]); f != nil {
-			out.WriteString(rest[f[0]:f[3]])
+		from := 2 // a drive has a colon too
+		if strings.HasPrefix(rest, `\\?\`) {
+			from = 4 // how Windows writes very long ones
+		}
+		end := from + pathStop.FindStringIndex(rest[from:])[0]
+		if f := testFile.FindStringSubmatchIndex(rest[:end]); f != nil && c.files[rest[f[2]:f[3]]] {
+			out.WriteString(rest[f[2]:f[3]])
+			end = f[3]
+		} else if f := driverFile.FindStringSubmatchIndex(rest[:end]); f != nil {
+			out.WriteString(rest[f[2]:f[3]])
 			end = f[3]
 		}
 		s = rest[end:]
@@ -216,6 +272,7 @@ func withoutPaths(s string) string {
 // names reports whether a private word is in the text, as a word by itself.
 func (c *cleaner) names(s string) bool {
 	s = strings.ToLower(s)
+	simple := simplified(s)
 	for _, w := range c.private {
 		// Where its letters could not be read there is a question mark for each
 		// one that is not English, or for each byte of it.
@@ -225,23 +282,54 @@ func (c *cleaner) names(s string) bool {
 			}
 			return r
 		}, w)
-		for _, looks := range []string{w, letters, string(masked([]byte(w)))} {
-			for at := 0; ; at++ {
-				i := strings.Index(s[at:], looks)
-				if i < 0 {
-					break
-				}
-				at += i
-				before, _ := utf8.DecodeLastRuneInString(s[:at])
-				after, _ := utf8.DecodeRuneInString(s[at+len(looks):])
-				if !inWord(before) && !inWord(after) {
-					return true
-				}
-			}
+		if hasWord(s, w) || hasWord(s, letters) || hasWord(s, string(masked([]byte(w)))) {
+			return true
+		}
+		if plain := simplified(w); !c.own[plain] && hasWord(simple, plain) {
+			return true
 		}
 	}
 	return false
 }
+
+func hasWord(s, w string) bool {
+	for at := 0; ; at++ {
+		i := strings.Index(s[at:], w)
+		if i < 0 {
+			return false
+		}
+		at += i
+		before, _ := utf8.DecodeLastRuneInString(s[:at])
+		after, _ := utf8.DecodeRuneInString(s[at+len(w):])
+		if !inWord(before) && !inWord(after) {
+			return true
+		}
+	}
+}
+
+// simplified writes small letters the way a program does that knows only the
+// English ones: without their accents, and with the letter that looks most like
+// it in the place of one that another language has for itself. Windows hands
+// names over like that to programs that ask for nothing better.
+func simplified(s string) string {
+	return latin.Replace(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1 // an accent that is written by itself
+		}
+		return r
+	}, s))
+}
+
+var latin = func() *strings.Replacer {
+	var pairs []string
+	for _, l := range strings.Fields(`aàáâãäåāăąǎ cçćĉċč dďđð eèéêëēĕėęě gĝğġģ hĥħ iìíîïĩīĭįı jĵ kķ lĺļľŀł nñńņňŉ oòóôõöøōŏő rŕŗř
+		sśŝşšș tţťŧț uùúûüũūŭůűų wŵ yýÿŷ zźżž`) {
+		for _, r := range l[1:] {
+			pairs = append(pairs, string(r), l[:1])
+		}
+	}
+	return strings.NewReplacer(append(pairs, "æ", "ae", "œ", "oe", "ß", "ss", "þ", "th")...)
+}()
 
 // masked has a question mark for every byte that is not plain English text.
 func masked(b []byte) []byte {
@@ -257,6 +345,9 @@ func masked(b []byte) []byte {
 // name cleans a name that was read from the PC, such as a graphics card's. One
 // that cannot be kept is empty.
 func (c *cleaner) name(s string) string {
+	if c.names(s) {
+		return "" // (asked before letters are taken out of it)
+	}
 	s = strings.Map(func(r rune) rune {
 		if r < ' ' || r > '~' {
 			return -1

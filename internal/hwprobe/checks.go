@@ -1,6 +1,9 @@
 package hwprobe
 
-import "math"
+import (
+	"cmp"
+	"math"
+)
 
 // What a converted film has to be like, and what the numbers in a report mean.
 // All of these limits are a start: the first report from a real card will say
@@ -13,11 +16,17 @@ const (
 	leadMostMs = 1000
 
 	// Two pictures are the same when they are this close on average and in the
-	// worst frame, and certainly different below the second pair. (In decibels.
-	// Two encodes of one film come to 40 and more. A picture that is one frame
-	// late comes to 26 to 30 on average, but to under 10 in its worst frame.)
-	// Between the two a person has to look.
-	sameAverage, sameLowest   = 30, 25
+	// worst frame, and certainly different below the second pair. (In decibels.)
+	// Between the two a person has to look. The average is that of the part of the
+	// picture that is furthest off (see worstPlane), the worst frame that of the
+	// whole picture.
+	//
+	// What these films came to at full size: a fair second encode with little more
+	// than half the bits 41, 39 and 38 in the three parts; colours that are a fifth
+	// too weak 46, 27 and 26. A picture that is one frame late comes to 26 to 30 on
+	// average, but to under 10 in its worst frame. Not found this way are colours
+	// that are off by very little: a cast of 4 in 255, or 2 % more brightness.
+	sameAverage, sameLowest   = 33, 25
 	wrongAverage, wrongLowest = 20, 15
 	// joinLowest is the least for any frame of the two seconds around a cut
 	// where one run takes over from another.
@@ -28,8 +37,14 @@ const (
 	decodedFrames, decodedAverage = 40, 25
 
 	// rateOver is how far the average may be above the ceiling the encoder was
-	// given. The processor's own comes to 1.08.
-	rateOver = 1.25
+	// given. The processor's own comes to 1.08 over a whole film. A jump is short,
+	// and an encoder may begin with a full buffer: there it comes to 1.19.
+	rateOver, rateOverJump = 1.25, 1.4
+
+	// A viewer who starts a film or jumps in it should not have to wait for the
+	// first piece much longer than the processor alone takes: not longer than so
+	// many milliseconds, unless the processor needs about as long.
+	promptMs, promptTimes = 5000, 3
 )
 
 // fastEnough is how many times playing speed a path has to reach with a film:
@@ -83,6 +98,44 @@ func keyFrameCheck(f *film, jump bool, all []packet) (keys, missing, extra []int
 		}
 	}
 	return keys, missing, extra, lead
+}
+
+// prompt says whether the first piece of a run a viewer could be sent came soon
+// enough, held against the processor's.
+func prompt(e, with *Entry) bool {
+	if e.FirstChunkMs == nil || with.FirstChunkMs == nil {
+		return true // the other checks see that a run made no pieces
+	}
+	processor := *with.FirstChunkMs
+	return *e.FirstChunkMs <= max(promptMs, promptTimes*processor)
+}
+
+// sameAs holds what a converted film says of itself to what the processor's says.
+// A device goes by it: it may refuse a film that calls itself something it does
+// not know, or show the right picture in the wrong colours or the wrong shape.
+// silent means that something is not said, in one of the two places, that the
+// processor's film says there, or that nobody could read any of it. That is not
+// wrong, and yet players differ in what they make of it.
+//
+// The level is judged by itself, and that there are frames out of order is seen in
+// the frames.
+func (m *Marks) sameAs(with *Marks) (same, silent bool) {
+	if m == nil || with == nil {
+		return true, true
+	}
+	same = m.Profile == with.Profile
+	for _, l := range [][2]Look{{m.File, with.File}, {m.Frame, with.Frame}} {
+		a, b := l[0], l[1]
+		// Dots that nothing is said about are square.
+		a.Shape, b.Shape = cmp.Or(a.Shape, "1:1"), cmp.Or(b.Shape, "1:1")
+		for _, said := range [][2]*string{{&a.Range, &b.Range}, {&a.Space, &b.Space}, {&a.Transfer, &b.Transfer}, {&a.Primaries, &b.Primaries}} {
+			if *said[0] == "" && *said[1] != "" {
+				silent, *said[0] = true, *said[1]
+			}
+		}
+		same = same && a == b
+	}
+	return same, silent
 }
 
 // inOrder reports whether every frame is decoded at the moment it is shown. If
@@ -175,10 +228,38 @@ func speedOver(arrived []arrival, from, to int64) *float64 {
 	return round2(float64(last.frame-first.frame) * 1000 * rateDen / rateNum / (last.atMs - first.atMs))
 }
 
-// arrival is one frame of a speed run: which one, and when its line came in.
+// arrival is one frame of a speed run: which one, when its line came in, and
+// whether it is a key frame.
 type arrival struct {
 	frame int64
 	atMs  float64
+	key   bool
+}
+
+// mostKeys is how many misplaced key frames of a speed run are listed.
+const mostKeys = 20
+
+// speedKeys holds the key frames of a speed run to where they were asked for: at
+// the first frame of every third second and nowhere else. The films the other
+// runs convert are short. Only here would it be seen that a card adds a key frame
+// of its own after a while.
+func speedKeys(all []arrival) (missing, extra []int64) {
+	asked := func(k int64) int64 { return (k*keyEvery*rateNum + rateDen - 1) / rateDen }
+	k := int64(0)
+	for _, a := range all {
+		for ; asked(k) < a.frame; k++ {
+			missing = append(missing, filmMs(asked(k)))
+		}
+		switch {
+		case asked(k) == a.frame:
+			if k++; !a.key {
+				missing = append(missing, filmMs(a.frame))
+			}
+		case a.key:
+			extra = append(extra, filmMs(a.frame))
+		}
+	}
+	return missing[:min(len(missing), mostKeys)], extra[:min(len(extra), mostKeys)]
 }
 
 func round2(v float64) *float64 {

@@ -27,9 +27,28 @@ func TestCleaning(t *testing.T) {
 		{`GPU-1b2c3d4e-0000-1111-2222-333344445555 found`, nil, `GPU-[number] found`, true},
 
 		{`at 0x7ffd12345678, error 0x887a0005, 123456789012 bytes, 0000abcdef12`, nil, `at [address], error 0x887a0005, 123456789012 bytes, [address]`, true},
-		{`opening "D:/Films/A Title (2001)/film.mkv" failed: no such file`, nil, `opening "[path]film.mkv" failed: no such file`, true},
+		{`opening "D:/Films/A Title (2001)/film.mkv" failed: no such file`, nil, `opening "[path]" failed: no such file`, true},
+		{`opening "D:/Local Media/hw/software-sdr-whole.mp4" failed`, nil, `opening "[path]software-sdr-whole.mp4" failed`, true},
 		{`\\SOMEPC\share\x.log: denied, and /home/someone/x.txt too`, nil, `[path]: denied, and [path]`, true},
-		{`and/or, 24000/1001, https://example.org/some/page, [out#0/mp4]`, nil, `and/or, 24000/1001, https://example.org/some/page, [out#0/mp4]`, true},
+		{`and/or, 24000/1001, [out#0/mp4], 8/10/12 bits, a \ b`, nil, `and/or, 24000/1001, [out#0/mp4], 8/10/12 bits, a \ b`, true},
+		// Every way there is to write a path.
+		{`file:C:/Users/Someone Else/x.mkv: No such file`, nil, `file:[path]: No such file`, true},
+		{`file:///home/someone/a b.mkv: No such file`, nil, `file:[path]: No such file`, true},
+		{`file://nas-of-petra/films/a b.mkv: No such file`, nil, `file:[path]: No such file`, true},
+		{`//nas-of-petra/films/x.mkv`, nil, `[path]`, true},
+		{`\Device\HarddiskVolume3\Users\Petra Someone\x.log, denied`, nil, `[path]`, true},
+		{`in \Users\Petra Someone\x: denied`, nil, `in [path]: denied`, true},
+		{`Users\Petra Someone\x: denied`, nil, `[path]: denied`, true},
+		{`\\?\C:\Users\Petra Someone\sdr.mkv: denied`, nil, `[path]sdr.mkv: denied`, true},
+		{`\\?\Volume{0}\Petra Someone\x: denied`, nil, `[path]: denied`, true},
+		{`~petra/films/x: denied`, nil, `[path]: denied`, true},
+		// And an address.
+		{`https://example.org/some/page, www.example.org/petra and rtsp://petra@example.org:554/x`, nil, `[address] [address] and [address]`, true},
+		{`from petra.someone@example.org to <petra@mail.example.org>`, nil, `from [address] to <[address]>`, true},
+		{`from fe80::1c2b:3a4d:5e6f:7a8b%12 to [2001:db8:0:1::5]:8096, ::ffff:192.168.1.5 and 2001:db8:1:2::/64.`, nil,
+			`from [address] to [[address]]:8096, [address] and [address]/64.`, true},
+		{`card 00-1A-2B-3C-4D-5E, 00:1a:2b:3c:4d:5e`, nil, `card [address], [address]`, true},
+		{`at 00:00:10.01, std::bad_alloc, #0:0:0, 'qsv=qs@dx11', 12:34:56`, nil, `at 00:00:10.01, std::bad_alloc, #0:0:0, 'qsv=qs@dx11', 12:34:56`, true},
 		{`Using device NVIDIA GeForce RTX 3060 Laptop GPU`, []string{"LAPTOP-7F3K2Q", "DESKTOP-1"}, `Using device NVIDIA GeForce RTX 3060 Laptop GPU`, true},
 		{`this is LAPTOP-7F3K2Q speaking`, []string{"LAPTOP-7F3K2Q"}, ``, false},
 		{`Driver does not support the required nvenc API version`, []string{"The Kids"}, `Driver does not support the required nvenc API version`, true},
@@ -37,6 +56,15 @@ func TestCleaning(t *testing.T) {
 		{"J\xf8rgen was here", []string{"Jørgen"}, ``, false}, // written by a program that knows no UTF-8
 		{"J\xc3\xb8rgen\xff was here", []string{"Jørgen"}, ``, false},
 		{"JØRGEN was here", []string{"jørgen"}, ``, false},
+		// Written by one that knows only English letters.
+		{"LUKASZ was here", []string{"Łukasz"}, ``, false},
+		{"Tangeras was here", []string{"Tangerås"}, ``, false},
+		{"Tangera\u030as was here", []string{"Tangerås"}, ``, false},
+		{"Strauss was here", []string{"Strauß"}, ``, false},
+		{"the maximum is 8, max 9", []string{"Mäx"}, `the maximum is 8, max 9`, true},
+		// PCs have numbers in their names.
+		{"driver 32.0.15.6094 waits for 15 of 9520 frames on a 3060", []string{"OMEN-15", "Dell-XPS-15-9520", "RTX-3060"}, "driver 32.0.15.6094 waits for 15 of 9520 frames on a 3060", true},
+		{"greetings from the OMEN", []string{"OMEN-15"}, ``, false},
 		{"tab\there, bell\a gone, \x1b[31mred", nil, "tab here, bell gone, [31mred", true},
 		{"temperature 45 \xb0C", nil, "temperature 45 ?C", true},
 		{strings.Repeat("x", 400), nil, strings.Repeat("x", maxLine), true},
@@ -52,8 +80,8 @@ func TestCleaning(t *testing.T) {
 // drivers said must stay readable, and the report says how many names were not
 // looked for.
 func TestOrdinaryNames(t *testing.T) {
-	c := newCleaner([]string{"Max", "Sam", "User", "Test", "sam", "X"})
-	if c.unsearchable != 4 || !slices.Equal(c.private, []string{"sam"}) {
+	c := newCleaner([]string{"Max", "Sam", "User", "Test", "sam", "X", "SAM-15", "x1"})
+	if c.unsearchable != 6 || !slices.Equal(c.private, []string{"sam"}) {
 		t.Errorf("%d are not looked for, and these are: %q", c.unsearchable, c.private)
 	}
 	for _, f := range failures {
@@ -68,8 +96,9 @@ func TestOrdinaryNames(t *testing.T) {
 }
 
 func TestNames(t *testing.T) {
-	c := newCleaner([]string{"Sam"})
+	c := newCleaner([]string{"Sam", "RTX-3060", "GAMING-I7", "Łukasz"})
 	for in, want := range map[string]string{
+		"card of Łukasz":                                "",
 		"NVIDIA GeForce RTX 3060 Laptop GPU":            "NVIDIA GeForce RTX 3060 Laptop GPU",
 		"  Intel(R)  Core(TM) i7-10750H CPU @ 2.60GHz ": "Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz",
 		"Sam's special card":                            "",

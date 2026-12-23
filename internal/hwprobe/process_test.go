@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -126,17 +127,79 @@ func TestOneThatCannotBeKilled(t *testing.T) {
 }
 
 // Something else can have hold of a process's output when it has ended, and then
-// the output has no end. What has come by then has to do.
+// the output has no end. What has come by then has to do, also when the other
+// one goes on writing.
 func TestOutputHeldByAnother(t *testing.T) {
-	here := filepath.Join(t.TempDir(), "here")
-	exe := standIn{How: "pretend", Rules: []answer{{Has: []string{"parent"}, Out: "one\n", Said: "[error] the last word", Touch: here, Leaves: true}}}.use(t)
-	e := usual().process(context.Background(), t.TempDir(), proc{exe: exe, args: []string{"parent"}, whole: 30 * time.Second})
-	os.Remove(here) // with that the other one ends as well
-	if e.how != endedOK || e.exit == nil || *e.exit != 0 || e.bytes != 4 || len(e.said.lines()) != 1 {
-		t.Errorf("%+v, %q", e, e.said.lines())
+	for _, talks := range []bool{false, true} {
+		here := filepath.Join(t.TempDir(), "here")
+		exe := standIn{How: "pretend", Rules: []answer{{Has: []string{"parent"}, Out: "one\n", Said: "[error] the last word", Touch: here, Leaves: true, Talks: talks}}}.use(t)
+		b, dir := usual(), t.TempDir()
+		back := make(chan outcome, 1)
+		go func() {
+			back <- b.process(context.Background(), dir, proc{exe: exe, args: []string{"parent"}, whole: 30 * time.Second})
+		}()
+		var e outcome
+		select {
+		case e = <-back:
+			os.Remove(here) // with that the other one ends as well
+		case <-time.After(20 * time.Second):
+			os.Remove(here)
+			t.Fatalf("the other one talks: %v. Its output was still waited for after 20 seconds", talks)
+		}
+		if e.how != endedOK || e.exit == nil || *e.exit != 0 || e.bytes < 4 || !talks && e.bytes != 4 || len(e.said.lines()) != 1 {
+			t.Errorf("%+v, %q", e, e.said.lines())
+		}
+		if e.took < drainLimit {
+			t.Errorf("it took %v, and the output was held longer than that", e.took)
+		}
 	}
-	if e.took < drainLimit || e.took > 20*time.Second {
-		t.Errorf("it took %v, and the output was held longer than that", e.took)
+}
+
+// A virus scanner can hold a program for most of a minute before the system may
+// start it. Here nothing can be made to do that everywhere, so the starting is
+// what waits.
+func TestAStartThatIsHeld(t *testing.T) {
+	here := filepath.Join(t.TempDir(), "here")
+	exe := standIn{How: "pretend", Rules: []answer{{Has: []string{"late"}, Hang: true, Touch: here}}}.use(t)
+	b := usual()
+	b.startLimit = 500 * time.Millisecond
+	release, ended := make(chan struct{}), make(chan error, 2)
+	b.start = func(cmd *exec.Cmd) error { <-release; return cmd.Start() }
+	b.kill = func(p *os.Process) error { err := p.Kill(); ended <- err; return err }
+	dir := t.TempDir()
+	run := func(ctx context.Context) outcome {
+		t.Helper()
+		back := make(chan outcome, 1)
+		go func() { back <- b.process(ctx, dir, proc{exe: exe, args: []string{"late"}, whole: time.Minute}) }()
+		select {
+		case e := <-back:
+			return e
+		case <-time.After(15 * time.Second):
+			close(release)
+			t.Fatal("it is still waiting for the start")
+		}
+		return outcome{}
+	}
+	if e := run(context.Background()); e.how != notStarted || !e.late || len(e.said.lines()) != 1 {
+		t.Errorf("a start that takes too long: %+v, %q", e, e.said.lines())
+	}
+	b.startLimit = time.Minute
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	if e := run(ctx); e.how != wasCancelled || e.late {
+		t.Errorf("a test that is stopped while something is being started: %+v", e)
+	}
+	// Both start after all, and nobody waits for them any more.
+	close(release)
+	for range 2 {
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Error("one that started too late could not be ended:", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("one that started too late was left running")
+		}
 	}
 }
 
