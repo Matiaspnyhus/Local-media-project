@@ -268,11 +268,16 @@ func (s *Server) handleOpenLocal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, why)
 		return
 	}
-	// Who opened what on the PC's screen is written down every time, not
-	// only when it fails. The film's own name is in the log, its folder is
-	// not (see pathless).
+	// What is opened on the PC's screen is written down every time, not
+	// only when it fails, and whether the owner did it. Nobody's name goes
+	// into the log, which may be sent to somebody (see scrub.go). The film's
+	// own name is in it, its folder is not (see pathless).
 	name := oneLine(filepath.Base(f.path))
-	s.log.Printf("%s is opening %s in this PC's video player", oneLine(currentUser(r).Name), name)
+	who := "somebody other than the owner"
+	if currentUser(r).Role == "owner" {
+		who = "the owner"
+	}
+	s.log.Printf("%s is opening %s in this PC's video player", who, name)
 	err := func() (err error) {
 		opened := false // also when the launcher does not come back at all
 		defer func() { s.opens.done(f.id, opened) }()

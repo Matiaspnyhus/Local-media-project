@@ -346,9 +346,16 @@ func (w *watchedStream) Write(p []byte) (int, error) {
 }
 
 // handleSupportBundle builds the one file the owner sends back after a
-// checklist: what the program is, what failed to play, and recent log lines
-// with addresses and secrets removed. No video, no passwords.
+// checklist: what the program is, what failed to play, and recent log lines.
+// No video, no passwords, and no addresses, secrets or names of people (see
+// scrub.go).
 func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
+	clean, err := s.scrubber()
+	if err != nil {
+		s.log.Printf("the support bundle could not be made: %s", s.pathless(err.Error()))
+		writeErr(w, http.StatusInternalServerError, "The support bundle could not be made just now. Please try again in a moment.")
+		return
+	}
 	var items, missing, libs, users int
 	s.db.QueryRow(`SELECT count(*) FROM files WHERE missing=0`).Scan(&items)
 	s.db.QueryRow(`SELECT count(*) FROM files WHERE missing=1`).Scan(&missing)
@@ -367,7 +374,7 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 		"version": s.version, "schema": db.SchemaVersion(), "os": runtime.GOOS, "arch": runtime.GOARCH,
 		"created": time.Now().UTC().Format(time.RFC3339), "videoFiles": items, "missingFiles": missing,
 		"folders": libs, "users": users, "filesByType": byExt, "homeAddresses": len(s.LANURLs()),
-		"requestedFrom": clip(r.UserAgent(), 200),
+		"requestedFrom": clean.name(clip(r.UserAgent(), 200)),
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="localmedia-support-`+time.Now().UTC().Format("20060102-150405")+`.zip"`)
@@ -390,11 +397,12 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var line string
 			rows.Scan(&line)
-			unmatched = append(unmatched, line)
+			unmatched = append(unmatched, clean.name(line))
 		}
 		rows.Close()
 	}
-	info["onlineLookups"] = map[string]any{"keySaved": s.setting("tmdb_key") != "", "on": s.lookupsOn(), "lastProblem": s.lookupErr.Load()}
+	lastProblem, _ := s.lookupErr.Load().(string)
+	info["onlineLookups"] = map[string]any{"keySaved": s.setting("tmdb_key") != "", "on": s.lookupsOn(), "lastProblem": clean.text(lastProblem)}
 	info["converter"] = map[string]any{"found": s.hls != nil, "inspectorFound": s.ffprobe != ""}
 	add("info.json", info)
 	add("not-found-online.json", unmatched)
@@ -402,15 +410,22 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 	// either can quote an address or a link.
 	problems := s.events.all()
 	for i := range problems {
-		problems[i].Detail = string(redact([]byte(problems[i].Detail)))
+		problems[i].Kind, problems[i].Detail = clean.text(problems[i].Kind), clean.text(problems[i].Detail)
+		problems[i].File, problems[i].UserAgent = clean.name(problems[i].File), clean.name(problems[i].UserAgent)
 	}
 	add("playback-problems.json", problems)
-	add("devices.json", s.deviceReports())
+	devices := s.deviceReports()
+	for _, d := range devices {
+		if browser, ok := d["browser"].(string); ok {
+			d["browser"] = clean.name(browser)
+		}
+	}
+	add("devices.json", devices)
 	if f, err := zw.Create("log.txt"); err == nil {
-		f.Write(s.log.tail(512 << 10))
+		f.Write([]byte(clean.text(string(s.log.tail(512 << 10)))))
 	}
 	if f, err := zw.Create("README.txt"); err == nil {
-		f.Write([]byte("Local Media support bundle.\r\n\r\nContains: program version, counts of files by type, the names of files that failed to play,\r\nwhat each signed-in browser said it can play (devices.json), and recent log lines with\r\nnetwork addresses and secrets removed.\r\nContains no video, no passwords and no list of your whole library.\r\n\r\nAttach this file to the chat. Do not post it on GitHub.\r\n"))
+		f.Write([]byte("Local Media support bundle.\r\n\r\nContains: program version, counts of files by type, the names of films that failed to play or\r\nwere not found online, what each signed-in browser said it can play (devices.json), and recent\r\nlog lines.\r\nTaken out of all of it: network addresses, whatever could be a secret, and the names of the\r\npeople who sign in (a film with such a name in its title has [name] there).\r\nContains no video, no passwords and no list of your whole library.\r\n\r\nAttach this file to the chat. Do not post it on GitHub.\r\n"))
 	}
 }
 

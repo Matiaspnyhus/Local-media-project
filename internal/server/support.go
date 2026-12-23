@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,9 +58,10 @@ var (
 	reToken = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
 )
 
-// redact removes addresses and anything long enough to be a secret.
+// redact removes addresses and anything long enough to be a secret. (Names
+// are taken out too before anything leaves the house: see scrubber.)
 func redact(b []byte) []byte {
-	b = reIPv4.ReplaceAll(b, []byte("[address]"))
+	b = reIPv4.ReplaceAll([]byte(withoutIPv6(string(b))), []byte("[address]"))
 	return reToken.ReplaceAll(b, []byte("[removed]"))
 }
 
@@ -72,10 +74,17 @@ func (l *logger) tail(max int64) []byte {
 		return nil
 	}
 	defer f.Close()
+	cut := false
 	if st, err := f.Stat(); err == nil && st.Size() > max {
 		f.Seek(-max, io.SeekEnd)
+		cut = true
 	}
 	b, _ := io.ReadAll(f)
+	if cut {
+		// It begins in the middle of a line, which may be the middle of an
+		// address, and half an address would not be known for one.
+		_, b, _ = bytes.Cut(b, []byte("\n"))
+	}
 	return redact(b)
 }
 
