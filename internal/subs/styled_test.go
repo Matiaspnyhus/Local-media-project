@@ -69,6 +69,14 @@ func TestWritingAStyledTrack(t *testing.T) {
 		t.Errorf("%+v, %v:\n%s\nwant\n%s", made, err, got, want)
 	}
 
+	// The first caption is the earliest, which need not be the first in the
+	// film: scripts whose signs were added last are not in order of time.
+	made, err = writeStyled(written(t, "s0.mks", copyMKS("S_TEXT/ASS", heading+linesBegin,
+		textCaption{3000, 500, "0,0,Default,,0,0,0,,Later"}, textCaption{1500, 500, "1,0,Default,,0,0,0,,Earlier"}, textCaption{2000, 500, "2,0,Default,,0,0,0,,Between"})), to)
+	if err != nil || made.FirstMs != 1500 {
+		t.Errorf("lines out of order: %+v, %v", made, err)
+	}
+
 	// Without lines it is a script all the same.
 	made, err = writeStyled(written(t, "s0.mks", copyMKS("S_TEXT/ASS", heading+linesBegin)), to)
 	if got := string(mustRead(t, to)); err != nil || got != heading+linesBegin || made.FirstMs != -1 || made.lost != 0 {

@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -669,6 +670,43 @@ func TestStoppingEndsTheConverterAndKeepsNothing(t *testing.T) {
 		t.Errorf("with a context that had ended: %v", err)
 	}
 	nothingKept(t, dir)
+}
+
+// endsWhenAsked is a context that has ended from the moment it has been
+// asked so many times whether it has.
+type endsWhenAsked struct {
+	context.Context
+	left *atomic.Int64
+}
+
+func (c endsWhenAsked) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// Whenever it is that the caller's context ends, before the reading, between
+// two readings or when everything is written and only has to be put in
+// place: a run that sees it says so, and keeps nothing.
+func TestStoppedAtAnyMomentItKeepsNothing(t *testing.T) {
+	tl := standInTools(t, "cut-once:s0.mks") // which has the film read twice
+	for n := int64(0); ; n++ {
+		ctx := endsWhenAsked{context.Background(), new(atomic.Int64)}
+		ctx.left.Store(n)
+		dir := filepath.Join(t.TempDir(), "subs")
+		_, err := Extract(ctx, tl, "any.mkv", dir, nil)
+		if ctx.left.Load() >= 0 { // it did not come to that
+			if err != nil || n < 8 {
+				t.Errorf("a run that asked %d times whether it is to stop: %v", n-ctx.left.Load(), err)
+			}
+			return
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("told to stop when it asked for time %d: %v", n+1, err)
+		}
+		nothingKept(t, dir)
+	}
 }
 
 // When ffmpeg fails, nothing is kept, although files were written; an
