@@ -51,6 +51,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
   const [subKey, setSubKey] = useState('') // which subtitles are on; '' for none
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const lastSent = useRef(0)
+  const placeKnown = useRef(0) // the place in the film that the PC has, in ms, as far as this page knows
   const reported = useRef<Record<string, boolean>>({})
   const carryOn = useRef<number | null>(null) // where to pick up after switching sound, in seconds
   const first = useRef(true)
@@ -73,6 +74,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
             if (p.hls) api.hlsStop(p.hls)
             return
           }
+          placeKnown.current = p.positionMs
           if (carryOn.current !== null) p.positionMs = Math.floor(carryOn.current * 1000)
           carryOn.current = null
           if (first.current) setSubKey(p.subtitles.find((s) => s.selected)?.key || '')
@@ -109,10 +111,17 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
     (force: boolean) => {
       const v = videoRef.current
       if (!v || !isFinite(v.duration) || v.duration <= 0) return
+      // A film that has not moved on here says nothing new: it may have been
+      // watched on from this place on another device in the meantime.
+      const at = Math.floor(v.currentTime * 1000)
+      if (Math.abs(at - placeKnown.current) < 500) return
       const now = Date.now()
       if (!force && now - lastSent.current < 10000) return
       lastSent.current = now
-      api.progress(id, Math.floor(v.currentTime * 1000), Math.floor(v.duration * 1000)).catch(() => undefined)
+      api.progress(id, at, Math.floor(v.duration * 1000)).then(
+        () => (placeKnown.current = at),
+        () => undefined,
+      )
     },
     [id],
   )

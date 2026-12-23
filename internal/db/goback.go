@@ -72,9 +72,17 @@ var carried = []string{
 	  JOIN since.files n ON n.library_id=s.now JOIN since.versions nv ON nv.id=n.version_id
 	  JOIN files o ON o.library_id=s.was AND o.rel_path=n.rel_path JOIN versions ov ON ov.id=o.version_id
 	  WHERE nv.item_id NOT IN (SELECT id FROM items)`,
+	`CREATE INDEX temp.same_film_now ON same_film(now)`, // (a big folder takes a quarter of a minute without it)
 	`CREATE TEMP TABLE place AS SELECT {progress} FROM since.progress WHERE item_id IN (SELECT now FROM temp.same_film)`,
 	`UPDATE temp.place SET item_id = (SELECT was FROM temp.same_film WHERE now = place.item_id)`,
-	`INSERT OR REPLACE INTO progress({progress}) SELECT {progress} FROM temp.place ORDER BY updated_at`,
+	`DELETE FROM progress WHERE item_id NOT IN (SELECT id FROM since.items) AND (user_id, item_id) IN (SELECT user_id, item_id FROM temp.place)`,
+	// Two films may have been one before: two copies of it that were told
+	// apart since. It is watched if either is, and at the place reached last.
+	`INSERT INTO progress({progress}) SELECT {progress} FROM temp.place WHERE true ORDER BY updated_at
+	  ON CONFLICT(user_id, item_id) DO UPDATE SET played=max(played, excluded.played),
+	    position_ms=iif(excluded.updated_at>=updated_at, excluded.position_ms, position_ms),
+	    duration_ms=iif(excluded.updated_at>=updated_at, excluded.duration_ms, duration_ms),
+	    updated_at=max(updated_at, excluded.updated_at)`,
 	`DELETE FROM prefs`,
 	`INSERT INTO prefs({prefs}) SELECT {prefs} FROM since.prefs`,
 	`DELETE FROM track_memory WHERE scope_id IN (SELECT id FROM since.items)`,

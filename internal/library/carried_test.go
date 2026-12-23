@@ -19,6 +19,12 @@ func TestWhatWasWatchedStaysWithItsFilm(t *testing.T) {
 		tell    func(h *house)
 	}
 	films, both := []string{"Films"}, []string{"Films", "More"}
+	f := func(show string, season, n int, copy string) string {
+		return fmt.Sprintf("Films/%s/Season %d/%s S%02dE%02d%s.mkv", show, season, show, season, n, copy)
+	}
+	flat := func(show string, season, n int) string {
+		return fmt.Sprintf("Films/%s S%02dE%02d.mkv", show, season, n)
+	}
 	for _, s := range []story{
 		{"only the better copies of a season get the next number", films, func(h *house) {
 			file := func(n int, copy string) string { return fmt.Sprintf("Films/Show/Show S01E%02d %s.mkv", n, copy) }
@@ -403,6 +409,150 @@ func TestWhatWasWatchedStaysWithItsFilm(t *testing.T) {
 			h.film(again(2), "new 2")
 			h.look()
 			h.marked(map[string]string{"ann " + again(1): "", "ann " + again(2): "", "ann " + old(1): "watched"})
+		}},
+		{"a first season was really the second, and the real first one is put in its place", films, func(h *house) {
+			for i := 1; i <= 3; i++ {
+				h.film(f("Show", 1, i, ""), fmt.Sprint("really 2x", i))
+			}
+			h.look()
+			h.watch("ann", f("Show", 1, 1, ""))
+			h.watch("ann", f("Show", 1, 2, ""))
+			h.stop("ben", f("Show", 1, 3, ""), 40)
+			for i := 1; i <= 3; i++ {
+				h.move(f("Show", 1, i, ""), f("Show", 2, i, ""))
+				h.film(f("Show", 1, i, ""), fmt.Sprint("really 1x", i))
+			}
+			h.look()
+			h.shows("Show 1x1; Show 1x2; Show 1x3; Show 2x1; Show 2x2; Show 2x3")
+			h.marked(map[string]string{"ann " + f("Show", 2, 1, ""): "watched", "ann " + f("Show", 2, 2, ""): "watched", "ben " + f("Show", 2, 3, ""): "at 40",
+				"ann " + f("Show", 1, 1, ""): "", "ann " + f("Show", 1, 2, ""): "", "ben " + f("Show", 1, 3, ""): ""})
+		}},
+		{"it was another show of a like name, and the right one is put in its place", films, func(h *house) {
+			for i := 1; i <= 3; i++ {
+				h.film(f("Office", 1, i, ""), fmt.Sprint("really US 1x", i))
+			}
+			h.look()
+			h.watch("ann", f("Office", 1, 1, ""))
+			h.stop("ben", f("Office", 1, 3, ""), 40)
+			for i := 1; i <= 3; i++ {
+				h.move(f("Office", 1, i, ""), f("Office US", 1, i, ""))
+				h.film(f("Office", 1, i, ""), fmt.Sprint("really UK 1x", i))
+			}
+			h.look()
+			h.shows("Office 1x1; Office 1x2; Office 1x3; Office US 1x1; Office US 1x2; Office US 1x3")
+			h.marked(map[string]string{"ann " + f("Office US", 1, 1, ""): "watched", "ben " + f("Office US", 1, 3, ""): "at 40",
+				"ann " + f("Office", 1, 1, ""): "", "ben " + f("Office", 1, 3, ""): ""})
+		}},
+		{"the first season is deleted and the others move up, all at once", films, func(h *house) {
+			for s := 1; s <= 3; s++ {
+				for i := 1; i <= 3; i++ {
+					h.film(flat("Show", s, i), fmt.Sprintf("ep %dx%d", s, i))
+				}
+			}
+			h.look()
+			h.watch("ann", flat("Show", 1, 1))
+			h.watch("ann", flat("Show", 1, 2))
+			h.watch("ben", flat("Show", 3, 1))
+			for i := 1; i <= 3; i++ {
+				h.remove(flat("Show", 1, i))
+				h.move(flat("Show", 2, i), flat("Show", 1, i))
+				h.move(flat("Show", 3, i), flat("Show", 2, i))
+			}
+			h.look()
+			h.shows("Show 1x1; Show 1x2; Show 1x3; Show 2x1; Show 2x2; Show 2x3")
+			h.marked(map[string]string{"ann " + flat("Show", 1, 1): "", "ann " + flat("Show", 1, 2): "", "ben " + flat("Show", 2, 1): "watched", "ben " + flat("Show", 1, 1): ""})
+		}},
+		{"the first season is deleted, and some days later the others move up", films, func(h *house) {
+			for s := 1; s <= 3; s++ {
+				for i := 1; i <= 3; i++ {
+					h.film(flat("Show", s, i), fmt.Sprintf("ep %dx%d", s, i))
+				}
+			}
+			h.look()
+			h.watch("ann", flat("Show", 1, 1))
+			h.watch("ann", flat("Show", 1, 2))
+			h.watch("ben", flat("Show", 3, 1))
+			for i := 1; i <= 3; i++ {
+				h.remove(flat("Show", 1, i))
+			}
+			h.look()
+			for i := 1; i <= 3; i++ {
+				h.move(flat("Show", 2, i), flat("Show", 1, i))
+				h.move(flat("Show", 3, i), flat("Show", 2, i))
+			}
+			h.look()
+			h.marked(map[string]string{"ann " + flat("Show", 1, 1): "", "ann " + flat("Show", 1, 2): "", "ben " + flat("Show", 2, 1): "watched", "ben " + flat("Show", 1, 1): ""})
+		}},
+		{"all seasons get the next number, and a new first one comes", films, func(h *house) {
+			for s := 1; s <= 2; s++ {
+				for i := 1; i <= 3; i++ {
+					h.film(flat("Show", s, i), fmt.Sprintf("ep %dx%d", s+1, i))
+				}
+			}
+			h.look()
+			h.watch("ann", flat("Show", 1, 1))
+			h.watch("ben", flat("Show", 2, 2))
+			for i := 1; i <= 3; i++ {
+				h.move(flat("Show", 2, i), flat("Show", 3, i))
+				h.move(flat("Show", 1, i), flat("Show", 2, i))
+				h.film(flat("Show", 1, i), fmt.Sprintf("ep 1x%d", i))
+			}
+			h.look()
+			h.shows("Show 1x1; Show 1x2; Show 1x3; Show 2x1; Show 2x2; Show 2x3; Show 3x1; Show 3x2; Show 3x3")
+			h.marked(map[string]string{"ann " + flat("Show", 1, 1): "", "ann " + flat("Show", 2, 1): "watched", "ben " + flat("Show", 3, 2): "watched", "ben " + flat("Show", 2, 2): "", "ben " + flat("Show", 1, 2): ""})
+		}},
+		{"an episode was really a film, and the right episode is put in its place", films, func(h *house) {
+			h.film("Films/Show S01E01.mkv", "really a film")
+			h.film("Films/Show S01E02.mkv", "two")
+			h.look()
+			h.watch("ann", "Films/Show S01E01.mkv")
+			h.move("Films/Show S01E01.mkv", "Films/The Show Movie (2004).mkv")
+			h.film("Films/Show S01E01.mkv", "really one")
+			h.look()
+			h.marked(map[string]string{"ann Films/The Show Movie (2004).mkv": "watched", "ann Films/Show S01E01.mkv": ""})
+		}},
+		{"the first season is deleted in both qualities, and the others move up", films, func(h *house) {
+			for s := 1; s <= 3; s++ {
+				for i := 1; i <= 2; i++ {
+					h.film(f("Show", s, i, " 720p"), fmt.Sprintf("small %dx%d", s, i))
+					h.film(f("Show", s, i, " 1080p"), fmt.Sprintf("large %dx%d", s, i))
+				}
+			}
+			h.look()
+			h.watch("ann", f("Show", 1, 1, " 720p"))
+			h.watch("ben", f("Show", 3, 1, " 720p"))
+			for i := 1; i <= 2; i++ {
+				for _, c := range []string{" 720p", " 1080p"} {
+					h.remove(f("Show", 1, i, c))
+					h.move(f("Show", 2, i, c), f("Show", 1, i, c))
+					h.move(f("Show", 3, i, c), f("Show", 2, i, c))
+				}
+			}
+			h.look()
+			h.shows("Show 1x1 [2]; Show 1x2 [2]; Show 2x1 [2]; Show 2x2 [2]")
+			h.marked(map[string]string{"ben " + f("Show", 2, 1, " 1080p"): "watched", "ben " + f("Show", 1, 1, " 1080p"): ""})
+			if h.prints { // (without a fingerprint a deleted episode keeps its number, see retire)
+				h.marked(map[string]string{"ann " + f("Show", 1, 1, " 720p"): ""})
+			}
+		}},
+		{"seasons in two qualities get the next number, and an old copy of one episode had been deleted", films, func(h *house) {
+			for _, c := range []string{" 720p", " 1080p"} {
+				h.film(f("Show", 1, 1, c), "one"+c)
+				h.film(f("Show", 2, 1, c), "two"+c)
+			}
+			h.film(f("Show", 3, 1, " 720p"), "three")
+			h.look()
+			h.watch("ann", f("Show", 2, 1, " 1080p"))
+			h.remove(f("Show", 2, 1, " 720p"))
+			h.look()
+			h.move(f("Show", 3, 1, " 720p"), f("Show", 4, 1, " 720p"))
+			h.move(f("Show", 2, 1, " 1080p"), f("Show", 3, 1, " 1080p"))
+			for _, c := range []string{" 720p", " 1080p"} {
+				h.move(f("Show", 1, 1, c), f("Show", 2, 1, c))
+			}
+			h.look()
+			h.shows("Show 2x1 [2]; Show 3x1; Show 4x1")
+			h.marked(map[string]string{"ann " + f("Show", 2, 1, " 1080p"): "", "ann " + f("Show", 3, 1, " 1080p"): "watched", "ann " + f("Show", 4, 1, " 720p"): ""})
 		}},
 	} {
 		for _, prints := range []bool{true, false} {

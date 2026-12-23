@@ -122,7 +122,7 @@ export function App() {
   if (!state.user) return <Login onDone={arrive} />
   if (!capsSent) return <Loading />
   const play = (id: string) => go({ name: 'watch', id })
-  if (screen.name === 'watch') return <Watch id={screen.id} onBack={back} onSignedOut={arrive} />
+  if (screen.name === 'watch') return <Watch key={screen.id} id={screen.id} onBack={back} onSignedOut={arrive} />
   if (screen.name === 'show') return <ShowPage key={screen.id} id={screen.id} onBack={back} onPlay={play} onSignedOut={arrive} />
   return <Library state={state} onPlay={play} onShow={(id) => go({ name: 'show', id })} onSignedOut={arrive} />
 }

@@ -501,9 +501,11 @@ Four reviewers looked at the finished look, each from one side: the iPhone, the 
 - *Two covers alike can still stand in one row*: in 10 of 100 rows of eight instead of 11, counted over 20,000 invented names. Ruling it out would mean that a film's cover depends on its neighbours, and changes when a film is added.
 - *The two sentences of the PC's own that end in "arrives in a later version"* (see above) still belong to the work on how Play decides.
 
-**How it was checked:** in the preinstalled Chromium only, in light and dark, at seven sizes of a phone on its side, five of a phone upright, several of a PC and three of a television, with no film, one, three, 21 with awkward names and 400 invented ones, with letters at double size, with Chromium's imitation of the contrast themes, and with its holding of the page switched off as in Safari. For Chromium 87 and Safari 15 every style and every browser function in the page's own code was gone through by hand. That found one more gap, now closed: the first Safari 15 does not know `overflow-wrap: anywhere`.
+**How it was checked:** by the reviewers and the repairer in the preinstalled Chromium only, in light and dark, at seven sizes of a phone on its side, five of a phone upright, several of a PC and three of a television, with no film, one, three, 21 with awkward names and 400 invented ones, with letters at double size, with Chromium's imitation of the contrast themes, and with its holding of the page switched off as in Safari. For Chromium 87 and Safari 15 every style and every browser function in the page's own code was gone through by hand. That found one more gap, now closed: the first Safari 15 does not know `overflow-wrap: anywhere`.
 
-**Not checked:** a real iPhone or Safari's engine, VoiceOver or any other real screen reader, a real Chromium 87, a real television, and the contrast themes on Windows itself.
+**In Safari's engine**, on GitHub's Mac: the browser test passes, all 29 steps, and the pictures of every screen on a phone (by day and in the evening) and on a PC were looked at. Nothing is wrong in them.
+
+**Not checked:** a real iPhone, VoiceOver or any other real screen reader, a real Chromium 87, a real television, and the contrast themes on Windows itself.
 
 ## 2026-12-23: How Play decides, finished
 
@@ -551,11 +553,11 @@ Three people who did not write it checked it the same day. What they found is re
 
 Three more people looked at those repairs in the evening. What they found, repaired too:
 
-- **Renumbering episodes stays within one title and one season.** When a whole season is renumbered at once, the marks go with the files. The code for that took in files from other seasons and other titles, and then stopped with an error at every later look: no new film would ever have been found again.
+- **Renumbering episodes.** An episode deleted in both qualities, with those after it moved up, made the look end with an error, and so did every later one: no new film would ever have been found again. The marks go with the files now, also when whole seasons move on, and when a wrong season or title is put right and the right one comes in its place. A better copy that came under a wrong title or season gets the marks of the episode it is once its name has been put right.
 - **Two shows of one name from different years** (more than one year apart) give each other no marks. An old series and its remake are two series.
 - **When a folder is put on its drive's new letter by hand**, the drive that folder is on is asked first, so one other drive that does not answer stands in nobody's way. A whole drive that is a library folder is called after its new letter.
 - **A drive with only a few of the films on it is not the drive.** A stick to which some films were copied used to be taken for the drive itself when both came with one letter. It has to have at least half of them, by name and size.
-- **A look that failed is always told**, also when the folder was taken out while it ran.
+- **A look that failed is always told.** (That a folder was taken out while it was being looked through is not a failure.)
 
 - **How it was tested**: a test lives through random months of moving, renaming, copying, unplugging and watching (`LM_SEEDS` says how many), and compares with what a person would expect. Most of the faults above that nobody had thought of came from it.
 
@@ -563,7 +565,7 @@ New for the page, not offered by any page yet: `PUT /api/items/{id}/watched`, `D
 
 Relay (another program of the owner's) keeps working: its tables, columns and routes are still there. One thing is different for it: a film on an unplugged drive used to become `missing` at the next look and so left Relay's list; now it stays, and `files.away` says that it cannot be reached. Relay should ask for `missing=0 AND away=0`. Columns it may use later: `files.away`, `libraries.away_since`, `items.presence` (0 no file, 1 playable, 2 not reachable now).
 
-Known and left: when a drive is replaced by a larger one with the same films, what is watched on the old one *after* the new one was added does not come along when the old folder is taken out, and neither does anything if the old folder is taken out first; two home videos with one name and one year in two folders share their marks, because nothing tells them from two copies of one film; a film that was replaced under another file name while its folder was taken out loses its mark, and the sound and subtitles chosen are forgotten when a folder is taken out (both need more columns); a mark can be lost if a folder is taken out and put back before the films in it have their fingerprints; on Linux, a folder that is suddenly empty and was a mount point shows its films as there until the next look; adding a folder at a path that belongs to a drive in the drawer is refused; the window for choosing a folder asks drives without a limit; a name written in two forms of Unicode is still two films; a page that does not send `playedMs` can still move a place; the sample database for the new layout is written when it is released (`LM_WRITE_SAMPLE=1`).
+Known and left: when the first of only two seasons is deleted and the second gets its number, or another show the name of a deleted one, the new one is shown as watched, because it looks the same as a wrong name that was put right; so does an episode deleted in both qualities before the films have their fingerprints; if the look-up took a show without a year in its name for its namesake of another year, better copies with the year in their names get no marks from it; when a drive is replaced by a larger one with the same films, what is watched on the old one *after* the new one was added does not come along when the old folder is taken out, and neither does anything if the old folder is taken out first; two home videos with one name and one year in two folders share their marks, because nothing tells them from two copies of one film; a film that was replaced under another file name while its folder was taken out loses its mark, and the sound and subtitles chosen are forgotten when a folder is taken out (both need more columns); a mark can be lost if a folder is taken out and put back before the films in it have their fingerprints; on Linux, a folder that is suddenly empty and was a mount point shows its films as there until the next look; adding a folder at a path that belongs to a drive in the drawer is refused; the window for choosing a folder asks drives without a limit; a name written in two forms of Unicode is still two films; a page that does not send `playedMs` can still move a place; the sample database for the new layout is written when it is released (`LM_WRITE_SAMPLE=1`).
 
 What nobody can know, and the program does not pretend to: which of two identical files was moved while neither was seen. Not run on a real Windows PC: everything about drive letters and serial numbers, tried with pretended drives only (GitHub's Windows PC runs a test of the call itself), and how long a dead network drive makes the program wait there. Two USB drives plugged in the other way round belong on the owner's checklist.
 
@@ -593,7 +595,7 @@ The server's half. **The pages for it do not exist yet**, so until they do nobod
 
 A test goes back to v0.3.1 as it was published, built from the repository's history (`TestGoingBackToThePublishedVersion`). GitHub's Linux, Windows and Mac machines must run it at every push (`LM_REQUIRE_RELEASED=1`); elsewhere it is left out when that version is not at hand.
 
-Known and left: when a damaged database is replaced by a copy, the sign-ins and passwords of that copy count, so a phone that was signed out since is signed in again (**to be looked at before the next version**); what a page may report has no limit per minute yet; the page has to say before going back what stays behind.
+Known and left: when a damaged database is replaced by a copy, the sign-ins and passwords of that copy count, so a phone that was signed out since is signed in again (**to be looked at before the next version**); what a page may report has no limit per minute yet; the page has to say before going back what stays behind. For a library folder that was taken out and added again since the update, what was watched comes along on going back, but not the sound and subtitles chosen since; and nothing does if its path is written another way now (behind a link, or with other capitals).
 
 To tell the owner when it is released: another program that signs in here (Relay) needs the new password after a change, and has to sign in once more.
 
@@ -675,3 +677,14 @@ Known, and left: a disk for the chunks that hangs at the moment a folder is made
 For the page, not done yet: when a chunk is answered with 500, go on asking as today, because a drive that is back after a second must not end the film; when that does not help, show the sentence that comes with the answer (`{"error": …}`).
 
 Only compiled, not run, for Windows and the Mac by hand: how much of the PC a program uses (`usage_*.go`). GitHub's Windows and Mac machines run the package's tests at every push.
+
+## 2026-12-23: The last repairs of the evening
+
+Two more people looked at the repairs that had come last, and GitHub's Windows machine ran everything. Repaired:
+
+- **The library**: whole seasons that move on (see "The library never loses what was watched"). Before that the real first season, put in the place of what had wrongly been called so, was shown as watched.
+- **Going back to the version before**: a film that is two films since the update (two copies that were told apart) is watched if either is, and at the place reached last. A large folder that was added again takes less than a second instead of a quarter of a minute.
+- **The place in a film is kept when the film is left with Back.** It was meant to be and never was: the player was gone from the page by the time it was asked. A film that has not moved on in this window says nothing, so whoever pauses on the PC, watches on with the phone and then leaves the film on the PC finds the phone's place. Every film gets a player of its own, so the place of one cannot be kept under another.
+- **On a phone turned on its side** the button "Carry on" is in sight at once on every size of iPhone from the SE of 2020 on, and the bar that shows how far a film has been watched no longer cuts through the title on its cover. The look was gone through once more by somebody who had not worked on it: of the 26 faults the four reviewers had found, all are gone, these last two included.
+- **The converter on Windows**: ended from PowerShell counts as ended from outside too.
+- **Tests that depended on a fast machine**: the made-up converter's clock ran ahead of its own start on Windows, and three steps of the browser test pressed keys or left a film faster than anybody can.

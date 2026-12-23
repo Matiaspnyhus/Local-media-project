@@ -40,7 +40,7 @@ func (r Refusal) Error() string { return string(r) }
 // Why a folder is away.
 const (
 	Gone       = "gone"          // there is no such folder: its drive is not connected, or it has another name now
-	Another    = "another drive" // Windows: another drive has the letter of its drive now, and does not hold the films
+	Another    = "another drive" // Windows: another drive has the letter of its drive now, and holds less than half of the films
 	Unreadable = "unreadable"    // it is there and cannot be read
 	Emptied    = "empty"         // it is there, and nothing is in it any more
 	Silent     = "silent"        // its drive does not answer
@@ -52,7 +52,7 @@ func (f Folder) Reason() string {
 	case Gone:
 		return "The folder is not there. If it is on a drive that can be unplugged, that drive is probably not connected. It may also have been given another name."
 	case Another:
-		return "Another drive has the letter of this folder's drive now, and the films are not on it. When the drive with the films is connected, Local Media finds it by itself, whatever its letter is then. If the folder has been given another name, say where it is now."
+		return "Another drive has the letter of this folder's drive now, and most of the films are not on it. When the drive with the films is connected, Local Media finds it by itself, whatever its letter is then. If this is its new drive, or if the folder has been given another name, say where it is now."
 	case Emptied:
 		return "There is nothing in the folder any more. That is how it looks when the drive with the films is not connected. If you have emptied it yourself, take it out of the library."
 	case Silent:

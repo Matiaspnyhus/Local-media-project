@@ -227,14 +227,14 @@ func TestAConverterThatEndsEarlyInGoodOrder(t *testing.T) {
 // Windows has numbers of its own for that. The fault: a converter that was
 // killed there before it had sent anything was not started once more.
 func TestWhoEndedTheConverter(t *testing.T) {
-	const inputOutput, invalidData, crashed = 0xFFFFFFFB, 0xBEBBB1B7, 0xC0000005 // as Windows hands them on
+	const inputOutput, invalidData, crashed, byPowerShell = 0xFFFFFFFB, 0xBEBBB1B7, 0xC0000005, 0xFFFFFFFF // as Windows hands them on
 	for _, c := range []struct {
 		system  string
 		status  int64
 		outside bool
 	}{
 		{"linux", 0, false}, {"linux", 1, false}, {"linux", 251, false}, {"linux", 255, true}, {"linux", -1, true}, {"darwin", -1, true}, {"darwin", 1, false},
-		{"windows", 0, false}, {"windows", 1, true}, {"windows", 255, true}, {"windows", inputOutput, false}, {"windows", invalidData, false}, {"windows", crashed, true},
+		{"windows", 0, false}, {"windows", 1, true}, {"windows", 255, true}, {"windows", inputOutput, false}, {"windows", invalidData, false}, {"windows", crashed, true}, {"windows", byPowerShell, true},
 	} {
 		if got := endedFromOutside(c.system, int(c.status)); got != c.outside {
 			t.Errorf("%s, status %#x: ended from outside: %v, want %v", c.system, c.status, got, c.outside)

@@ -835,13 +835,38 @@ try {
     assert.notEqual(v.sub, '', 'the subtitle choice was remembered')
     // The place is kept every ten seconds, and once more on leaving. Whoever
     // jumps and leaves at once must find the film where they left it.
+    let told = []
+    let unanswered = 0
+    const listen = (r) => {
+      if (!r.url().endsWith('/progress')) return
+      told.push(r.postDataJSON().positionMs)
+      unanswered++
+      r.response().finally(() => unanswered--)
+    }
+    page.on('request', listen)
     await page.evaluate(() => (document.querySelector('video').currentTime = 12))
     await waitPlaying(page, 12.2)
-    const left = page.waitForRequest((r) => r.url().endsWith('/progress') && r.postDataJSON().positionMs < 25000, { timeout: 5000 })
     await page.goBack()
-    const kept = (await left).postDataJSON().positionMs
-    assert.ok(kept >= 12000 && kept < 25000, `left at 12 s, but the PC was told ${kept} ms`)
     await page.waitForSelector('text=Films (4)')
+    await page.waitForTimeout(100)
+    const kept = told[told.length - 1]
+    assert.ok(kept >= 12000 && kept < 25000, `left at 12 s, but the PC was told ${told.join(', ') || 'nothing'}`)
+    // Whoever pauses here, watches on with another device and then leaves the
+    // film here must not be set back: a film that stood still says nothing.
+    told = []
+    await focusByText(page, 'Dolby Sound Test')
+    await page.keyboard.press('Enter')
+    await waitPlaying(page, 14)
+    await page.evaluate(() => document.querySelector('video').pause())
+    await page.waitForTimeout(300)
+    for (let i = 0; unanswered && i < 100; i++) await page.waitForTimeout(50)
+    assert.ok(told.length, 'the place where the film was paused was not kept')
+    await page.waitForTimeout(100)
+    told = []
+    await page.goBack()
+    await page.waitForSelector('text=Films (4)')
+    page.off('request', listen)
+    assert.deepEqual(told, [], 'a film that stood paused told the PC its place once more on leaving')
   })
 
   await step('a show: open it, finish episode 1, and episode 2 is next up', async () => {
@@ -1120,7 +1145,11 @@ try {
       return { film, inView: film >= 0 && here.getBoundingClientRect().top >= document.querySelector('.switch-bar').getBoundingClientRect().bottom, letter: here.textContent }
     })
     // One stop of the keyboard, the arrow keys along it, Enter to jump, and
-    // Shift and Tab back to it.
+    // Shift and Tab back to it. (On the way to the heading the keyboard runs
+    // past all the films, and the letters follow the page: it has to have
+    // come to rest at the top again first.)
+    await focusByText(setupPage, 'Films (40)')
+    await setupPage.waitForFunction((l) => document.querySelector('.plates [tabindex="0"]').textContent === l, wanted[0], { timeout: 5000 })
     await pressUntilFocused(setupPage, '.plates [tabindex="0"]')
     for (const [i, letter] of wanted.entries()) {
       if (i) await setupPage.keyboard.press('ArrowRight')
@@ -1220,7 +1249,19 @@ try {
         await inside(`the player at ${width}`)
       }
     }
-    await setupPage.goto(local)
+    // On a phone turned on its side the film one was watching can be carried
+    // on with at once, whatever it is called.
+    for (const id of ids) {
+      const kept = await setupPage.evaluate(async (id) => (await fetch(`/api/items/${id}/progress`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'localmedia' }, body: '{"positionMs":15000,"durationMs":40000}' })).status, id)
+      assert.equal(kept, 200, 'the place in a film was not taken')
+      await setupPage.goto(local)
+      const go = await setupPage.waitForSelector('.lead .go')
+      for (const [width, height] of [[932, 378], [844, 338], [812, 325], [667, 325]]) {
+        await setupPage.setViewportSize({ width, height })
+        const at = await go.boundingBox()
+        assert.ok(at.y >= 0 && at.y + at.height <= height, `in a window of ${width} by ${height} "Carry on" goes from ${Math.round(at.y)} to ${Math.round(at.y + at.height)}`)
+      }
+    }
     await setupPage.waitForSelector('text=Films (40)')
     for (const width of [375, 320]) {
       await setupPage.setViewportSize({ width, height: 568 })

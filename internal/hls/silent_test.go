@@ -17,15 +17,20 @@ import (
 // looked waits until every converter that is running has been looked after
 // from beginning to end since looked was called. One that is still starting is
 // waited for first: it is at work then, as anybody can see from outside, and
-// on a busy PC with Windows that takes a while. A test's clock must not run
-// ahead of it.
+// a test's clock must not run ahead of that.
 func looked(t *testing.T, m *Manager) {
 	t.Helper()
 	eventually(func() bool {
+		var running []int
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		for r := range m.live {
-			if _, ok := up.Load(r.cmd.Process.Pid); r.going() && !ok {
+			if r.going() {
+				running = append(running, r.cmd.Process.Pid)
+			}
+		}
+		m.mu.Unlock()
+		for _, pid := range running {
+			if start, ok := up.Load(pid); !ok || !start.(*beginning).isOver(pid) {
 				return false
 			}
 		}

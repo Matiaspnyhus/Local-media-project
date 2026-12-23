@@ -197,6 +197,7 @@ type storing struct {
 
 	had   map[string]*had            // by item, see before
 	first map[*entry]string          // the item a file belonged to before this look gave it to another
+	named map[season]bool            // the seasons that new, moved and changed files are of, by their names
 	more  map[*entry]map[string]Mark // what this look has found out about a file itself, by viewer
 }
 
@@ -515,13 +516,19 @@ func (s *storing) placeAll() error {
 	if err != nil {
 		return err
 	}
+	s.named = map[season]bool{}
+	for _, sp := range s.spots {
+		if sp.name.Kind == naming.Episode {
+			s.named[seasonOf(sp.name)] = true
+		}
+	}
 	for _, sp := range s.spots {
 		// A film was set aside, and a better copy put in its place: that is
 		// the film now, and the other one is a copy with another name. Not
 		// so with an episode that has another number now. It is known for
 		// what it is, and what has the old number is not that. (Nor if what
 		// is in its place is another film that is known.)
-		if o := sp.own; o != nil && sp.entry.fresh && !renumbered(o) && s.twin(sp.entry) == nil {
+		if o := sp.own; o != nil && sp.entry.fresh && !nowAnother(o) && s.twin(sp.entry) == nil {
 			if err := s.insert(sp.entry, o.item); err != nil {
 				return err
 			}
@@ -574,7 +581,7 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 		switch {
 		case o.item == e.item:
 			// It was another copy of the same film.
-		case renumbered(e) && len(s.others(o.item, o)) == 0:
+		case s.renumbered(e) && len(s.others(o.item, o)) == 0:
 			// Episodes have been renumbered after one of them was deleted.
 			// This one is known for what it is. What was watched of the one
 			// that had its number before says nothing about it.
@@ -597,6 +604,10 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 				}
 			}
 			return s.placeBack(t, sp)
+		case s.leaving[o.item]:
+			// The episode that was here gets another number itself: the
+			// whole season moves on, and this was an old copy that had been
+			// deleted. So what is here now goes by its own name.
 		case renamed:
 			// It had been deleted long ago, and the better copy that its
 			// film had besides turned out to be another film and was given
@@ -668,14 +679,29 @@ func (s *storing) placeBack(t *tree, sp *spot) error {
 	return s.call(t, e, sp.name)
 }
 
-// renumbered reports whether a file that was moved was an episode, and is
-// another one of the same season by its new name. (If the show or the season is
-// another as well, a wrong name has been put right: then it is a better copy of
-// the episode whose name it has now.)
-func renumbered(e *entry) bool {
-	is := e.name()
-	return e.was.Kind == naming.Episode && is.Kind == naming.Episode && label(e.was) != label(is) &&
-		naming.Fold(e.was.Title) == naming.Fold(is.Title) && e.was.Season == is.Season
+// A season is one of a show, by what files are called.
+type season struct {
+	title  string
+	number int
+}
+
+func seasonOf(name info) season { return season{naming.Fold(name.Title), name.Season} }
+
+// nowAnother reports whether a file that was moved was an episode, and is
+// another one by its new name, or something else altogether.
+func nowAnother(e *entry) bool {
+	return e.was.Kind == naming.Episode && label(e.was) != label(e.name())
+}
+
+// renumbered reports whether a file that was moved was an episode, and has got
+// the number of another one because the show has been put in order: within its
+// season, or with whole seasons moving on, when others come into the season it
+// leaves. (If the show is another, or nothing comes in its place, a wrong name
+// has been put right: then it is a better copy of the episode whose name it
+// has now.)
+func (s *storing) renumbered(e *entry) bool {
+	was, is := seasonOf(e.was), seasonOf(e.name())
+	return nowAnother(e) && e.name().Kind == naming.Episode && was.title == is.title && (was == is || s.named[was])
 }
 
 func (s *storing) older(a, b string) bool {
@@ -699,7 +725,7 @@ func (s *storing) call(t *tree, e *entry, name info) error {
 		return err
 	}
 	if there != "" && there != e.item {
-		if renumbered(e) {
+		if s.renumbered(e) {
 			// If all there is of the episode of that number are files that
 			// are gone, what was watched of it says nothing about this one.
 			if gone, err := s.retire(there); err != nil {

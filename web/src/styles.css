@@ -493,7 +493,7 @@ button:active:not(:disabled):not([aria-disabled=true]), .button:active { backgro
 .watch-title { flex: 1 1 8rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1.5rem; }
 .watch-title h1 { --size: 1.5rem; --least: 1.1rem; --room: calc(100vw - 2 * var(--side)); --wider: 1.03; max-width: 100%; }
 .watch.long h1 { --size: 1.2rem; }
-.watch-title p { margin: 0; }
+.watch-title p { margin-top: 0; margin-bottom: 0; }
 /* The box for the picture. It has the shape of a wide screen before the
    film is there, and in browsers that cannot be told a shape (Chromium 87):
    its height is the padding of something that is not seen, and padding is
@@ -778,7 +778,11 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
   .top { gap: .5rem .75rem; margin-bottom: .6rem; }
   .top h1 { flex: none; }
   .search { flex: 1 1 10rem; max-width: none; }
-  .now, .now.alone { --cover: var(--low); --button: max(var(--cover), 6.6rem); }
+  /* The button is wider than a small cover. The first film gets room for
+     both, or its title takes so many lines that the button is out of sight. */
+  .now, .now.alone { --cover: var(--low); --button: max(var(--cover), 6.6rem); --half: max(calc(var(--cover) / 2 + .6rem), 3.4rem); }
+  .lead .title { --room: calc(5 * var(--half) - var(--button) - 2.3rem); }
+  .film > .progress { height: .3rem; margin-top: -.3rem; } /* (or it cuts through the title on a small cover) */
   .go { padding-left: .4rem; padding-right: .4rem; }
   .now .shelf { padding-top: .3rem; }
   .carry-on { padding-top: calc(var(--board-height) + .4rem); }

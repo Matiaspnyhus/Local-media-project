@@ -219,8 +219,39 @@ func (a *actor) after(arg string) string {
 	return ""
 }
 
-// up holds the process numbers of the stand-ins that have started and said so.
+// up holds a beginning for every stand-in that has said that it is there, by
+// its process number.
 var up sync.Map
+
+// A beginning is what is known of how a stand-in starts: a program goes on
+// using the processor and memory for a moment after it has said its first
+// word, and longer on a busy PC with Windows.
+type beginning struct {
+	mu    sync.Mutex
+	said  time.Time // when it said that it is there
+	last  usage
+	still int // how many times in a row nothing more had been used
+	over  bool
+}
+
+// isOver reports whether the stand-in with this process number has come to
+// rest after its start. (One that has been told to work does not, and is not
+// waited for longer than two seconds.)
+func (b *beginning) isOver(pid int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.over {
+		return true
+	}
+	now, err := used(pid)
+	if err == nil && now.processor == b.last.processor && now.memory == b.last.memory {
+		b.still++
+	} else {
+		b.last, b.still = now, 0
+	}
+	b.over = err != nil || b.still >= 10 || time.Since(b.said) > 2*time.Second
+	return b.over
+}
 
 // stage has the manager's ffmpeg played by stand-ins: play is called with
 // each one that is started, on a goroutine of its own, and says what it
@@ -240,8 +271,12 @@ func stage(t *testing.T, play func(a *actor)) (*Manager, func() string) {
 		if err != nil || json.Unmarshal(line, &a.standInHello) != nil {
 			return // a stand-in's own offspring, which is not directed
 		}
-		up.Store(a.Pid, true)
-		go a.heard(in)
+		start := &beginning{said: time.Now()}
+		up.Store(a.Pid, start)
+		go func() {
+			a.heard(in)
+			up.CompareAndDelete(a.Pid, start)
+		}()
 		play(a)
 	}))
 	m, err := New(exe, filepath.Join(t.TempDir(), "chunks"))

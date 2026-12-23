@@ -354,6 +354,50 @@ func TestGoingBackWithAFolderThatWasAddedAgain(t *testing.T) {
 	}
 }
 
+// Two copies of a film that are two films now were one before the update. It
+// is watched if either is, and at the place reached last.
+func TestGoingBackToOneFilmFromTwo(t *testing.T) {
+	const again = `
+	DELETE FROM libraries WHERE id='l1';
+	INSERT INTO libraries(id,name,path,created_at) VALUES('n1','Films','D:\Films',990);
+	INSERT INTO items(id,library_id,kind,title,sort_title,year,created_at) VALUES('nm2','n1','movie','Quiet Harbour','quiet harbour',2011,990),('nm8','n1','movie','Quiet Harbour UHD','quiet harbour uhd',2011,990);
+	INSERT INTO versions VALUES('nv2','nm2',''),('nv8','nm8','');
+	INSERT INTO files(id,version_id,library_id,rel_path,size,mtime) VALUES('nf2','nv2','n1','Quiet Harbour (2011)/Quiet Harbour (2011) - 1080p.mkv',8000,90),('nf8','nv8','n1','Quiet Harbour (2011)/Quiet Harbour (2011) - 2160p.mkv',9000,90);
+	INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES`
+	const apart = `
+	INSERT INTO items(id,library_id,kind,title,sort_title,year,created_at) VALUES('nm8','l1','movie','Quiet Harbour UHD','quiet harbour uhd',2011,990);
+	UPDATE versions SET item_id='nm8' WHERE id='v3';
+	INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES`
+	for name, c := range map[string]struct{ life, want string }{
+		"the folder was added again, and the other copy was opened after this one had been watched": {
+			again + `('u1','nm2',0,6000000,1,997),('u1','nm8',120000,6000000,0,998)`, `u1:m2:120000:1:998`},
+		"one of them kept its number, and was watched last": {
+			apart + `('u1','m2',5900000,6000000,1,998),('u1','nm8',60000,6000000,0,900)`, `u1:m2:5900000:1:998`},
+		"one of them kept its number, and the other was watched last": {
+			apart + `('u1','m2',60000,6000000,0,900),('u1','nm8',5900000,6000000,1,998)`, `u1:m2:5900000:1:998`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, copied := updated(t)
+			d, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Exec(`DELETE FROM progress WHERE item_id='m2'`)
+			if _, err := d.Exec(c.life); err != nil {
+				t.Fatal(err)
+			}
+			d.Close()
+			if _, err := GoBack(dir, copied); err != nil {
+				t.Fatal(err)
+			}
+			_, d = layout(t, filepath.Join(dir, FileName))
+			if got := lines(t, d, `SELECT user_id||':'||item_id||':'||position_ms||':'||played||':'||updated_at FROM progress WHERE item_id='m2'`); got != c.want {
+				t.Errorf("got %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
 // v0.3.1 keeps its database outside a data folder that has a # in its path,
 // and there it would find the one from before the update: with the old
 // password, and the lost phone signed in. So there is no going back to it from

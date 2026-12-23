@@ -1138,12 +1138,12 @@ func (m *Manager) pump(s *session, r *run) {
 // ended by something else on the PC. Asked to end, ffmpeg says 255. A program
 // that is killed has no status of its own on Linux and a Mac, which is a
 // negative number here. On Windows it has the one that its killer gave it: 1,
-// if that was this program, the Task Manager or most others. (The ffmpeg that
-// ships does not end with 1 by itself.) One that crashed has the number of
-// Windows' own for that, which begins with C0.
+// if that was this program, the Task Manager or most others, and FFFFFFFF from
+// PowerShell. (The ffmpeg that ships does not end with either by itself.) One
+// that crashed has the number of Windows' own for that, which begins with C0.
 func endedFromOutside(system string, status int) bool {
 	if system == "windows" {
-		return status == 255 || status == 1 || int64(status)>>24 == 0xC0
+		return status == 255 || status == 1 || uint32(status) == 0xFFFFFFFF || int64(status)>>24 == 0xC0
 	}
 	return status == 255 || status < 0
 }
