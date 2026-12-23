@@ -128,7 +128,7 @@ func (l *look) settlePaths() {
 			}
 			if e.lib != l.folder.ID {
 				l.res.taken = append(l.res.taken, e.id)
-				if e.replaced {
+				if e.replaced || l.wasHere(s) {
 					s.left, s.at0 = l.folders[e.lib].Path, e.rel
 				}
 			}
@@ -163,6 +163,15 @@ func (l *look) settlePaths() {
 			l.res.lost = append(l.res.lost, e.id)
 		}
 	}
+}
+
+// wasHere reports whether a file was in this place already when its folder
+// was taken out of the library. Then there were two of them, and the one
+// that is no longer in the other folder may only have another name now.
+func (l *look) wasHere(s *spot) bool {
+	return slices.ContainsFunc(l.kept, func(k kept) bool {
+		return k.folder == l.folder.Path && k.rel == s.rel && k.size == s.at.size
+	})
 }
 
 // storing is the half of a look during which the database is held.
