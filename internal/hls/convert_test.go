@@ -48,6 +48,9 @@ import (
 //	hdr10:     HDR as films on UHD discs have it: ten bits, wide colours, and
 //	           notes with the frames about the screen it was graded on.
 //	hlg:       HDR as television has it, and phones.
+//	dolby5:    Dolby Vision in colours of its own, with a note on every
+//	           frame that says how to make them into others. (The picture in
+//	           it was not made for them, and has odd colours.)
 //	tv50i:     tv25 as it really comes: every frame is made up of two
 //	           half-pictures taken a fiftieth of a second apart.
 func convertFilm(t *testing.T, ffmpeg, name string) string {
@@ -122,6 +125,11 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 		}
 		recipe = join(pic("24000/1001", "10"), snd("10"), []string{"-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=" + curve + ":colorspace=bt2020nc:range=tv",
 			"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=100:bframes=3" + notes, "-c:a", "aac", "-b:a", "96k", p})
+	case "dolby5":
+		p = strings.TrimSuffix(p, ".mkv") + ".mp4"
+		dolbyFilm(t, ffmpeg, p, true, "7", nil, append(pic("24", "7"), "-vf", "format=yuv420p10le,setparams=range=pc")...)
+		films[key] = p
+		return p
 	case "tv50i":
 		p = strings.TrimSuffix(p, ".mkv") + ".ts"
 		recipe = join(pic("50", "10"), snd("10"), []string{"-vf", "interlace=scan=tff:lowpass=0", "-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-bf", "2", "-g", "15", "-b:v", "3M", "-pix_fmt", "yuv420p",
@@ -271,9 +279,14 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 		{"midstream", []string{""}},
 		{"hdr10", []string{""}},
 		{"hlg", []string{""}},
+		{"dolby5", []string{""}},
 		{"tv50i", []string{""}},
 	} {
 		src := convertFilm(t, ffmpeg, film.name)
+		if film.name == "dolby5" && !abilitiesHere(t).ToneMapsDolbyVision() {
+			t.Log("this ffmpeg cannot convert Dolby Vision 5, which another test checks is said")
+			continue
+		}
 		t.Run(film.name, func(t *testing.T) {
 			t.Parallel() // the films are checked side by side to save time
 			spec, facts := convertSpec(t, ffprobe, src)
@@ -299,8 +312,8 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 				if last := g.Cuts[len(g.Cuts)-1]; g.EndMs-facts.LastMs < 9000 || last > facts.LastMs || len(g.Cuts) != 4 {
 					t.Errorf("the list should end with the picture (last frame at %d ms) and the file's end stay where it is (%d): %v", facts.LastMs, facts.EndMs, g.Cuts)
 				}
-			case "hdr10", "hlg":
-				if want := map[string]Light{"hdr10": PQ, "hlg": HLG}[film.name]; c.Colour.Light != want || c.Tone == NoTone || c.Deinterlace {
+			case "hdr10", "hlg", "dolby5":
+				if want := map[string]Light{"hdr10": PQ, "hlg": HLG, "dolby5": DolbyVision}[film.name]; c.Colour.Light != want || c.Tone == NoTone || c.Deinterlace {
 					t.Errorf("a film in HDR is converted as %+v, way %d, half-pictures made whole: %v", c.Colour, c.Tone, c.Deinterlace)
 				}
 			case "tv50i":
@@ -315,7 +328,7 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 			}
 			// The ffmpeg that is shipped can make HDR normal in either way.
 			ways := []Tone{c.Tone}
-			if a := abilitiesHere(t); c.Tone == ToneTonemapx && a.Zscale && a.Tonemap {
+			if a := abilitiesHere(t); c.Tone == ToneTonemapx && c.Colour.Light != DolbyVision && a.Zscale && a.Tonemap {
 				ways = append(ways, ToneZscale)
 			}
 			for _, way := range ways {

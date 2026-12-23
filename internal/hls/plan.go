@@ -95,6 +95,9 @@ func Foresee(f PictureFacts, a Abilities, s Setting) (Outcome, error) {
 // ErrNoTiming, or says what is wrong with the setting.
 func Prepare(f PictureFacts, a Abilities, s Setting) (Grid, Convert, error) {
 	o, err := Foresee(f, a, s)
+	if err == nil && s.Lines <= 0 {
+		err = fmt.Errorf("the picture is to be made to fit a frame of %d lines", s.Lines)
+	}
 	if err != nil {
 		return Grid{}, Convert{}, err
 	}

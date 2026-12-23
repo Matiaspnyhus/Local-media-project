@@ -62,8 +62,8 @@ func TestWhatAFilmsColoursAreTakenToBe(t *testing.T) {
 // converter. They are written out in full: what is right about them was
 // found by measuring, and the tests after this one measure it again.
 func TestTheStepsForEachKindOfFilm(t *testing.T) {
-	shipped := Abilities{X264: true, Basics: true, Tonemapx: true, Zscale: true, Tonemap: true, Bwdif: true}
-	distribution, old, bare := shipped, shipped, Abilities{X264: true, Basics: true}
+	shipped, bare := shippedFfmpeg, plainFfmpeg
+	distribution, old := shipped, shipped
 	distribution.Tonemapx, old.Bwdif = false, false
 	const (
 		whole = "bwdif=mode=send_frame:parity=auto:deint=interlaced,"

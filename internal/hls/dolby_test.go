@@ -223,7 +223,8 @@ func sayDolby(t *testing.T, path string, profile, base byte) {
 // dolbyFilm makes a film in Dolby Vision 5 out of a picture whose numbers
 // are taken for Dolby's: given as the arguments that read it into ffmpeg.
 // say is whether the file says what it is; the frames' notes always do.
-func dolbyFilm(t *testing.T, ffmpeg, path string, say bool, in []byte, picture ...string) {
+// sound is how many seconds of sound it has, or "".
+func dolbyFilm(t *testing.T, ffmpeg, path string, say bool, sound string, in []byte, picture ...string) {
 	t.Helper()
 	hevc := runFfmpeg(t, ffmpeg, in, append(picture, "-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast",
 		"-x265-params", "log-level=error:crf=4:keyint=60:bframes=0", "-f", "hevc", "-")...)
@@ -231,8 +232,11 @@ func dolbyFilm(t *testing.T, ffmpeg, path string, say bool, in []byte, picture .
 	if err := os.WriteFile(raw, withNotes(hevc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runFfmpeg(t, ffmpeg, nil, "-r", "24", "-f", "hevc", "-i", raw, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=7",
-		"-map", "0:v", "-map", "1:a", "-shortest", "-c:v", "copy", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k", "-y", path)
+	a := []string{"-r", "24", "-f", "hevc", "-i", raw}
+	if sound != "" {
+		a = append(a, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration="+sound, "-c:a", "aac", "-b:a", "96k")
+	}
+	runFfmpeg(t, ffmpeg, nil, append(a, "-c:v", "copy", "-tag:v", "hvc1", "-y", path)...)
 	if say {
 		sayDolby(t, path, 5, 0)
 	}
@@ -274,7 +278,7 @@ func TestDolbyVisionsOwnColoursAreShownAsNormalOnes(t *testing.T) {
 	frame := paint(w, h, 10, stored)
 	for _, says := range []bool{true, false} {
 		film := filepath.Join(t.TempDir(), fmt.Sprintf("dolby-%v.mp4", says))
-		dolbyFilm(t, ffmpeg, film, says, frame, "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", fmt.Sprintf("%dx%d", w, h), "-r", "24", "-i", "-", "-vf", "loop=loop=9:size=1:start=0,setparams=range=pc")
+		dolbyFilm(t, ffmpeg, film, says, "", frame, "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", fmt.Sprintf("%dx%d", w, h), "-r", "24", "-i", "-", "-vf", "loop=loop=9:size=1:start=0,setparams=range=pc")
 		facts, err := ProbePicture(context.Background(), ffprobe, film)
 		if err != nil || facts.DoVi != 5 || facts.DoViBase != 0 || facts.Colour().Light != DolbyVision {
 			t.Fatalf("the film, which says that it is Dolby Vision: %v, is taken for %+v (%v)", says, facts, err)

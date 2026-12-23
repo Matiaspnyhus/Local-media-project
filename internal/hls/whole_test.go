@@ -1,0 +1,140 @@
+package hls
+
+import (
+	"bytes"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// stepsOf returns the steps that a film's frames go through on the way to
+// the encoder.
+func stepsOf(t *testing.T, spec Spec) string {
+	t.Helper()
+	a := args(spec, 0, 8, 60)
+	return a[slices.Index(a, "-filter_complex")+1]
+}
+
+// toEncoder returns the frames that the encoder is given, bare and one after
+// the other.
+func toEncoder(t *testing.T, ffmpeg string, spec Spec) []byte {
+	t.Helper()
+	return runFfmpeg(t, ffmpeg, nil, "-copyts", "-i", spec.Path, "-filter_complex", stepsOf(t, spec), "-map", "[v]", "-fps_mode", "passthrough", "-f", "rawvideo", "-")
+}
+
+// Television takes fifty half-pictures a second and stores two in each
+// frame, the lines of one between the lines of the other. Converted, each
+// frame is the picture that the first of its two halves was taken from,
+// whichever half that is and wherever in the film it starts.
+func TestHalfPicturesBecomeWholeOnes(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	// Four seconds in which everything moves: as fifty pictures a second,
+	// which television makes its frames of, and every second one of those,
+	// which is what is to come out.
+	moving := func(from, to int) []string {
+		return []string{"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=50:duration=4,scroll=horizontal=0.0125,trim=start_frame=" +
+			fmt.Sprint(from) + ":end_frame=" + fmt.Sprint(to) + ",setpts=PTS-STARTPTS,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"}
+	}
+	dir := t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, name) }
+	const second = "select=not(mod(n\\,2)),setpts=N/25/TB,format=yuv420p"
+	runFfmpeg(t, ffmpeg, nil, append(moving(0, 200), "-vf", second, "-r", "25", "-c:v", "ffv1", in("moving.mkv"))...)
+
+	// Lower lines first, as camcorders do it, in H.264.
+	runFfmpeg(t, ffmpeg, nil, append(moving(0, 200), "-vf", "interlace=scan=bff:lowpass=0", "-c:v", "libx264", "-preset", "veryfast", "-x264-params", "bff=1:crf=12", "-pix_fmt", "yuv420p", in("lower.mkv"))...)
+	// A recording that begins with a film, whose frames are whole, and goes
+	// on with a match, upper lines first. All that a file can say about
+	// itself it says about its beginning.
+	mpeg2 := []string{"-c:v", "mpeg2video", "-g", "10", "-bf", "0", "-q:v", "2", "-pix_fmt", "yuv420p", "-f", "mpeg2video"}
+	film := runFfmpeg(t, ffmpeg, nil, append(append(moving(0, 100), "-vf", second, "-r", "25"), append(mpeg2, "-")...)...)
+	match := runFfmpeg(t, ffmpeg, nil, append(append(moving(100, 200), "-vf", "interlace=scan=tff:lowpass=0"), append(mpeg2, "-flags", "+ildct+ilme", "-")...)...)
+	runFfmpeg(t, ffmpeg, append(film, match...), "-f", "mpegvideo", "-framerate", "25", "-i", "-", "-c", "copy", "-bsf:v", "setts=ts=N/(25*TB)", in("evening.ts"))
+
+	able := abilitiesHere(t)
+	without := able
+	without.Bwdif = false
+	for _, c := range []struct {
+		name string
+		says string // what the film says of itself
+		from int    // the first frame made of two halves
+	}{{"lower.mkv", "b", 0}, {"evening.ts", "progressive", 50}} {
+		spec, facts := convertSpec(t, ffprobe, in(c.name))
+		spec.AudioTrack = -1
+		if !strings.HasPrefix(facts.FieldOrder, c.says) || !spec.Convert.Deinterlace {
+			t.Errorf("%s: the frames are said to be %q, and half-pictures are made whole: %v", c.name, facts.FieldOrder, spec.Convert.Deinterlace)
+		}
+		whole, frames := convertedOnce(t, ffmpeg, spec), toEncoder(t, ffmpeg, spec)
+		// Without the filter for it the film is converted all the same, and
+		// it is said beforehand what it will look like.
+		g, conv, err := Prepare(facts, without, at1080)
+		o, errToo := Foresee(facts, without, at1080)
+		if err != nil || errToo != nil || conv.Deinterlace || o.Combed != facts.Interlaced() {
+			t.Fatalf("%s, without the filter for it: %v, %v; made whole: %v, said to be combed: %v", c.name, err, errToo, conv.Deinterlace, o.Combed)
+		}
+		spec.Grid, spec.Convert = g, &conv
+		combed, untouched := convertedOnce(t, ffmpeg, spec), toEncoder(t, ffmpeg, spec)
+
+		at := []int{c.from + 3, c.from + 20, c.from + 31, 96}
+		good, bad := alike(t, ffmpeg, whole, in("moving.mkv"), at...), alike(t, ffmpeg, combed, in("moving.mkv"), at...)
+		t.Logf("%s: frames %v are %.1f dB like the film as it was, and %.1f where nothing is done about the half-pictures", c.name, at, good, bad)
+		for i := range at {
+			if good[i] < 26 {
+				t.Errorf("%s: frame %d still has something of a comb: %.1f dB like the film as it was", c.name, at[i], good[i])
+			}
+			if bad[i] > 23 {
+				t.Errorf("%s: frame %d is no worse with its half-pictures left as they are (%.1f dB), so this proves nothing", c.name, at[i], bad[i])
+			}
+		}
+		// One frame for each, and those that were whole already untouched.
+		const size = 320 * 180 * 3 / 2
+		if len(frames) != 100*size || len(untouched) != 100*size {
+			t.Fatalf("%s: a film of 100 frames came out with %d, and with %d where nothing is done about the half-pictures", c.name, len(frames)/size, len(untouched)/size)
+		}
+		for n := range 100 {
+			if same := bytes.Equal(frames[n*size:][:size], untouched[n*size:][:size]); same != (n < c.from) {
+				t.Errorf("%s: frame %d comes out of the step as it went in: %v; half-pictures begin at frame %d", c.name, n, same, c.from)
+				break
+			}
+		}
+	}
+}
+
+// A film whose frames are whole and whose colours are the usual ones goes
+// through the steps meant for other films as if they were not there: what
+// comes out is the same to the last byte as if it had only been made
+// smaller.
+func TestAnOrdinaryFilmIsOnlyMadeSmaller(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	src := convertFilm(t, ffmpeg, "film24")
+	spec, facts := convertSpec(t, ffprobe, src)
+	spec.Convert.W, spec.Convert.H = 240, 134
+	if c := spec.Convert; c.Deinterlace != abilitiesHere(t).Bwdif || c.Colour != (Colour{}) || c.Tone != NoTone {
+		t.Errorf("%+v is converted as %+v, way %d, half-pictures made whole: %v", facts, c.Colour, c.Tone, c.Deinterlace)
+	}
+	for _, from := range []int{0, 2} {
+		a := args(spec, from, 8, 60)
+		got := runFfmpeg(t, ffmpeg, nil, a...)
+		for i := range a {
+			steps, is := strings.CutPrefix(a[i], "[0:v:0]")
+			if !is {
+				continue
+			}
+			var plain []string
+			for _, step := range strings.Split(strings.TrimSuffix(steps, "[v]"), ",") {
+				switch what, _, _ := strings.Cut(step, "="); what {
+				case "fps", "trim", "scale", "setsar", "format":
+					plain = append(plain, step)
+				}
+			}
+			a[i] = "[0:v:0]" + strings.Join(plain, ",") + "[v]"
+			if want := "[0:v:0]fps=24000/1001:start_time=0.000,scale=240:134:flags=bicubic,setsar=1,format=yuv420p[v]"; from == 0 && a[i] != want {
+				t.Fatalf("only made smaller, the film goes through %s, want %s", a[i], want)
+			}
+		}
+		if want := runFfmpeg(t, ffmpeg, nil, a...); len(got) < 10000 || !bytes.Equal(got, want) {
+			t.Errorf("begun at chunk %d: %d bytes, and %d if it is only made smaller, which are not the same", from, len(got), len(want))
+		}
+	}
+}
