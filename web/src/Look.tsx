@@ -55,6 +55,13 @@ function toneOf(title: string): number {
   return n % TONES
 }
 
+// A long title is set smaller, and so is a long word: it must fit on one line.
+function fitOf(title: string): string {
+  const word = Math.max(...title.split(/[\s-]+/).map((w) => w.length))
+  if (title.length > 44 || word > 12) return ' longest'
+  return title.length > 20 || word > 8 ? ' longer' : ''
+}
+
 const failed = new Set<string>() // pictures that did not load, so they are not asked for again
 
 // Art is a poster, or, for a film that has none, a cover of the app's own:
@@ -62,7 +69,6 @@ const failed = new Set<string>() // pictures that did not load, so they are not 
 export function Art({ of, size, children }: { of: Picture; size: 'tile' | 'mini' | 'large'; children?: ReactNode }) {
   const [broken, setBroken] = useState(failed.has(of.id))
   useEffect(() => setBroken(failed.has(of.id)), [of.id])
-  const n = of.title.length
   return (
     <span className={`art art-${size}`}>
       {of.has && !broken ? (
@@ -76,7 +82,7 @@ export function Art({ of, size, children }: { of: Picture; size: 'tile' | 'mini'
           }}
         />
       ) : of.has === undefined ? null : (
-        <span className={`cover tone-${toneOf(of.title)}${n > 44 ? ' longest' : n > 20 ? ' longer' : ''}`} aria-hidden="true">
+        <span className={`cover tone-${toneOf(of.title)}${fitOf(of.title)}`} aria-hidden="true">
           {size !== 'mini' && (
             <>
               <span className="cover-title">{of.title}</span>
@@ -92,9 +98,14 @@ export function Art({ of, size, children }: { of: Picture; size: 'tile' | 'mini'
 
 // Light is what a poster throws on the wall beside it.
 export function Light({ of }: { of: Picture }) {
+  const [broken, setBroken] = useState(failed.has(of.id))
   return (
     <span className="light" aria-hidden="true">
-      {of.has && !failed.has(of.id) ? <img src={`/api/items/${of.id}/poster`} alt="" /> : of.has === false ? <span className={`tone-${toneOf(of.title)}`} /> : null}
+      {of.has && !broken ? (
+        <img src={`/api/items/${of.id}/poster`} alt="" onError={() => setBroken(true)} />
+      ) : of.has === undefined ? null : (
+        <span className={`tone-${toneOf(of.title)}`} />
+      )}
     </span>
   )
 }

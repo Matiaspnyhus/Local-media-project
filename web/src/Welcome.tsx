@@ -8,8 +8,8 @@ export function CannotReach({ message, onRetry }: { message: string; onRetry: ()
       <div className="welcome">
         <Mark className="big out" />
         <h1>Local Media is not answering</h1>
-        <p>Is the PC switched on and awake, and is this device on the same Wi-Fi?</p>
-        <p className="dim" role="alert">{message}</p>
+        <p role="alert">{message}</p>
+        <p className="dim">Check too that this device is on the same Wi-Fi as the PC.</p>
         <button className="primary wide" onClick={onRetry}>Try again</button>
       </div>
     </Scene>
@@ -150,7 +150,7 @@ export function Login({ onDone }: { onDone: () => void }) {
       <form className="welcome" onSubmit={submit}>
         <Mark className="big" />
         <h1>Sign in to Local Media</h1>
-        <p className="dim">Your own films and shows, from the PC at home.</p>
+        <p className="dim">Your own films, from the PC at home.</p>
         <label htmlFor="name">User name</label>
         <input id="name" type="text" autoComplete="username" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} required {...wrong} />
         <label htmlFor="password">Password</label>

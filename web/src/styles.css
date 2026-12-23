@@ -111,7 +111,7 @@ select {
 .art-mini { width: 4rem; }
 
 /* A film without a poster: its title on a dim screen, seen from the sofa. */
-.cover { padding: 12% 10% 0; font-size: 1.6rem; color: var(--text); text-align: left; }
+.cover { padding: 12% 10% 0; font-size: 1.55rem; color: var(--text); text-align: left; }
 .cover::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; padding-top: 46%;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 46'%3E%3Cpath fill='%230f0d0b' d='M0 34c3-2 6-3 10-3h17c1-5 4-8 8-9.5a9 9 0 1 1 11 0c4 1.5 6 4.5 7.5 9.5h2c1-4 3-6.5 6.5-7.8a7.6 7.6 0 1 1 9.5 0C75 24.5 77 27 78 31h12c4 0 7 1 10 3v12H0z'/%3E%3C/svg%3E") no-repeat bottom / 100% auto;
@@ -161,9 +161,9 @@ html.tv .progress { height: 8px; }
 .skip:focus { top: .5rem; }
 .top { display: flex; align-items: center; gap: 1rem; padding: 1.4rem 0 2rem; }
 .top h1 { display: flex; align-items: center; gap: .65rem; font-size: 1.3rem; white-space: nowrap; }
-.top nav { display: flex; margin-right: -.8rem; }
+.top nav { display: flex; margin-left: auto; margin-right: -.8rem; }
 .top nav button { white-space: nowrap; }
-.search { position: relative; flex: 1 1 14rem; max-width: 27rem; margin: 0 auto 0 1.5rem; }
+.search { position: relative; flex: 1 1 14rem; max-width: 27rem; margin-left: 1.5rem; }
 .search .sign { position: absolute; left: .95rem; top: 50%; margin-top: -.5rem; color: var(--dim); pointer-events: none; }
 .search input[type=text] { padding-left: 2.6rem; min-height: 2.75rem; }
 .library section { margin-bottom: 2.75rem; }
@@ -266,7 +266,7 @@ footer p + p { margin-top: .35rem; }
 .episode-name { flex: 1; min-width: 0; overflow-wrap: break-word; }
 .episode .facts { flex: none; justify-content: flex-end; }
 .episode-length { min-width: 5.2rem; text-align: right; font-variant-numeric: tabular-nums; }
-.episode-length::before { content: none !important; }
+@media (min-width: 720px) { .episode .facts > .episode-length::before { content: none; } }
 .episode.seen .episode-name { color: var(--dim); }
 .episode.next .episode-name { font-weight: 600; }
 .episode.next .episode-number { color: var(--screen); }
@@ -286,7 +286,7 @@ video::cue { font-size: 1.1em; color: #fff; }
 .screen-dark::before { content: ""; padding-top: 56.25%; }
 .screen-dark p { animation: arrive .3s .4s both; }
 .under { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 1.25rem; margin-top: 1.25rem; }
-.pick { flex: 0 1 22rem; min-width: 0; margin: 0; }
+.pick { flex: 0 1 auto; width: min(22rem, 34%); min-width: 0; margin: 0; }
 .pick > span { display: block; margin-bottom: .35rem; }
 .elsewhere { display: contents; }
 .watch video ~ .under .elsewhere > button { margin-left: auto; min-height: 3rem; }
@@ -316,10 +316,13 @@ textarea.link:focus { color: var(--text); }
 
 .cannot { display: flex; align-items: flex-start; gap: 3rem; padding: 3.25rem; background: var(--raise); }
 .cannot .art-large { width: 15rem; }
-.cannot-body { flex: 1; min-width: 0; }
+.cannot-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cannot-body > [role=alert] { display: contents; } /* so that the ways out can stand between the verdict and the reasons */
+.cannot-body > .under { order: 1; }
+.cannot-why { order: 2; }
 .cannot h2 { font-size: 2.1rem; line-height: 1.15; margin-bottom: .7rem; }
 .cannot .under { gap: 0 .75rem; margin-top: 1.75rem; }
-.cannot-why { margin-top: 1.4rem; padding-top: 1.25rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .92rem; }
+.cannot-why { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .92rem; }
 .cannot-why ul { margin: .5rem 0; padding-left: 1.15rem; }
 .cannot .elsewhere-offer { background: var(--room); }
 
@@ -425,6 +428,11 @@ textarea.link:focus { color: var(--text); }
   .strips.beside { grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1.25rem 2rem; }
 }
 
+@media (min-width: 720px) and (max-width: 959px) {
+  .top { flex-wrap: wrap; }
+  .search { order: 3; flex: 1 0 100%; max-width: none; margin: 0; }
+}
+
 /* --- a phone ------------------------------------------------------------- */
 @media (max-width: 719px) {
   .top { flex-wrap: wrap; gap: .5rem; padding: .5rem 0 1.4rem; }
@@ -465,12 +473,12 @@ textarea.link:focus { color: var(--text); }
   .show-head .art-large { width: 7.5rem; }
   .show-head > div { display: contents; }
   .show-head h1 { flex: 1; min-width: 0; font-size: 2rem; }
-  .show-head > div > p, .show-head > div > .primary { flex: 0 0 100%; margin: 0; }
+  .show-head > div > p, .show-head > div > .primary { flex: 0 0 100%; margin-top: 0; }
+  .show-head > div > .facts { flex-basis: calc(100% + 1.1em); }
   .episode { flex-wrap: wrap; gap: 0 .75rem; padding: .7rem 0; }
   .episode-name { flex: 1 0 calc(100% - 2rem); }
-  .episode .facts { padding-left: 2rem; }
+  .episode .facts { margin-left: calc(2rem - 1.1em); }
   .episode-length { min-width: 0; }
-  .episode .facts > * + .episode-length::before { content: "·" !important; }
   .episode .progress { left: 2rem; right: 0; }
   .season { margin-bottom: 2.5rem; }
 
@@ -480,15 +488,15 @@ textarea.link:focus { color: var(--text); }
   .watch-head .facts { margin-left: auto; order: -1; }
   .watch-head .quiet { order: -2; }
   video, .screen-dark { width: calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); }
-  .pick { flex: 0 0 100%; margin-bottom: 1rem; }
+  .pick { flex: 0 0 100%; width: auto; margin-bottom: 1rem; }
   .watch video ~ .under .elsewhere > button, .cannot .under button { flex: 1 0 100%; margin: 0 0 .75rem; min-height: 3.1rem; }
   .elsewhere-offer { padding: 1.1rem; }
   .elsewhere-offer .button { width: 100%; min-height: 3.1rem; }
   .elsewhere-offer .credit h2 { padding: 0; }
   .elsewhere-offer label { margin-top: 0; }
-  .cannot { flex-wrap: wrap; gap: 1.25rem; padding: 1.25rem; }
-  .cannot .art-large { width: 6.5rem; }
-  .cannot-body { flex: 1 0 100%; }
+  .cannot { display: block; padding: 1.25rem; }
+  .cannot .art-large { width: 6.5rem; margin-bottom: 1.25rem; }
+  .cannot h2 { font-size: 1.6rem; }
 
   .sheet-head { padding: .75rem 0; }
   .sheet-head h2 { font-size: 1.6rem; }
@@ -510,5 +518,5 @@ textarea.link:focus { color: var(--text); }
   .stage { max-width: none; }
   .watch-head { padding: .2rem 0; }
   .watch-head h1 { font-size: 1.1rem; }
-  video { max-height: 100vh; width: auto; margin: 0 auto; max-width: 100%; height: calc(100vh - env(safe-area-inset-bottom)); }
+  video { width: 100%; margin: 0; height: calc(100vh - 3.4rem - env(safe-area-inset-bottom)); }
 }
