@@ -263,7 +263,7 @@ func (s *Server) handleClientEvent(w http.ResponseWriter, r *http.Request) {
 		s.db.QueryRow(`SELECT f.rel_path FROM versions v JOIN files f ON f.version_id=v.id WHERE v.item_id=? LIMIT 1`, in.ItemID).Scan(&ev.File)
 	}
 	s.events.add(ev)
-	s.log.Printf("client event %s: %s", ev.Kind, ev.Detail)
+	s.log.Printf("client event %s: %s", oneLine(ev.Kind), oneLine(ev.Detail))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
