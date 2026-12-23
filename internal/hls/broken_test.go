@@ -71,6 +71,9 @@ func TestAChunkThatBrokeOffIsNotHandedOver(t *testing.T) {
 			films[name+", though it calls that a success"] = film{sent, 0, 2}
 		}
 	}
+	// Something on the PC may end it before it has sent anything of the chunk.
+	films["before its first piece, killed"] = film{nil, killed, 2}
+	films["before its first piece, asked to end"] = film{end, asked, 2}
 	// Asked to end, ffmpeg ends what it is writing properly, wherever that
 	// is. And at the end of a damaged film it says that something was wrong,
 	// though it has sent all there is.

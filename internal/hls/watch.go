@@ -155,7 +155,9 @@ func (w *watcher) memory(now int64) {
 //     is at work meanwhile, and so it is while it goes through a stretch in
 //     which the picture stands still. As long as it reads on in the film, or
 //     says that it has made another picture, it gets on; and if all that can
-//     be seen is that it keeps the processor busy, it is given twice as long.
+//     be seen is that it keeps the processor busy, it is given half as long
+//     again. It is not started once more after that: it would be busy for
+//     nothing again, and the player would give up before its viewer is told.
 //   - When it is held back here because it is far enough ahead (see hold),
 //     it is not its fault that nothing comes.
 func (w *watcher) silence() {
@@ -163,15 +165,20 @@ func (w *watcher) silence() {
 	if !r.going() || !m.awaited(s, r) {
 		return
 	}
-	most := m.Silence
-	if r.second {
-		most /= 2
+	most, busy := m.Silence, m.Silence*3/2
+	if r.second && r.next == r.first {
+		most /= 2 // (once it has made something, it is like any other)
+		busy = most
 	}
 	switch {
+	case w.at.Sub(w.alive) >= most && !r.waits.Load():
+		// It is not the converter that keeps everybody waiting, and another
+		// one would not help.
+		r.why, r.vain = s.spec.notTaken(most), true
 	case w.at.Sub(w.alive) >= most:
 		r.why = s.spec.nothingCame(most, r.second)
-	case w.at.Sub(w.got) >= 2*most:
-		r.why = s.spec.nothingCameOfIt(2*most, r.second)
+	case w.at.Sub(w.got) >= busy:
+		r.why, r.vain = s.spec.nothingCameOfIt(busy, r.second), true
 	default:
 		return
 	}

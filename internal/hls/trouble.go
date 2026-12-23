@@ -26,6 +26,10 @@ func (t *Trouble) Unwrap() error { return t.Err }
 // chunk: it died, or was ended by something else on the PC.
 var errBrokeOff = errors.New("what the converter sent broke off in the middle of a chunk")
 
+// errEnded means that something else on the PC ended the converter before
+// anything of a chunk had come.
+var errEnded = errors.New("something else on the PC ended it")
+
 // errUnread means that the converter could not read on in the film.
 var errUnread = errors.New("the film could not be read any further")
 
@@ -136,6 +140,23 @@ func (spec Spec) nothingCameOfIt(silence time.Duration, again bool) *Trouble {
 	}
 }
 
+// notTaken is the Trouble when the converter has sent something, and the
+// disk it is to be put on does not take it.
+func (spec Spec) notTaken(silence time.Duration) *Trouble {
+	return &Trouble{
+		Say: "The PC cannot go on with " + spec.title() + ": its own disk does not take what it prepared. That disk may be very busy or failing. Restart the PC, then press play again.",
+		Err: fmt.Errorf("the disk for what the converter of %s sent did not answer for %v", filepath.Base(spec.Path), silence),
+	}
+}
+
+// ended is the Trouble when something else on the PC has ended the converter.
+func (spec Spec) ended(how string) *Trouble {
+	return &Trouble{
+		Say: "Something on the PC stopped the converter while it was preparing " + spec.title() + ". That may have been a virus scanner, or the PC may be short of memory. Close what you do not need there, then press play again.",
+		Err: fmt.Errorf("the converter stopped: %w: %s", errEnded, how),
+	}
+}
+
 // converter is what the log calls the converter of this film.
 func (spec Spec) converter(again bool) string {
 	name := "the converter of " + filepath.Base(spec.Path)
@@ -172,16 +193,18 @@ func (spec Spec) lost() *Trouble {
 	}
 }
 
-// inMemory is how ffmpeg names a part of itself that has something to say:
-// by where it is in memory, which differs from run to run.
-var inMemory = regexp.MustCompile(`0x[0-9a-f]+`)
+// passing is what differs from one time to the next in what is the same
+// trouble: where in memory the part of ffmpeg is that has something to say
+// ("[h264 @ 0x55d0a1b2c3d4]", on Windows without the 0x), and which chunk it
+// was about.
+var passing = regexp.MustCompile(` @ (0x)?[0-9a-fA-F]+|\bchunk \d+`)
 
 // news has the log told of an error, if it is a trouble. The caller holds
 // the lock.
 func (s *session) news(err error) {
 	var t *Trouble
 	if errors.As(err, &t) {
-		s.note(inMemory.ReplaceAllString(t.Error(), ""), t.Error())
+		s.note(passing.ReplaceAllString(t.Error(), ""), t.Error())
 	}
 }
 

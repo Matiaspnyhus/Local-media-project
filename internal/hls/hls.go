@@ -281,6 +281,9 @@ type run struct {
 	// place is the one more try there is, which second says.
 	silent, second bool
 	told           time.Time
+	// vain says that there is no use in one more try: it was hard at work all
+	// the time, or the disk the chunks are put on does not take them.
+	vain bool
 	// leftOver says that it was not over when it should have been (see
 	// over), and is to clear up after itself when it is. stays has the log
 	// say so once. vacant says that its ffmpeg is no longer there.
@@ -338,10 +341,16 @@ func (m *Manager) over(r *run) bool {
 	if !r.alive() {
 		return true
 	}
+	m.staying(r)
+	return false
+}
+
+// staying has the log say, once for each run, that not even the system can
+// end it.
+func (m *Manager) staying(r *run) {
 	r.stays.Do(func() {
 		m.Log("a converter that was told to end is still there: it may be waiting for a disk that does not answer")
 	})
-	return false
 }
 
 // complete reports whether ffmpeg has sent all it was going to, once all it
@@ -805,6 +814,23 @@ func (m *Manager) leads(s *session, n int) int {
 	return n
 }
 
+// upTo returns the chunk after the last of those a run has made, or will
+// make for whoever is waiting: what is asked for within reach of that is
+// waited for with it too. So several chunks in a row that are asked for at
+// once are made by one run, whichever of them arrives here first.
+func (m *Manager) upTo(s *session, r *run) int {
+	n := r.next
+	for more := true; more; {
+		more = false
+		for b := range s.asks {
+			if b.n >= n && b.n < n+m.reach(s) && b.live() {
+				n, more = b.n+1, true
+			}
+		}
+	}
+	return n
+}
+
 // next says what has to happen before a request can be answered that nothing
 // on the disk answers: at is the chunk ffmpeg is to be started at for it, or
 // -1 if what is running will do and it only has to wait. The caller holds
@@ -821,7 +847,7 @@ func (m *Manager) next(s *session, a *ask) (at int, err error) {
 		// chunk somebody waits for will, and only if nobody waits for any
 		// is one started for the header alone.
 		at = m.opening(s)
-	case going && a.n >= r.low && from < r.next+m.reach(s) && (r.until == 0 || from < r.until):
+	case going && a.n >= r.low && from < m.upTo(s, r)+m.reach(s) && (r.until == 0 || from < r.until):
 		return -1, nil // it is being made, or soon will be
 	case r != nil && !going && r.ended && a.n >= r.next && from < r.next+m.reach(s):
 		// The run finished and this chunk never appeared: the film is
@@ -851,10 +877,10 @@ func (m *Manager) next(s *session, a *ask) (at int, err error) {
 		return at, nil // stopped for a jump that was then given up
 	case r != a.run:
 		return 0, ErrSuperseded
-	case !a.again && (r.swept || r.why != nil && (errors.Is(r.why, errBrokeOff) || errors.Is(r.why, errUnread) || s.kept != nil && r.why.wantsRoom())):
-		// It had begun to send the chunk and died, or the chunk was gone as
-		// soon as it was made: not the film's fault, most likely, but
-		// something on the PC. Or the disk with the film failed, which may have
+	case !a.again && (r.swept || r.why != nil && (errors.Is(r.why, errBrokeOff) || errors.Is(r.why, errEnded) || errors.Is(r.why, errUnread) || s.kept != nil && r.why.wantsRoom())):
+		// It had begun to send the chunk and died, or something ended it before
+		// that, or the chunk was gone as soon as it was made: not the film's
+		// fault, most likely, but something on the PC. Or the disk with the film failed, which may have
 		// been for a moment. Or there was no room for the chunk, and there will
 		// be some when those the viewer had before are gone (see halt). Try once
 		// more before anybody is told.
@@ -875,8 +901,9 @@ func (r *run) covers(m *Manager, s *session, n int) bool {
 }
 
 // lastTry reports whether the run was the one more try after a silent one,
-// and came to nothing itself. Whoever waits is to be told then, for a while.
-func (r *run) lastTry() bool { return r.silent && r.second && r.next == r.first }
+// and came to nothing itself, or was one after which there is none. Whoever
+// waits is to be told then, for a while.
+func (r *run) lastTry() bool { return r.silent && (r.vain || r.second && r.next == r.first) }
 
 // args builds the ffmpeg command line for one run.
 //
@@ -1063,6 +1090,9 @@ func (m *Manager) pump(s *session, r *run) {
 	}
 	r.close()
 	state := r.left()
+	if state == nil {
+		m.staying(r)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if r.unread.Load() && (err == nil || errors.Is(err, errBrokeOff)) {
@@ -1083,7 +1113,11 @@ func (m *Manager) pump(s *session, r *run) {
 				how = state.String()
 			}
 		}
-		r.why = s.spec.trouble(err, how, s.spec.said(r.stderr))
+		if err == nil && state != nil && (state.ExitCode() == 255 || state.ExitCode() < 0) {
+			r.why = s.spec.ended(how) // asked to end, or killed
+		} else {
+			r.why = s.spec.trouble(err, how, s.spec.said(r.stderr))
+		}
 		s.news(r.why)
 	}
 	m.flush(s)
@@ -1419,9 +1453,9 @@ func (m *Manager) hold(s *session, r *run, seg int) error {
 // asked for the header only, or have given up the jump it was started for),
 // makes no more than its first two chunks. The caller holds the lock.
 func (m *Manager) early(s *session, r *run, seg int) bool {
-	at := r.last
+	at, upTo := r.last, m.upTo(s, r)
 	for a := range s.asks {
-		if a.n > at && a.n < r.next+m.reach(s) && a.live() {
+		if a.n > at && a.n < upTo && a.live() {
 			at = a.n
 		}
 	}

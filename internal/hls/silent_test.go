@@ -84,6 +84,19 @@ func asking(t *testing.T, m *Manager, token string, n int) (got <-chan answer, g
 	return done, giveUp
 }
 
+// told waits for the answer to a request, and fails the test if there is
+// none for as long as any test would wait. what says who asked.
+func told(t *testing.T, got <-chan answer, what string) answer {
+	t.Helper()
+	select {
+	case a := <-got:
+		return a
+	case <-time.After(90 * time.Second):
+		t.Fatalf("%s: no answer", what)
+		return answer{}
+	}
+}
+
 // waiting fails the test if a request has been answered already, or if the
 // converter it waits for is about to be ended or has been: nothing was to
 // happen yet. starts is how often one has been started so far.
@@ -198,16 +211,18 @@ func TestAViewerIsToldWhenNothingCame(t *testing.T) {
 		waiting(t, m, token, 2, got, "after 44 seconds, 14 of them for the second converter")
 	}
 	pass(t, m, clock, 2*time.Second)
-	isTold(<-header, "who waited for the header")
-	isTold(<-chunk, "who waited for a chunk")
-	isTold(<-next, "who waited for the chunk after it")
+	isTold(told(t, header, "the header"), "who waited for the header")
+	isTold(told(t, chunk, "a chunk"), "who waited for a chunk")
+	isTold(told(t, next, "the chunk after it"), "who waited for the chunk after it")
 	if !eventually(func() bool { return m.Running() == 0 }) {
 		t.Error("something is still running")
 	}
 	again := func() {
 		for _, later := range []time.Duration{0, 1, 2, 4, 8, 8, 8} { // as hls.js asks again after an error
 			pass(t, m, clock, later*time.Second)
-			_, err := m.Segment(patient(t), token, 5)
+			ctx, giveUp := context.WithTimeout(context.Background(), 20*time.Second) // it is told at once
+			_, err := m.Segment(ctx, token, 5)
+			giveUp()
 			isTold(answer{nil, err}, "who asked again")
 		}
 	}
@@ -227,7 +242,7 @@ func TestAViewerIsToldWhenNothingCame(t *testing.T) {
 	tried(4, "back where nothing came, after having been elsewhere")
 	silent(5)
 	pass(t, m, clock, 16*time.Second)
-	isTold(<-got, "who tried there once more")
+	isTold(told(t, got, "one more try"), "who tried there once more")
 	giveUp()
 	again()
 	tried(5, "after another half a minute of asking again")
@@ -237,6 +252,125 @@ func TestAViewerIsToldWhenNothingCame(t *testing.T) {
 		t.Errorf("after 40 seconds it is not tried again: %d starts", startsOf(m, token))
 	}
 	giveUp()
+}
+
+// The one more try is given half the time, because a disk that was only
+// asleep is awake by then. Once it has made something it is like any other:
+// that disk may fall asleep again.
+func TestASecondTryThatGoesWellIsLikeAnyOther(t *testing.T) {
+	spec := standInSpec(t)
+	var started takes
+	m, _ := stage(t, func(a *actor) {
+		switch started.next("") {
+		case 1: // nothing
+		case 2:
+			a.send(chunksFrom(spec, 0)[:3]...) // the header and two chunks
+		default:
+			a.send(chunksFrom(spec, a.from(spec))...)
+		}
+	})
+	clock := byHand(m)
+	token := m.Open(spec)
+	got, _ := asking(t, m, token, 0)
+	pass(t, m, clock, 31*time.Second)
+	if a := told(t, got, "the first chunk"); a.err != nil {
+		t.Fatal(a.err)
+	}
+	if _, err := m.Segment(patient(t), token, 1); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = asking(t, m, token, 2)
+	pass(t, m, clock, 28*time.Second)
+	waiting(t, m, token, 2, got, "28 seconds after the second one fell silent")
+	pass(t, m, clock, 3*time.Second)
+	if a := told(t, got, "the chunk it was silent about"); a.err != nil || startsOf(m, token) != 3 {
+		t.Errorf("the chunk it was silent about: %v, with %d starts, want 3", a.err, startsOf(m, token))
+	}
+}
+
+// It is not the converter that keeps the viewer waiting, but the PC's own
+// disk, which does not take what came. They are told to look after that one,
+// and not after the disk the film is on.
+func TestAViewerIsToldWhichDiskItIs(t *testing.T) {
+	spec := standInSpec(t)
+	m, logged := stage(t, func(a *actor) { a.send(chunksFrom(spec, a.from(spec))...) })
+	m.grace = shortGrace
+	clock := byHand(m)
+	stuck, answers := make(chan struct{}, 9), make(chan struct{})
+	defer close(answers)
+	m.inChunk = func(r *run, n int) {
+		if n == 2 {
+			stuck <- struct{}{}
+			<-answers
+		}
+	}
+	token := m.Open(spec)
+	got, _ := asking(t, m, token, 2)
+	<-stuck
+	pass(t, m, clock, 28*time.Second)
+	waiting(t, m, token, 1, got, "after 28 seconds")
+	pass(t, m, clock, 4*time.Second)
+	var why *Trouble
+	if a := told(t, got, "the chunk that is not taken"); !errors.As(a.err, &why) || !strings.Contains(why.Say, "its own disk") || !strings.Contains(why.Say, `"film"`) {
+		t.Errorf("who waited is told %v (%+v)", a.err, why)
+	}
+	if n := startsOf(m, token); n != 1 {
+		t.Errorf("the converter was started %d times, want once", n)
+	}
+	if text := logged(); strings.Count(text, "did not answer for 30s") != 1 {
+		t.Errorf("logged: %q", text)
+	}
+}
+
+// Not even the system can end a converter that waits for a disk that does
+// not answer. The log says that it is left behind. (Here it is given no time
+// at all to go.)
+func TestTheLogSaysThatAConverterCannotBeEnded(t *testing.T) {
+	spec := standInSpec(t)
+	m, logged := stage(t, func(a *actor) {
+		a.send(standInHeader(), standInFragment(0))
+		a.do(toShut)
+	})
+	m.grace = grace{parting: 1, farewell: 1, all: usualGrace.all}
+	left := func() bool { return strings.Contains(logged(), "is still there") }
+	for i := 0; i < 20 && !left(); i++ {
+		token := m.Open(spec)
+		m.Segment(patient(t), token, 1)
+		m.Stop(token)
+	}
+	if !left() {
+		t.Errorf("the log does not say that a converter could not be ended: %q", logged())
+	}
+}
+
+// The same trouble again and again is one line in the log, though ffmpeg
+// names its parts by where they are in memory, which differs each time, and
+// though it was another chunk.
+func TestTheSameTroubleIsLoggedOnce(t *testing.T) {
+	spec := Spec{Path: "film.mkv"}
+	for where, said := range map[string][]string{
+		"on Linux and the Mac": {"[h264 @ 0x55d0a1b2c3d4] no frame!", "[h264 @ 0x7f12a1b2c3d4] no frame!"},
+		"on Windows":           {"[h264 @ 000001f2a3b4c5d6] no frame!", "[h264 @ 0000020b7c41e3c0] no frame!"},
+	} {
+		s := &session{}
+		for _, text := range append(said, said...) {
+			s.news(spec.trouble(nil, "exit status 1", text))
+		}
+		if len(s.notes) != 1 {
+			t.Errorf("%s: %q", where, s.notes)
+		}
+		s.news(spec.trouble(nil, "exit status 1", "[h264 @ 0x55d0a1b2c3d4] something else"))
+		if len(s.notes) != 2 {
+			t.Errorf("%s, and something else: %q", where, s.notes)
+		}
+	}
+	s := &session{}
+	for _, chunk := range []string{"chunk 7", "chunk 12"} {
+		s.news(spec.trouble(unwritten(chunk, errors.New("no space left on device")), "", ""))
+	}
+	if len(s.notes) != 1 {
+		t.Errorf("two chunks for which there is no room: %q", s.notes)
+	}
 }
 
 // What is not silence: a converter that says how far it is, or keeps the
@@ -295,20 +429,29 @@ func TestWhatIsNotTakenForSilence(t *testing.T) {
 				return err == nil && now.processor >= before.processor+200*time.Millisecond
 			})
 		}
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 3; i++ {
 			if !seen() {
 				t.Fatal("the stand-in does not get to work")
 			}
 			pass(t, m, clock, 14*time.Second)
 		}
-		waiting(t, m, token, 1, got, "after 56 seconds of work")
-		// A minute's work with nothing to show for it is enough, though.
+		waiting(t, m, token, 1, got, "after 42 seconds of work")
+		// Three quarters of a minute's work with nothing to show for it is
+		// enough, though. It is not tried once more: the player gives up after
+		// fifty seconds, and its viewer is to be told why.
 		seen()
 		clock.goOn(4 * time.Second)
-		if !eventually(func() bool { return startsOf(m, token) == 2 }) {
-			t.Error("a converter that is at work for ever and sends nothing is let be")
+		for _, who := range []string{"who waited", "who asked again"} {
+			var why *Trouble
+			if a := told(t, got, who); !errors.As(a.err, &why) || !strings.Contains(why.Say, "nothing has come of it") {
+				t.Errorf("%s for a converter that is at work for ever: %v", who, a.err)
+			}
+			got, _ = asking(t, m, token, 1)
 		}
-		if text := logged(); !strings.Contains(text, "was at work for 1m0s") {
+		if n := startsOf(m, token); n != 1 {
+			t.Errorf("the converter was started %d times, want once", n)
+		}
+		if text := logged(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "was at work for 45s") {
 			t.Errorf("logged: %q", text)
 		}
 	})
@@ -501,13 +644,18 @@ func TestNobodyWaitsForADiskThatDoesNotAnswer(t *testing.T) {
 	token := m.Open(spec)
 	for _, n := range []int{0, 5} { // the start of the film, and a jump away from where the disk is stuck
 		began := time.Now()
-		if _, err := m.Segment(patient(t), token, n); err != nil {
-			t.Fatalf("chunk %d: %v", n, err)
+		got, _ := asking(t, m, token, n)
+		if a := told(t, got, "a chunk that can be written"); a.err != nil {
+			t.Fatalf("chunk %d: %v", n, a.err)
 		}
 		if took := time.Since(began); took > 10*time.Second {
 			t.Errorf("chunk %d came after %v", n, took)
 		}
-		<-stuck
+		select {
+		case <-stuck:
+		case <-time.After(90 * time.Second):
+			t.Fatalf("the chunk after %d is not begun", n)
+		}
 	}
 	began := time.Now()
 	m.Close()
