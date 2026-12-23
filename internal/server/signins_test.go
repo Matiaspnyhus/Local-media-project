@@ -80,6 +80,25 @@ func TestASignInLastsFromItsLastUse(t *testing.T) {
 	}
 }
 
+// A TV that signed in long ago and is used every evening is as good as one
+// that signed in today, for everything that asks. One of those is the
+// updater, which must not restart the program while a film is on.
+func TestASignInMadeLongAgoIsAsGoodAsANewOne(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	telly := e.signIn(tv)
+	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=?`, time.Now().Add(-1000*aDay).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	var p playOut
+	decode(t, e.do("POST", "/api/items/"+e.firstItem(telly, "clip")+"/play", remote, telly, nil), &p)
+	e.want("the film's link", 200, e.do("GET", p.URL, remote, nil, nil))
+	e.wantWatching("a film was opened on a TV that signed in 1000 days ago", "owner on a TV")
+	if v := e.deviceOf(telly); !v.Watching || time.Now().Unix()-v.LastUsedAt > 60 {
+		t.Errorf("the TV in the list of devices: %+v, want one that is watching, last used just now", v)
+	}
+}
+
 func TestAUseIsWrittenDownOnceAnHourAtMost(t *testing.T) {
 	e := newEnv(t)
 	c := e.setup()
