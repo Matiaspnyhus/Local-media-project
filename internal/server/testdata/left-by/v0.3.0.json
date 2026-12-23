@@ -1,0 +1,401 @@
+{
+ "answers": {
+  "GET /api/connect": {
+   "urls": [
+    "text"
+   ]
+  },
+  "GET /api/diagnostics": {
+   "converter": "yes/no",
+   "device": {
+    "audio": {
+     "aac": "yes/no",
+     "ac3": "yes/no",
+     "eac3": "yes/no",
+     "mp3": "yes/no"
+    },
+    "containers": {
+     "matroska": "yes/no",
+     "mov": "yes/no",
+     "mp4": "yes/no",
+     "webm": "yes/no"
+    },
+    "hls": "yes/no",
+    "video": {
+     "h264": "yes/no",
+     "hevc": "yes/no",
+     "hevc10": "yes/no"
+    }
+   },
+   "inspector": "yes/no",
+   "open": "number",
+   "running": "number",
+   "userAgent": "text"
+  },
+  "GET /api/home": {
+   "continue": [
+    {
+     "container": "text",
+     "durationMs": "number",
+     "episode": "number",
+     "id": "text",
+     "kind": "text",
+     "method": "text",
+     "playable": "text",
+     "played": "yes/no",
+     "positionMs": "number",
+     "poster": "yes/no",
+     "reasons": [
+      "text"
+     ],
+     "season": "number",
+     "showId?": "text",
+     "showTitle?": "text",
+     "title": "text",
+     "year?": "number"
+    }
+   ],
+   "counts": {
+    "movies": "number",
+    "shows": "number"
+   },
+   "inspection": {
+    "available": "yes/no",
+    "pending": "number",
+    "running": "yes/no",
+    "unreadable": "number"
+   },
+   "lookups": {
+    "on": "yes/no",
+    "pending": "number",
+    "running": "yes/no"
+   },
+   "nextUp": [
+    {
+     "container": "text",
+     "durationMs": "number",
+     "episode": "number",
+     "id": "text",
+     "kind": "text",
+     "method": "text",
+     "playable": "text",
+     "played": "yes/no",
+     "positionMs": "number",
+     "poster": "yes/no",
+     "reasons": [
+      "text"
+     ],
+     "season": "number",
+     "showId": "text",
+     "showTitle": "text",
+     "title": "text"
+    }
+   ]
+  },
+  "GET /api/libraries": {
+   "libraries": [
+    {
+     "files": "number",
+     "id": "text",
+     "name": "text",
+     "path": "text"
+    }
+   ]
+  },
+  "GET /api/movies": {
+   "items": [
+    {
+     "container": "text",
+     "durationMs": "number",
+     "episode": "number",
+     "id": "text",
+     "kind": "text",
+     "method": "text",
+     "playable": "text",
+     "played": "yes/no",
+     "positionMs": "number",
+     "poster": "yes/no",
+     "reasons": [
+      "text"
+     ],
+     "season": "number",
+     "title": "text",
+     "year?": "number"
+    }
+   ]
+  },
+  "GET /api/prefs": {
+   "audioLang": "text",
+   "subLang": "text",
+   "subs": "text"
+  },
+  "GET /api/search?q=the": {
+   "items": [
+    {
+     "container": "text",
+     "durationMs": "number",
+     "episode": "number",
+     "id": "text",
+     "kind": "text",
+     "method": "text",
+     "playable": "text",
+     "played": "yes/no",
+     "positionMs": "number",
+     "poster": "yes/no",
+     "reasons": [],
+     "season": "number",
+     "title": "text",
+     "year": "number"
+    }
+   ],
+   "shows": [
+    {
+     "episodes": "number",
+     "id": "text",
+     "poster": "yes/no",
+     "title": "text",
+     "watched": "number",
+     "year": "number"
+    }
+   ]
+  },
+  "GET /api/settings": {
+   "lookups": {
+    "found": "number",
+    "notFound": "number",
+    "pending": "number",
+    "problem": "text",
+    "running": "yes/no"
+   },
+   "online": "yes/no",
+   "tmdbKeySaved": "yes/no"
+  },
+  "GET /api/shows": {
+   "shows": [
+    {
+     "episodes": "number",
+     "id": "text",
+     "poster": "yes/no",
+     "title": "text",
+     "watched": "number",
+     "year?": "number"
+    }
+   ]
+  },
+  "GET /api/shows/{id}": {
+   "seasons": [
+    {
+     "episodes": [
+      {
+       "container": "text",
+       "durationMs": "number",
+       "episode": "number",
+       "id": "text",
+       "kind": "text",
+       "method": "text",
+       "playable": "text",
+       "played": "yes/no",
+       "positionMs": "number",
+       "poster": "yes/no",
+       "reasons": [
+        "text"
+       ],
+       "season": "number",
+       "showId": "text",
+       "showTitle": "text",
+       "title": "text"
+      }
+     ],
+     "number": "number",
+     "title": "text"
+    }
+   ],
+   "show": {
+    "episodes": "number",
+    "id": "text",
+    "poster": "yes/no",
+    "title": "text",
+    "watched": "number"
+   }
+  },
+  "GET /api/state": {
+   "setupDone": "yes/no",
+   "user": {
+    "name": "text",
+    "role": "text"
+   },
+   "version": "text"
+  },
+  "GET /api/update": {
+   "auto": "yes/no",
+   "canUndo": "yes/no",
+   "checking": "yes/no",
+   "current": "text",
+   "installing": "yes/no",
+   "supported": "yes/no",
+   "whyNot": "text"
+  },
+  "GET /health": {
+   "status": "text",
+   "version": "text"
+  },
+  "POST /api/items/{id}/play, repackaged": {
+   "audio": [
+    {
+     "index": "number",
+     "label": "text",
+     "language": "text",
+     "selected": "yes/no"
+    }
+   ],
+   "container": "text",
+   "durationMs": "number",
+   "explain": "text",
+   "hls": "text",
+   "mimeType": "text",
+   "pictureSubtitles": "number",
+   "plan": {
+    "audioCopy": "yes/no",
+    "audioTrack": "number",
+    "deviceUnknown": "yes/no",
+    "hasAudio": "yes/no",
+    "method": "text",
+    "playable": "text",
+    "reasons": [
+     "text"
+    ]
+   },
+   "positionMs": "number",
+   "subtitles": [],
+   "title": "text",
+   "url": "text"
+  },
+  "POST /api/items/{id}/play, sent as it is": {
+   "audio": [
+    {
+     "index": "number",
+     "label": "text",
+     "language": "text",
+     "selected": "yes/no"
+    }
+   ],
+   "container": "text",
+   "durationMs": "number",
+   "explain": "text",
+   "mimeType": "text",
+   "pictureSubtitles": "number",
+   "plan": {
+    "audioCopy": "yes/no",
+    "audioTrack": "number",
+    "deviceUnknown": "yes/no",
+    "hasAudio": "yes/no",
+    "method": "text",
+    "playable": "text",
+    "reasons": []
+   },
+   "positionMs": "number",
+   "subtitles": [
+    {
+     "forced": "yes/no",
+     "key": "text",
+     "label": "text",
+     "language": "text",
+     "selected": "yes/no",
+     "url": "text"
+    }
+   ],
+   "title": "text",
+   "url": "text"
+  },
+  "POST /api/libraries/scan": {
+   "ok": "yes/no",
+   "scan": {
+    "added": "number",
+    "missing": "number",
+    "moved": "number",
+    "total": "number"
+   }
+  },
+  "POST /api/login": {
+   "ok": "yes/no"
+  },
+  "PUT /api/items/{id}/choice": {
+   "ok": "yes/no"
+  },
+  "PUT /api/items/{id}/progress": {
+   "ok": "yes/no"
+  },
+  "PUT /api/prefs": {
+   "audioLang": "text",
+   "subLang": "text",
+   "subs": "text"
+  }
+ },
+ "marks": {
+  "4K/Night Train (2020).mkv": [
+   36000,
+   60000,
+   0
+  ],
+  "Filmer/Blue Harbour (2011)/Blue Harbour (2011).mkv": [
+   116422,
+   120023,
+   1
+  ],
+  "Filmer/The Long Winter (1998).mp4": [
+   30000,
+   100000,
+   0
+  ],
+  "Serier/Kystvakten/Sesong 1/Episode 1.mkv": [
+   61023,
+   61023,
+   1
+  ],
+  "Serier/Kystvakten/Sesong 1/Episode 2.mkv": [
+   24809,
+   62023,
+   0
+  ],
+  "TV/Good Show/Season 01/Good Show - S01E01.mkv": [
+   61000,
+   61000,
+   1
+  ],
+  "TV/Good Show/Season 01/Good Show - S01E02.mkv": [
+   62000,
+   62000,
+   1
+  ],
+  "TV/Good Show/Season 01/Good Show - S01E03.mkv": [
+   63000,
+   63000,
+   1
+  ],
+  "TV/Good Show/Season 01/Good Show - S01E04.mkv": [
+   64000,
+   64000,
+   1
+  ],
+  "TV/Good Show/Season 01/Good Show - S01E05.mkv": [
+   32500,
+   65000,
+   0
+  ],
+  "TV/The Desk (2001)/Season 1/The Desk (2001) - S01E01.mkv": [
+   55023,
+   55023,
+   1
+  ],
+  "TV/The Desk (2005)/Season 1/The Desk (2005) - S01E01.mkv": [
+   55023,
+   55023,
+   1
+  ]
+ },
+ "signIns": [
+  "XqqkXkRM6AHbIcWVeuLC7U9gGl8TACtnZCGgU30hK-M",
+  "-MikDo5-fhfwKlHsSP0r8F_yZUyIkb5VzJB3aLnGufQ",
+  "k5tz7FhEMIMmxS9xPVnjXhA-LPAcsGJQusBJMRi7CbM"
+ ]
+}
