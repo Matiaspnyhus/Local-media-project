@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -409,13 +410,38 @@ func TestHowThePicturesOfAnAmericanDVDCome(t *testing.T) {
 		}
 		return all
 	}
+	// Places in a film whose turns are never broken: after so many turns of
+	// five half-pictures.
+	later := func(turns int) float64 { return float64(turns) * 5 * 1001 / 60 }
+	field := 1001 / 60.0
+	// A film from start on whose turns of three and two are broken after so
+	// many pictures: there two that stay alike come one after the other.
+	broken := func(start float64, places []int, breaks map[int]float64) (times []int64) {
+		at, stays := start, 3.0
+		for i := range places[len(places)-1] + 144 {
+			if slices.ContainsFunc(places, func(p int) bool { return i >= p && i < p+144 }) {
+				times = append(times, int64(math.Round(at)))
+			}
+			at += stays * field
+			if breaks[i] != stays {
+				stays = 5 - stays
+			}
+		}
+		return times
+	}
 	for _, c := range []struct {
 		what      string
 		times     []int64
 		some, all bool
 	}{
-		{"a film", join(row(0, 144, 3, 2), row(600000, 144, 2, 3), row(1200007, 144, 3, 2)), true, true},
-		{"the places in another order", join(row(1200007, 144, 3, 2), row(0, 144, 3, 2)), true, true},
+		{"a film", join(row(0, 144, 3, 2), row(later(7000)+3*field, 144, 2, 3), row(later(14003), 144, 3, 2)), true, true},
+		{"a film that begins with a picture shown for two", join(row(0, 144, 2, 3), row(later(7000), 144, 2, 3), row(later(14003)+2*field, 144, 3, 2)), true, true},
+		{"a film whose turns were broken twice between two places", broken(0, []int{0, 5000, 9000}, map[int]float64{1000: 3, 2001: 3}), true, false},
+		{"broken once", broken(0, []int{0, 5000, 9000}, map[int]float64{1001: 2}), true, false},
+		{"broken near the end, before the last place", broken(0, []int{0, 5000, 9000}, map[int]float64{8000: 3}), true, false},
+		{"broken in the middle of a place", broken(0, []int{0, 5000, 9000}, map[int]float64{5030: 3}), true, false},
+		{"broken twice in its first second, and never again", broken(0, []int{0, 5000, 9000}, map[int]float64{2: 3, 5: 3}), true, false},
+		{"the places in another order", join(row(later(14003), 144, 3, 2), row(0, 144, 3, 2)), true, true},
 		{"places that overlap", join(row(0, 144, 3, 2), row(0, 288, 3, 2)), true, true},
 		{"a film whose turns change once in a place", join(row(0, 71, 3, 2), row(0+71*2.5*1001/60+1001/120.0, 73, 3, 2)), true, true},
 		{"video", join(row(0, 180, 2), row(600000, 180, 2)), false, false},
@@ -429,7 +455,11 @@ func TestHowThePicturesOfAnAmericanDVDCome(t *testing.T) {
 		{"none", nil, false, false},
 		{"film from another part of the world", row(0, 144, 2.4), false, false},
 	} {
-		if some, all := dvdPace(c.times); some != c.some || all != c.all {
+		start := int64(0)
+		if len(c.times) > 0 {
+			start = slices.Min(c.times)
+		}
+		if some, all := dvdPace(c.times, start); some != c.some || all != c.all {
 			t.Errorf("%s: some stay for three half-pictures: %v, all as in a film: %v; want %v and %v", c.what, some, all, c.some, c.all)
 		}
 	}

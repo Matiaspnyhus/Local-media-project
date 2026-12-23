@@ -105,12 +105,15 @@ func TestHalfPicturesBecomeWholeOnes(t *testing.T) {
 	}
 }
 
-// A cinema film on an American DVD, and a series that is part film and part
-// video, kept in Matroska files: every picture they have is shown, and those
-// of the film stay equally long.
+// A cinema film on an American DVD, one that is not in step all through, and a
+// series that is part film and part video, kept in Matroska files: every
+// picture they have is shown, and those of the film stay equally long.
 func TestNoPictureOfAnAmericanDVDIsLost(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
-	films := map[string]string{"dvdfilm": convertFilm(t, ffmpeg, "dvdfilm"), "dvdseries": convertFilm(t, ffmpeg, "dvdseries")}
+	films := map[string]string{}
+	for _, name := range []string{"dvdfilm", "dvdbroken", "dvdseries"} {
+		films[name] = convertFilm(t, ffmpeg, name)
+	}
 	t.Parallel() // from here on: the films that several tests use are made one after the other
 	for name, src := range films {
 		spec, facts := convertSpec(t, ffprobe, src)

@@ -258,12 +258,12 @@ func snapRate(avg, base float64) (num, den int64) {
 // second two pictures land on one tick, and one of them is lost.
 //
 // So such a file is looked at in a few places, and what is found there
-// decides. Where every place has the pictures of a film, the film is
-// converted at the rate it was filmed at: then each picture has a tick of its
-// own and all stay equally long, as they do in the cinema. Many series are
+// decides. Where every place has the pictures of a film, all in step, the film
+// is converted at the rate it was filmed at: then each picture has a tick of
+// its own and all stay equally long, as they do in the cinema. Many series are
 // part film and part video, which does have 29.97 pictures a second. They keep
-// that rate, and their frames are put on their ticks in a way that loses none
-// (see convertArgs).
+// that rate, and so do films that are not in step all through; their frames are
+// put on their ticks in a way that loses none (see convertArgs).
 const (
 	dvdPlaces  = 8    // how many places are looked at, from the beginning to the end
 	dvdPlaceMs = 6000 // and how much of the film at each
@@ -272,11 +272,28 @@ const (
 // dvdPace says how the pictures of a film stated to have 29.97 a second come,
 // by when some of them are shown: any that stay for three half-pictures, and
 // all as in a cinema film, wherever it was looked. The times are of several
-// places in the film, in any order.
-func dvdPace(times []int64) (some, all bool) {
+// places in the film, in any order; start is when its first picture is shown.
+//
+// All as in a cinema film also means that at that film's rate, counted from
+// the start, each picture gets a tick of its own. The turns of two and three
+// can be broken, at a cut or where a chapter begins, and each break moves all
+// that follows by a fifth of a tick. In one of the five ways in which the
+// pictures can then lie on the ticks, every other one comes just before the
+// middle between two of them and the next just after it: they share a tick,
+// and half of all pictures would be lost up to the next break. So every place
+// has to lie on the ticks in the same way: where they differ, there are such
+// breaks, and what lies between the places is not known.
+func dvdPace(times []int64, start int64) (some, all bool) {
 	times = slices.Compact(slices.Sorted(slices.Values(times)))
+	ticks := func(t int64) (nearest, off float64) {
+		at := float64(t-start) * 24 / 1001
+		nearest = math.Floor(at + 0.5)
+		return nearest, at - nearest
+	}
 	places, films := 0, 0
 	twos, threes := 0, 0 // how many pictures stay for two half-pictures here, and how many for three
+	apart, off := 0, 0.0 // how many of them do not get the next tick, and how far off their ticks they are, added up
+	lies := math.NaN()   // how far off they are on average, at the first place that is as in a film
 	for i := 1; i <= len(times); i++ {
 		if i < len(times) && times[i]-times[i-1] < 1000 {
 			// (Any other distance is a hole: at the end of a place some of
@@ -286,6 +303,13 @@ func dvdPace(times []int64) (some, all bool) {
 				twos++
 			case stays >= 49 && stays <= 51:
 				threes++
+			default:
+				continue
+			}
+			before, _ := ticks(times[i-1])
+			now, by := ticks(times[i])
+			if off += by; now != before+1 {
+				apart++
 			}
 			continue
 		}
@@ -293,12 +317,17 @@ func dvdPace(times []int64) (some, all bool) {
 		// other, give or take one in forty: a fifth of a second of video
 		// among six of film is more than that.
 		if n := twos + threes; n >= 40 {
-			if places++; max(twos-threes, threes-twos)*40 <= n {
-				films++
+			if places++; max(twos-threes, threes-twos)*40 <= n && apart <= 1 {
+				if off /= float64(n); math.IsNaN(lies) {
+					lies = off
+				}
+				if math.Abs(off-lies) < 0.1 { // two ways to lie are a fifth of a tick apart, or more
+					films++
+				}
 			}
 		}
 		some = some || threes > 0
-		twos, threes = 0, 0
+		twos, threes, apart, off = 0, 0, 0, 0
 	}
 	return some, places > 0 && films == places
 }
@@ -322,7 +351,7 @@ func (f *PictureFacts) readDVD(look func(...string) ([]byte, error)) {
 	if err != nil {
 		return
 	}
-	some, all := dvdPace(times)
+	some, all := dvdPace(times, f.StartMs)
 	if all {
 		f.RateNum, f.RateDen = 24000, 1001
 	}

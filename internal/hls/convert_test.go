@@ -161,15 +161,20 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 		}
 		films[key] = p
 		return p
-	case "dvdfilm", "dvdseries":
+	case "dvdfilm", "dvdbroken", "dvdseries":
 		// What an American DVD has, kept in a Matroska file: a cinema film,
-		// or a series that is film with some video in the middle.
+		// one whose turns of three and two are broken twice, or a series that
+		// is film with some video in the middle.
 		part := func(seconds, rate, steps string, more ...string) []byte {
 			made := runFfmpeg(t, ffmpeg, nil, append(append([]string{"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=" + rate + ":duration=" + seconds, "-vf", steps,
 				"-c:v", "mpeg2video", "-g", "12", "-bf", "2", "-b:v", "3M", "-pix_fmt", "yuv420p"}, more...), "-f", "mpeg2video", "-")...)
 			return bytes.TrimSuffix(made, []byte{0, 0, 1, 0xb7}) // it says at its end that there is no more
 		}
-		whole := asOnDVD(part("6", "24000/1001", "null"))
+		var breaks []int
+		if name == "dvdbroken" {
+			breaks = []int{20, 41}
+		}
+		whole := asOnDVD(part("6", "24000/1001", "null"), breaks...)
 		if name == "dvdseries" {
 			whole = append(whole, part("4", "60000/1001", "interlace=scan=tff:lowpass=0", "-flags", "+ildct+ilme")...)
 			whole = append(whole, asOnDVD(part("4", "24000/1001", "null"))...)
@@ -178,7 +183,7 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 		// time it is shown at.)
 		disc := strings.TrimSuffix(p, ".mkv") + ".mpg"
 		runFfmpeg(t, ffmpeg, whole, "-f", "mpegvideo", "-fflags", "+genpts", "-i", "-", "-c", "copy", "-f", "vob", disc)
-		recipe = join([]string{"-fflags", "+genpts", "-i", disc}, snd(map[string]string{"dvdfilm": "6", "dvdseries": "14"}[name]),
+		recipe = join([]string{"-fflags", "+genpts", "-i", disc}, snd(map[string]string{"dvdfilm": "6", "dvdbroken": "6", "dvdseries": "14"}[name]),
 			[]string{"-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "ac3", "-b:a", "96k", p})
 	default:
 		t.Fatalf("no recipe for a film called %q", name)
@@ -201,8 +206,9 @@ var ableHere = sync.OnceValues(func() (Abilities, error) {
 
 // asOnDVD marks the pictures of a film in MPEG-2 the way an American DVD does:
 // 29.97 a second, and every second one stays for three half-pictures instead
-// of two.
-func asOnDVD(film []byte) []byte {
+// of two. After a picture whose number is among the breaks, the next one stays
+// as long as it did.
+func asOnDVD(film []byte, breaks ...int) []byte {
 	type picture struct{ number, at int }
 	var pictures []picture
 	before, here := 0, 0 // pictures are numbered anew in each group
@@ -224,11 +230,22 @@ func asOnDVD(film []byte) []byte {
 			pictures[len(pictures)-1].at = i
 		}
 	}
+	slices.SortFunc(pictures, func(a, b picture) int { return a.number - b.number })
+	top, three := true, true
 	for _, p := range pictures {
 		// Which half-picture comes first, and whether it comes once more.
-		marks := [4]byte{0x82, 0x00, 0x02, 0x80}[p.number%4]
-		film[p.at+7] = film[p.at+7]&^0x82 | marks
+		film[p.at+7] &^= 0x82
+		if top {
+			film[p.at+7] |= 0x80
+		}
+		if three {
+			film[p.at+7] |= 0x02
+			top = !top
+		}
 		film[p.at+8] |= 0x80 // the picture is whole
+		if !slices.Contains(breaks, p.number) {
+			three = !three
+		}
 	}
 	return film
 }
