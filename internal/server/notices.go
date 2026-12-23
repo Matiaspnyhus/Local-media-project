@@ -76,6 +76,9 @@ func (s *Server) saved(err error) string {
 // because is saved for something other than what a viewer watches: it returns
 // "Could not do this, because the disk is full."
 func (s *Server) because(what string, err error) string {
+	if s.ctx.Err() != nil {
+		return what + ", because Local Media is being closed."
+	}
 	s.troubled(err)
 	return what + ", because " + cannotSave[db.Cause(err)] + "."
 }

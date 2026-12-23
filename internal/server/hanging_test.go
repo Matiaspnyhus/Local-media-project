@@ -68,7 +68,7 @@ func TestNothingThatHangsKeepsTheProgramFromClosing(t *testing.T) {
 		w := soon(t, "an answer to somebody who waited", func() *httptest.ResponseRecorder { return <-answers })
 		var out struct{ Error string }
 		json.Unmarshal(w.Body.Bytes(), &out)
-		if w.Code < 500 || out.Error == "" {
+		if w.Code < 500 || !strings.Contains(out.Error, "Local Media is being closed") {
 			t.Errorf("%d %s", w.Code, w.Body)
 		}
 	}
