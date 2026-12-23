@@ -37,9 +37,14 @@ func tools(t *testing.T) (ffmpeg, ffprobe string) {
 // run starts a helper and returns what it wrote, and an error with its
 // complaints in it.
 func run(helper string, in io.Reader, args ...string) (string, error) {
+	return runIn("", helper, in, args...)
+}
+
+// runIn does so in a folder, from which names without one count.
+func runIn(dir, helper string, in io.Reader, args ...string) (string, error) {
 	cmd := exec.Command(helper, args...)
 	var said bytes.Buffer
-	cmd.Stdin, cmd.Stderr = in, &said
+	cmd.Dir, cmd.Stdin, cmd.Stderr = dir, in, &said
 	out, err := cmd.Output()
 	if err != nil {
 		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(said.Bytes()))
@@ -87,6 +92,7 @@ func manifest(address string) string {
 // A few lines of text called a film are not the film, or the address, that
 // they name. The first of these is how it was found.
 func TestAListOfOtherFilesIsNoFilm(t *testing.T) {
+	t.Parallel()
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
 	other := made(t, ffmpeg, filepath.Join(dir, "Other.mp4"), "-f", "lavfi", "-i", "testsrc=size=176x98:rate=25:duration=1", "-c:v", "mpeg4")
@@ -119,30 +125,37 @@ func TestAListOfOtherFilesIsNoFilm(t *testing.T) {
 		"Captions of another film.srt":       "ffconcat version 1.0\nfile Other.mp4\n",
 		"Captions, by a manifest (2015).vtt": manifest("Other.mp4"),
 	}
+	// Without the options the same files are the other film. If no trick
+	// worked even so, this test would show nothing.
 	fooled := 0
 	for name, text := range tricks {
-		path := written(t, filepath.Join(dir, name), text)
-		// Without the options the same file is the other film. If no trick
-		// worked even so, this test would show nothing.
-		if out, _ := tracks(ffprobe, "-i", path); strings.Contains(out, otherSize) {
+		if out, _ := tracks(ffprobe, "-i", written(t, filepath.Join(dir, name), text)); strings.Contains(out, otherSize) {
 			fooled++
 			t.Logf("without the options, %q is shown as the other film", name)
-		}
-		asked.Store(0)
-		for kind, input := range map[string][]string{"a film": onefile.Film(path), "captions": onefile.Captions(path), "drawn captions": onefile.Drawn(path)} {
-			if out, err := tracks(ffprobe, input...); err == nil || strings.Contains(out, "codec_type") {
-				t.Errorf("ffprobe took %q for %s: %s", name, kind, out)
-			}
-			if out, err := run(ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, input...), "-map", "0", "-c", "copy", "-f", "matroska", "pipe:1")...); err == nil || out != "" {
-				t.Errorf("ffmpeg took %q for %s, and made %d bytes of it", name, kind, len(out))
-			}
-		}
-		if n := asked.Load(); n > 0 {
-			t.Errorf("%q had the network asked %d times", name, n)
 		}
 	}
 	if fooled < 2 {
 		t.Errorf("only %d of the tricks work without the options, so this test shows little", fooled)
+	}
+	asked.Store(0)
+	t.Run("with the options", func(t *testing.T) {
+		for name := range tricks {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				path := filepath.Join(dir, name)
+				for kind, input := range map[string][]string{"a film": onefile.Film(path), "captions": onefile.Captions(path), "drawn captions": onefile.Drawn(path)} {
+					if out, err := tracks(ffprobe, input...); err == nil || strings.Contains(out, "codec_type") {
+						t.Errorf("ffprobe took it for %s: %s", kind, out)
+					}
+					if out, err := run(ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, input...), "-map", "0", "-c", "copy", "-f", "matroska", "pipe:1")...); err == nil || out != "" {
+						t.Errorf("ffmpeg took it for %s, and made %d bytes of it", kind, len(out))
+					}
+				}
+			})
+		}
+	})
+	if n := asked.Load(); n > 0 {
+		t.Errorf("the network was asked %d times", n)
 	}
 }
 
@@ -150,6 +163,7 @@ func TestAListOfOtherFilesIsNoFilm(t *testing.T) {
 // QuickTime films are on the list. ffmpeg does not go and look unless it is
 // asked to.
 func TestAQuickTimeFilmCannotPointElsewhere(t *testing.T) {
+	t.Parallel()
 	ffmpeg, _ := tools(t)
 	dir := t.TempDir()
 	other := made(t, ffmpeg, filepath.Join(dir, "Other.mov"), "-f", "lavfi", "-i", "testsrc=size=176x98:rate=25:duration=1", "-c:v", "mpeg4")
@@ -237,6 +251,7 @@ func keptIn(t *testing.T, film []byte, name string) []byte {
 // Every kind of film that the library takes opens as it did without the
 // options.
 func TestEveryKindTheLibraryTakesOpens(t *testing.T) {
+	t.Parallel()
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
 	srt := written(t, filepath.Join(dir, "in.srt"), "1\n00:00:00,200 --> 00:00:01,200\nHello from inside\n\n")
@@ -266,19 +281,22 @@ func TestEveryKindTheLibraryTakesOpens(t *testing.T) {
 		{"Flash.mp4", "flv", append(slices.Clone(av), "-c:v", "flv1", "-c:a", "aac", "-f", "flv")},
 	}
 	for _, f := range films {
-		path := made(t, ffmpeg, filepath.Join(dir, f.name), f.args...)
-		want, err := tracks(ffprobe, "-i", path)
-		if err != nil || !strings.Contains(want, "format_name="+f.kind) || !strings.Contains(want, "codec_type=video") {
-			t.Fatalf("%s is not what it should be for this test: %s %v", f.name, want, err)
-		}
-		if got, err := tracks(ffprobe, onefile.Film(path)...); err != nil || got != want {
-			t.Errorf("ffprobe, %s: with the options %q %v, without them %q", f.name, got, err, want)
-		}
-		all := []string{"-map", "0", "-c", "copy", "-f", "framemd5", "pipe:1"} // each piece of it, unchanged
-		wantAll, _ := run(ffmpeg, nil, append([]string{"-v", "error", "-nostdin", "-i", path}, all...)...)
-		if got, err := run(ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, onefile.Film(path)...), all...)...); err != nil || got != wantAll || strings.Count(got, "\n") < 20 {
-			t.Errorf("ffmpeg, %s: %d bytes with the options, %d without them, %v", f.name, len(got), len(wantAll), err)
-		}
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			path := made(t, ffmpeg, filepath.Join(dir, f.name), f.args...)
+			want, err := tracks(ffprobe, "-i", path)
+			if err != nil || !strings.Contains(want, "format_name="+f.kind) || !strings.Contains(want, "codec_type=video") {
+				t.Fatalf("not what it should be for this test: %s %v", want, err)
+			}
+			if got, err := tracks(ffprobe, onefile.Film(path)...); err != nil || got != want {
+				t.Errorf("ffprobe: with the options %q %v, without them %q", got, err, want)
+			}
+			all := []string{"-map", "0", "-c", "copy", "-f", "framemd5", "pipe:1"} // each piece of it, unchanged
+			wantAll, _ := run(ffmpeg, nil, append([]string{"-v", "error", "-nostdin", "-i", path}, all...)...)
+			if got, err := run(ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, onefile.Film(path)...), all...)...); err != nil || got != wantAll || strings.Count(got, "\n") < 20 {
+				t.Errorf("ffmpeg: %d bytes with the options, %d without them, %v", len(got), len(wantAll), err)
+			}
+		})
 	}
 	// Should the library come to take another ending, there has to be a film
 	// of it above.
@@ -299,6 +317,7 @@ func TestEveryKindTheLibraryTakesOpens(t *testing.T) {
 // file, so their kinds have to be on the films' list too. ffmpeg does not
 // write such an .avi, so one is put together here.
 func TestSubtitlesInsideAnAVI(t *testing.T) {
+	t.Parallel()
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
 	plain, err := os.ReadFile(made(t, ffmpeg, filepath.Join(dir, "in.avi"), "-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=1", "-c:v", "mpeg4"))
@@ -390,6 +409,7 @@ Dialogue: 0,0:00:00.10,0:00:00.90,Default,,0,0,0,,` + line + "\n"
 
 // The same for the files of subtitles that lie beside a film.
 func TestEveryKindOfSubtitlesOpens(t *testing.T) {
+	t.Parallel()
 	ffmpeg, _ := tools(t)
 	dir := t.TempDir()
 	for name, text := range map[string]string{
@@ -404,23 +424,26 @@ func TestEveryKindOfSubtitlesOpens(t *testing.T) {
 		"MPL2.sub":       "[10][25]Hello there\n[30][40]And bye\n[50][60]Now\n",
 		"VPlayer.sub":    "00:00:01:Hello there\n00:00:03:And bye\n",
 	} {
-		path := written(t, filepath.Join(dir, name), text)
-		want, err := words(ffmpeg, nil, "-i", path)
-		if err != nil || !strings.Contains(want, "Hello there") {
-			t.Errorf("%s is not what it should be for this test: %q %v", name, want, err)
-			continue
-		}
-		if got, err := words(ffmpeg, nil, onefile.Captions(path)...); err != nil || got != want {
-			t.Errorf("%s: %q %v with the options, %q without them", name, got, err, want)
-		}
-		if got, err := words(ffmpeg, strings.NewReader(text), onefile.CaptionText()...); err != nil || got != want {
-			t.Errorf("%s, handed over as text: %q %v, want %q", name, got, err, want)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := written(t, filepath.Join(dir, name), text)
+			want, err := words(ffmpeg, nil, "-i", path)
+			if err != nil || !strings.Contains(want, "Hello there") {
+				t.Fatalf("not what it should be for this test: %q %v", want, err)
+			}
+			if got, err := words(ffmpeg, nil, onefile.Captions(path)...); err != nil || got != want {
+				t.Errorf("%q %v with the options, %q without them", got, err, want)
+			}
+			if got, err := words(ffmpeg, strings.NewReader(text), onefile.CaptionText()...); err != nil || got != want {
+				t.Errorf("handed over as text: %q %v, want %q", got, err, want)
+			}
+		})
 	}
 }
 
 // The tracks of drawn subtitles that the program copies out of a film.
 func TestDrawnSubtitlesOpen(t *testing.T) {
+	t.Parallel()
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
 	film := made(t, ffmpeg, filepath.Join(dir, "film.mkv"), "-f", "lavfi", "-i", "color=c=black:size=320x180:rate=5:duration=1", "-f", "lavfi", "-i", "color=c=white:size=64x32:rate=1:duration=1",
@@ -439,6 +462,7 @@ func TestDrawnSubtitlesOpen(t *testing.T) {
 
 // A film's name is a name, whatever it looks like.
 func TestNamesThatLookLikeSomethingElse(t *testing.T) {
+	t.Parallel()
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
 	names := []string{"-y.mkv", "film%03d.mkv", "100% Film.mkv", "Film, the (2015) [x'y].mkv"}
@@ -449,22 +473,23 @@ func TestNamesThatLookLikeSomethingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
 	for _, name := range names {
-		if d := filepath.Dir(name); d != "." {
-			if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			full := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}
-		written(t, name, string(film))
-		for _, path := range []string{name, filepath.Join(dir, name)} {
-			if got, err := tracks(ffprobe, onefile.Film(path)...); err != nil || !strings.Contains(got, "codec_type=video") {
-				t.Errorf("a film called %q, given as %q: %q %v", name, path, got, err)
+			written(t, full, string(film))
+			for _, path := range []string{name, full} {
+				if got, err := runIn(dir, ffprobe, nil, append([]string{"-v", "error", "-show_entries", "stream=codec_type", "-of", "compact=p=0"}, onefile.Film(path)...)...); err != nil || !strings.Contains(got, "codec_type=video") {
+					t.Errorf("ffprobe, given %q: %q %v", path, got, err)
+				}
+				if got, err := runIn(dir, ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, onefile.Film(path)...), "-c", "copy", "-f", "framemd5", "pipe:1")...); err != nil || strings.Count(got, "\n") < 20 {
+					t.Errorf("ffmpeg, given %q: %q %v", path, got, err)
+				}
 			}
-			if _, err := run(ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, onefile.Film(path)...), "-c", "copy", "-f", "null", "-")...); err != nil {
-				t.Errorf("a film called %q, given as %q: %v", name, path, err)
-			}
-		}
+		})
 	}
 }
 
