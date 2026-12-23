@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -165,6 +166,49 @@ func TestALastUseStillToComeIsPutRight(t *testing.T) {
 	if ago := time.Now().Unix() - e.lastSeen(); ago < 0 || ago > 60 {
 		t.Errorf("last used %d seconds ago", ago)
 	}
+}
+
+// A PC whose battery is flat starts with its clock years behind, until
+// somebody or the network puts it right. Whoever watches in the meantime
+// must not be signed out for good when it is.
+func TestAClockThatIsFarBehindSignsNobodyOut(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	phone := e.signIn(iPhone)
+	// The other way round for the test: the clock stands still, and what the
+	// database holds is moved by as much.
+	move := func(by time.Duration) {
+		t.Helper()
+		e.usesWritten()
+		if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=created_at+?1, last_seen_at=last_seen_at+?1`, int64(by/time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		e.s.uses = newUseNotes() // the program was started again
+	}
+	dates := func() (out string) {
+		t.Helper()
+		rows, err := e.s.db.Query(`SELECT created_at, last_seen_at FROM sessions ORDER BY rowid`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var made, used int64
+			rows.Scan(&made, &used)
+			out += fmt.Sprintf("made %d, last used %d; ", made, used)
+		}
+		return out
+	}
+	const behind = 7 * 365 * aDay
+	was := dates()
+	move(behind)
+	e.want("the phone, while the clock is seven years behind", 200, e.do("GET", "/api/movies", remote, phone, nil))
+	move(-behind)
+	if now := dates(); now != was {
+		t.Errorf("a use at a moment before the sign-in was made was written down:\n%s\nwas\n%s", now, was)
+	}
+	e.want("the phone, with the clock put right", 200, e.do("GET", "/api/movies", remote, phone, nil))
+	e.want("the owner's browser, which was not used in between", 200, e.do("GET", "/api/movies", remote, owner, nil))
 }
 
 // The browser throws the cookie away 180 days after it was last sent it,
