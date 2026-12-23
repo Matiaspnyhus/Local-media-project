@@ -1,9 +1,15 @@
 package hls
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -103,8 +109,39 @@ func TestPictureFactsFromOddAnswers(t *testing.T) {
 	}
 	// No start given for the picture: the first frame stored says it.
 	f, _, err = parsePicture([]byte(`{"packets":[{"pts_time":"0.042000"}],"streams":[{"width":640,"height":480,"start_time":"N/A"}],"format":{"format_name":"avi"}}`))
-	if err != nil || f.StartMs != 42 || f.ContainerStartMs != 42 || f.EndMs != 0 {
+	if err != nil || f.StartMs != 42 || f.EndMs != 0 {
 		t.Errorf("a file that does not say when its picture starts: %+v (%v)", f, err)
+	}
+	// Nor where its own clock starts: then ffmpeg does not know either, and
+	// takes the times it is told to jump to as they stand.
+	if f.ContainerStartMs != 0 {
+		t.Errorf("a file that does not say where its clock starts is taken to start it at %d ms, want 0", f.ContainerStartMs)
+	}
+	// Where a file ends. Most state a length, to be counted from where the
+	// clock starts; what stands in a Matroska file is where it ends, counted
+	// from zero, if ffmpeg wrote it, and the length if others did. That is
+	// one and the same when the clock starts at zero, or as good as.
+	for _, c := range []struct {
+		format, start, length string
+		pictureMs, want       int64
+	}{
+		{"mpegts", "36001.429978", "3600.010022", 36001440, 39601440},
+		{"matroska,webm", "0.000000", "12.012000", 0, 12012},
+		{"matroska,webm", "-0.005000", "6745.030000", 0, 6745025},
+		{"matroska,webm", "5.042000", "25.073000", 5042, 25073},               // twenty seconds of film
+		{"matroska,webm", "36000.042000", "36020.073000", 36000042, 36020073}, // the same, ten hours in
+		{"matroska,webm", "36000.042000", "20.031000", 36000042, 36020073},    // the length is noted, not the end
+		{"mov,mp4,m4a,3gp,3g2,mj2", "5.042000", "20.031000", 5042, 25073},
+		{"avi", "N/A", "10.000000", 0, 10000},
+		{"matroska,webm", "N/A", "36060.000000", 36000000, 36060000}, // no start, but an end
+		{"matroska,webm", "N/A", "60.000000", 36000000, 36060000},    // no start and a length
+		{"matroska,webm", "0", "N/A", 0, 0},
+	} {
+		f, _, err := parsePicture([]byte(fmt.Sprintf(`{"packets":[{"pts_time":"%f"}],"streams":[{"width":640,"height":480}],"format":{"format_name":"%s","start_time":"%s","duration":"%s"}}`,
+			float64(c.pictureMs)/1000, c.format, c.start, c.length)))
+		if err != nil || f.EndMs != c.want {
+			t.Errorf("a %s file that starts at %s and states %s: ends at %d ms (%v), want %d", c.format, c.start, c.length, f.EndMs, err, c.want)
+		}
 	}
 	// A Matroska file notes each track's length as a time of day, counted
 	// from zero. Only one that reads as such is believed.
@@ -315,5 +352,50 @@ func TestPictureFactsOfRealFiles(t *testing.T) {
 	}
 	if _, err := ProbePicture(ctx, "", "x"); err == nil {
 		t.Error("without ffprobe a picture was found")
+	}
+}
+
+// A recording that was only put into another kind of file keeps its clock,
+// which may start hours in. Where such a Matroska file ends decides how many
+// chunks the film is taken to have, so it must come out right whichever way
+// the file says it.
+func TestWhereAMatroskaFileThatStartsLateEnds(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	film := convertFilm(t, ffmpeg, "film24") // its last frame is shown 22.564 s after its first
+	for _, hours := range []int64{0, 10} {
+		start := hours*3600000 + 5000
+		p := filepath.Join(t.TempDir(), fmt.Sprintf("late-%d.mkv", hours))
+		runFfmpeg(t, ffmpeg, nil, "-i", film, "-c", "copy", "-output_ts_offset", strconv.FormatInt(start/1000, 10), p)
+		check := func(how string) {
+			f, err := ProbePicture(context.Background(), ffprobe, p)
+			g, _ := f.Lattice()
+			// (The sound may start a few thousandths of a second before the
+			// picture, and the file's clock with it.)
+			if err != nil || f.StartMs < start || f.StartMs > start+10 || f.ContainerStartMs > f.StartMs || f.ContainerStartMs < start-10 ||
+				f.LastMs != f.StartMs+22564 || f.EndMs <= f.LastMs || f.EndMs > f.LastMs+200 || len(g.Cuts) != 8 {
+				t.Errorf("a file that starts %d ms in and notes %s: the picture starts at %d (the clock at %d), last frame at %d, ends at %d, %d chunks (%v); want the last frame %d ms after the first, the end just after it, and 8 chunks",
+					start, how, f.StartMs, f.ContainerStartMs, f.LastMs, f.EndMs, len(g.Cuts), err, 22564)
+			}
+		}
+		check("where it ends, counted from zero, as ffmpeg does")
+		// Other programs note how long the film is. The number is in the
+		// file's head: the element 0x4489, eight bytes long.
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := bytes.Index(b[:min(len(b), 4096)], []byte{0x44, 0x89, 0x88}) + 3
+		if at < 3 {
+			t.Fatal("the file does not say how long it is where it was expected to")
+		}
+		noted := math.Float64frombits(binary.BigEndian.Uint64(b[at:]))
+		if noted < float64(start) {
+			t.Fatalf("this ffmpeg notes %.0f ms for a film that starts at %d ms: it has changed its ways", noted, start)
+		}
+		binary.BigEndian.PutUint64(b[at:], math.Float64bits(noted-float64(start)))
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check("how long it is, as others do")
 	}
 }
