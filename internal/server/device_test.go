@@ -195,8 +195,8 @@ func TestPlayingBeforeTheDeviceHasReported(t *testing.T) {
 	}
 }
 
-// A sign-in lasts 180 days. When it runs out, everything handed out under
-// it must stop with it: the cookie, links to original files, and the
+// A sign-in lasts 180 days from its last use. When it runs out, everything
+// handed out under it must stop with it: the cookie, links to original files, and the
 // addresses of chunks, which need no cookie and used to go on working for
 // as long as something kept fetching them.
 func TestAnExpiredSignInEndsItsLinksAndChunkAddresses(t *testing.T) {
@@ -214,8 +214,8 @@ func TestAnExpiredSignInEndsItsLinksAndChunkAddresses(t *testing.T) {
 	if cookie, link, list := answers(); cookie != 200 || link != 200 || list != 200 {
 		t.Fatalf("while signed in: cookie %d, link %d, chunk list %d", cookie, link, list)
 	}
-	// 181 days later.
-	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at = created_at - 181*86400`); err != nil {
+	// 181 days later, with nobody there in between.
+	if _, err := e.s.db.Exec(`UPDATE sessions SET last_seen_at = last_seen_at - 181*86400`); err != nil {
 		t.Fatal(err)
 	}
 	if cookie, link, list := answers(); cookie != 401 || link != 403 || list != 403 {
