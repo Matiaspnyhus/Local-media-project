@@ -89,6 +89,59 @@ func manifest(address string) string {
 `
 }
 
+// Word for word what the helpers are told. Either of the two lists keeps the
+// tricks below from working by itself, so a hole in one of them shows here
+// and nowhere else.
+func TestWhatTheHelpersAreTold(t *testing.T) {
+	const (
+		films    = "mov,matroska,avi,srt,ass,mpegts,asf,mpeg,mpegvideo,m4v,flv"
+		captions = "srt,webvtt,ass,microdvd,subviewer,subviewer1,mpsub,mpl2,vplayer"
+		path     = `D:\Films\Some Film (2015).mkv` // a full path, on every system this runs on
+	)
+	for what, c := range map[string]struct{ told, want []string }{
+		"a film":                    {onefile.Film(path), []string{"-protocol_whitelist", "file", "-format_whitelist", films, "-i", path}},
+		"a film in the same folder": {onefile.Film("film.mkv"), []string{"-protocol_whitelist", "file", "-format_whitelist", films, "-i", "file:film.mkv"}},
+		"captions":                  {onefile.Captions(path), []string{"-protocol_whitelist", "file", "-format_whitelist", captions, "-i", path}},
+		"captions handed over":      {onefile.CaptionText(), []string{"-protocol_whitelist", "pipe", "-format_whitelist", captions, "-i", "pipe:0"}},
+		"drawn captions":            {onefile.Drawn(path), []string{"-protocol_whitelist", "file", "-format_whitelist", "sup,matroska", "-i", path}},
+	} {
+		if !slices.Equal(c.told, c.want) {
+			t.Errorf("for %s the helpers are told\n%q\nwant\n%q", what, c.told, c.want)
+		}
+	}
+}
+
+// Should something lead a helper to an address in spite of the kinds of file
+// that it may read, it opens nothing but files.
+func TestAnAddressIsNotOpened(t *testing.T) {
+	t.Parallel()
+	ffmpeg, ffprobe := tools(t)
+	film := made(t, ffmpeg, filepath.Join(t.TempDir(), "Other.mkv"), "-f", "lavfi", "-i", "testsrc=size=176x98:rate=25:duration=1", "-c:v", "mpeg4")
+	var asked atomic.Int32
+	network := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		http.ServeFile(w, r, film)
+	}))
+	defer network.Close()
+	address := network.URL + "/Other.mkv"
+	if out, err := tracks(ffprobe, "-i", address); !strings.Contains(out, otherSize) || asked.Load() == 0 {
+		t.Fatalf("this test shows nothing: without the options the film is not found at its address either (%q %v)", out, err)
+	}
+	asked.Store(0)
+	for kind, input := range map[string][]string{"a film": onefile.Film("x"), "captions": onefile.Captions("x"), "captions handed over": onefile.CaptionText(), "drawn captions": onefile.Drawn("x")} {
+		input[len(input)-1] = address
+		if out, err := tracks(ffprobe, input...); err == nil || out != "" {
+			t.Errorf("ffprobe opened an address as %s: %q %v", kind, out, err)
+		}
+		if out, err := run(ffmpeg, nil, append(append([]string{"-v", "error", "-nostdin"}, input...), "-map", "0", "-c", "copy", "-f", "matroska", "pipe:1")...); err == nil || out != "" {
+			t.Errorf("ffmpeg opened an address as %s, and made %d bytes of it", kind, len(out))
+		}
+	}
+	if n := asked.Load(); n > 0 {
+		t.Errorf("the network was asked %d times", n)
+	}
+}
+
 // A few lines of text called a film are not the film, or the address, that
 // they name. The first of these is how it was found.
 func TestAListOfOtherFilesIsNoFilm(t *testing.T) {

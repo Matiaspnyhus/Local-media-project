@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -389,6 +391,40 @@ func TestAKnownWrongPasswordTakesUpNobodysTurn(t *testing.T) {
 	}
 	e.want("another password", 503, e.login(remote, "owner", "another guess"))
 	e.want("the same from another device", 503, e.login("192.168.1.60:1", "owner", "a guess"))
+}
+
+// A name that nobody has must take as long as a wrong password, or the
+// sign-in page would tell who has a name here and who has not. How long
+// something takes cannot be told on a busy machine. How much memory it takes
+// can, and every check of a password takes plenty.
+func TestANameNobodyHasCostsAsMuchAsAWrongPassword(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	fresh, err := auth.HashPassword("a good password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, standIn := strings.Split(fresh, "$"), strings.Split(nobodysPassword, "$")
+	if len(standIn) != len(stored) || !slices.Equal(standIn[:4], stored[:4]) || len(standIn[4]) != len(stored[4]) || len(standIn[5]) != len(stored[5]) {
+		t.Errorf("what a name that nobody has is checked against is made differently (%s) from what is stored for people (%s)", strings.Join(standIn[:4], "$"), strings.Join(stored[:4], "$"))
+	}
+	var kilobytes uint64
+	if _, err := fmt.Sscanf(stored[3], "m=%d,", &kilobytes); err != nil || kilobytes < 1024 {
+		t.Fatalf("how much memory a check takes: %q %v", stored[3], err)
+	}
+	for _, name := range []string{"owner", "nobody"} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		w := e.login(remote, name, "a guess")
+		runtime.ReadMemStats(&after)
+		e.want("a wrong password for "+name, 401, w)
+		if took := after.TotalAlloc - before.TotalAlloc; took < kilobytes<<10 {
+			t.Errorf("signing in as %q took %d bytes of memory; a check of a password takes %d and more", name, took, kilobytes<<10)
+		}
+	}
+	for _, password := range []string{"", "a good password"} {
+		e.want("nobody, with the password "+strconv.Quote(password), 401, e.login("192.168.1.60:1", "nobody", password))
+	}
 }
 
 // Ten minutes on, or once it is somebody's password after all, a password
