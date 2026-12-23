@@ -102,6 +102,13 @@ func randomLife(t *testing.T, seed uint64) {
 				h.libs[folder], rel, st.Size(), st.ModTime().Unix()) > 0 {
 				f.seen, known[f.content] = p, true
 				files[p] = f
+				continue
+			}
+			// What was known of the place where it was seen last may have
+			// gone to another copy of it that turned up first.
+			if folder, rel, _ = strings.Cut(f.seen, "/"); here[folder] && count(t, h.d, `SELECT count(*) FROM files WHERE library_id=? AND rel_path=?`, h.libs[folder], rel) == 0 {
+				f.seen = ""
+				files[p] = f
 			}
 		}
 	}
