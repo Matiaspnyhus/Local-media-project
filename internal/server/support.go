@@ -23,24 +23,59 @@ func newID() string { return ids.New() }
 type logger struct {
 	mu   sync.Mutex
 	file *os.File
+	size int64 // of the file, about
 	out  io.Writer
 	path string
 }
+
+// logMost is how large the log may grow. Then it is put aside under another
+// name, in place of the one put aside before it, and a new one is begun. So
+// the two together never take up more than twice this much of the disk,
+// however much there is to say. (A variable, for the tests.)
+var logMost = int64(5 << 20)
 
 func newLogger(dataDir string, out io.Writer) (*logger, error) {
 	dir := filepath.Join(dataDir, "logs")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, "localmedia.log")
-	if st, err := os.Stat(path); err == nil && st.Size() > 5<<20 {
-		os.Rename(path, path+".old")
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
+	l := &logger{out: out, path: filepath.Join(dir, "localmedia.log")}
+	if err := l.open(); err != nil {
 		return nil, err
 	}
-	return &logger{file: f, out: out, path: path}, nil
+	l.putAside()
+	return l, nil
+}
+
+// open opens the log to write at its end.
+func (l *logger) open() error {
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	l.file, l.size = f, 0
+	if st, err := f.Stat(); err == nil {
+		l.size = st.Size()
+	}
+	return nil
+}
+
+// putAside begins a new log if this one has grown too large. The caller
+// holds mu, or is the only one who knows of the log.
+func (l *logger) putAside() {
+	if l.size <= logMost {
+		return
+	}
+	was := l.file
+	was.Close() // Windows gives no other name to a file that is open
+	if os.Rename(l.path, l.path+".old") != nil && l.size > 2*logMost {
+		// Somebody has one of the two open. That may last, but not for as
+		// long as it takes to fill the disk.
+		os.Truncate(l.path, 0)
+	}
+	if l.open() != nil {
+		l.file, l.size = was, 0 // nothing can be written to it any more; it is tried again later
+	}
 }
 
 func (l *logger) Printf(format string, args ...any) {
@@ -52,7 +87,12 @@ func (l *logger) Printf(format string, args ...any) {
 	line := time.Now().UTC().Format("2006-01-02T15:04:05Z") + " " + said + "\n"
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.file.WriteString(line)
+	n, err := l.file.WriteString(line)
+	if err != nil {
+		n = len(line)
+	}
+	l.size += int64(n)
+	l.putAside()
 	if l.out != nil {
 		io.WriteString(l.out, line)
 	}
@@ -72,27 +112,37 @@ func redact(b []byte) []byte {
 	return reToken.ReplaceAll(b, []byte("[removed]"))
 }
 
-// tail returns the last max bytes of the log, redacted.
+// tail returns the last max bytes of the log, redacted. Where the log has
+// only just been begun, the end of the one before it comes first.
 func (l *logger) tail(max int64) []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, err := os.Open(l.path)
+	b, whole := endOf(l.path, max)
+	if whole {
+		before, _ := endOf(l.path+".old", max-int64(len(b)))
+		b = append(before, b...)
+	}
+	return redact(b)
+}
+
+// endOf reads the last max bytes of a file of lines, and reports whether that
+// is all of it. If it is not, they begin with a whole line.
+func endOf(path string, max int64) (b []byte, whole bool) {
+	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, true
 	}
 	defer f.Close()
-	cut := false
 	if st, err := f.Stat(); err == nil && st.Size() > max {
 		f.Seek(-max, io.SeekEnd)
-		cut = true
-	}
-	b, _ := io.ReadAll(f)
-	if cut {
+		b, _ = io.ReadAll(f)
 		// It begins in the middle of a line, which may be the middle of an
 		// address, and half an address would not be known for one.
 		_, b, _ = bytes.Cut(b, []byte("\n"))
+		return b, false
 	}
-	return redact(b)
+	b, _ = io.ReadAll(f)
+	return b, true
 }
 
 // clientEvent is something a player reported, usually a file that would not
