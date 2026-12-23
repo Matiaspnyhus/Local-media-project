@@ -320,6 +320,16 @@ func (s *Server) loadOrCreateKey(name string) ([]byte, error) {
 	return key, err
 }
 
+// barePage begins a page the server writes itself: one message for somebody
+// it does not let in, who gets nothing of the web app. So the app's colours,
+// by day and in the evening, are repeated here; web/colours_test.go holds
+// them against the list in web/src/styles.css.
+const barePage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Local Media</title><style>
+body{background:#e8ebdf;color:#1d2822;font:1rem/1.5 system-ui,sans-serif;margin:2rem;max-width:32rem}
+h1{font:700 1.7rem/1.25 Cambria,Georgia,serif}
+@media(prefers-color-scheme:dark){body{background:#18211d;color:#f1eee2}}
+</style>`
+
 // guard wraps a handler with the checks its policy demands.
 func (s *Server) guard(rt Route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -341,7 +351,7 @@ func (s *Server) guard(rt Route) http.HandlerFunc {
 		if !s.setupDone.Load() && !local && rt.Pattern != "/health" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusForbidden)
-			io.WriteString(w, `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local Media</title><body style="font:16px system-ui;margin:2rem;max-width:32rem"><h1>Setup is not finished</h1><p>Finish the setup in the browser on the PC that runs Local Media, then open this page again.</p>`)
+			io.WriteString(w, barePage+`<h1>Setup is not finished</h1><p>Finish the setup in the browser on the PC that runs Local Media, then open this page again.</p>`)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -527,7 +537,7 @@ func (s *Server) refuseName(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local Media</title><body style="font:16px system-ui;margin:2rem;max-width:32rem"><h1>Local Media does not answer to this address</h1><p>On the PC that runs Local Media, open <b>http://localhost:%d</b>. On any other device at home, use the address with numbers that the PC shows under &ldquo;Open on another device&rdquo;.</p>`, s.port)
+	fmt.Fprintf(w, "%s<h1>Local Media does not answer to this address</h1><p>On the PC that runs Local Media, open <b>http://localhost:%d</b>. On any other device at home, use the address with numbers that the PC shows under &ldquo;Open on another device&rdquo;.</p>", barePage, s.port)
 }
 
 // passedOn reports whether a request carries any of the marks that a

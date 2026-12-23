@@ -17,21 +17,38 @@ function screenFromLocation(): Screen {
 
 export function App() {
   const [state, setState] = useState<State | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  const [tries, setTries] = useState({ now: false, n: 0 })
   const [screen, setScreen] = useState<Screen>(screenFromLocation)
 
-  const refresh = useCallback(() => {
-    api
-      .state()
-      .then((s) => {
-        if (!s.user) forget() // nothing of one person's shelf is shown to the next
-        setState(s)
-        setError('')
-      })
-      .catch((e: ApiError) => setError(e.message))
-  }, [])
-
-  useEffect(refresh, [refresh])
+  const refresh = useCallback(
+    () =>
+      api
+        .state()
+        .then((s) => {
+          if (!s.user) forget() // nothing of one person's shelf is shown to the next
+          setState(s)
+          setError(null)
+        })
+        .catch(setError),
+    [],
+  )
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+  // After signing in or out, the keyboard goes to the heading of what comes.
+  const arrive = useCallback(() => {
+    moving()
+    refresh()
+  }, [refresh])
+  // Trying again takes a moment that can be seen, even if it is clear at
+  // once that nobody answers.
+  const again = () => {
+    if (tries.now) return
+    setTries({ now: true, n: tries.n })
+    moving()
+    window.setTimeout(() => refresh().then(() => setTries({ now: false, n: tries.n + 1 })), 600)
+  }
   useEffect(() => {
     // The page finds the way back to its place on a screen by itself (see
     // useArrive): the browser would try before the lists are there.
@@ -70,25 +87,44 @@ export function App() {
   useInsertionEffect(() => {
     document.documentElement.classList.toggle('cinema', watching)
   }, [watching])
+  // And in the phone's own bars above and below the page.
+  useEffect(() => {
+    if (!watching) return
+    const tags = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name=theme-color]'))
+    const were = tags.map((tag) => tag.content)
+    const wall = getComputedStyle(document.documentElement).getPropertyValue('--wall').trim()
+    tags.forEach((tag) => (tag.content = wall))
+    return () => tags.forEach((tag, i) => (tag.content = were[i]))
+  }, [watching])
 
+  // The message is put there anew after each try, so that it is also heard
+  // each time. If the PC did answer, but with trouble of its own, nobody has
+  // to look at the Wi-Fi.
   if (error)
     return (
       <Entrance>
         <Name />
-        <h1>Cannot reach your films</h1>
-        <p className="say bad" role="alert">{error}</p>
-        <p className="dim">Is the PC switched on and awake, and is this device on the same Wi-Fi?</p>
-        <button className="primary full" onClick={refresh}>Try again</button>
+        <h1>{error.status === 0 ? 'Cannot reach your films' : 'Something went wrong on the PC'}</h1>
+        <div role="alert">
+          <p className="say bad" key={tries.n}>
+            {error.status === 0
+              ? 'Is the PC switched on and awake, is Local Media running on it, and is this device on the same Wi-Fi?'
+              : error.message}
+          </p>
+        </div>
+        <button className="primary full" onClick={again} aria-disabled={tries.now || undefined}>
+          {tries.now ? 'Trying…' : 'Try again'}
+        </button>
       </Entrance>
     )
   if (!state) return <Loading />
-  if (!state.setupDone) return <Setup onDone={refresh} />
-  if (!state.user) return <Login onDone={refresh} />
+  if (!state.setupDone) return <Setup onDone={arrive} />
+  if (!state.user) return <Login onDone={arrive} />
   if (!capsSent) return <Loading />
   const play = (id: string) => go({ name: 'watch', id })
-  if (screen.name === 'watch') return <Watch id={screen.id} onBack={back} onSignedOut={refresh} />
-  if (screen.name === 'show') return <ShowPage key={screen.id} id={screen.id} onBack={back} onPlay={play} onSignedOut={refresh} />
-  return <Library state={state} onPlay={play} onShow={(id) => go({ name: 'show', id })} onSignedOut={refresh} />
+  if (screen.name === 'watch') return <Watch id={screen.id} onBack={back} onSignedOut={arrive} />
+  if (screen.name === 'show') return <ShowPage key={screen.id} id={screen.id} onBack={back} onPlay={play} onSignedOut={arrive} />
+  return <Library state={state} onPlay={play} onShow={(id) => go({ name: 'show', id })} onSignedOut={arrive} />
 }
 
 function Loading() {

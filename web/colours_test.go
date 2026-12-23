@@ -59,6 +59,15 @@ func TestColours(t *testing.T) {
 		}
 	}
 
+	// The page for somebody who is not let in has none of the web app, so it
+	// repeats the colours of the wall and of the words on it.
+	bare := read("../internal/server/server.go")
+	for _, list := range []map[string]string{day, evening} {
+		if want := fmt.Sprintf("body{background:%s;color:%s", list["--wall"], list["--text"]); !strings.Contains(bare, want) {
+			t.Errorf("internal/server/server.go does not say %q, the colours of the wall and of the words on it", want)
+		}
+	}
+
 	// What a style sheet cannot take from its own list.
 	for name, list := range map[string]map[string]string{"light": day, "dark": evening} {
 		tag := fmt.Sprintf(`<meta name="theme-color" content="%s" media="(prefers-color-scheme: %s)" />`, list["--wall"], name)
@@ -88,7 +97,7 @@ func TestColours(t *testing.T) {
 		{4.5, "--accent", "--wall --card --accent-soft"},
 		{4.5, "--warn", "--wall --card"},
 		{4.5, "--on-accent", "--accent --accent-deep"},
-		{4.5, "--on-plate", "--plate"},
+		{4.5, "--on-plate", "--plate --plate-deep"},
 		{3, "--edge", "--wall --card --well --plate"},
 		{3, "--ring", "--wall --card --well"},
 		{3, "--warn", "--warn-soft"},

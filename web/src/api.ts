@@ -8,16 +8,21 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+// limit is after how many milliseconds without an answer to give up; a
+// browser by itself waits for a minute and more.
+async function call<T>(method: string, path: string, body?: unknown, limit?: number): Promise<T> {
   const headers: Record<string, string> = {}
   if (method !== 'GET') {
     headers['X-Requested-With'] = 'localmedia'
     headers['Content-Type'] = 'application/json'
   }
   let res: Response
+  const patience = limit ? new AbortController() : undefined
+  if (patience) window.setTimeout(() => patience.abort(), limit)
   try {
     res = await fetch(path, {
       method,
+      signal: patience?.signal,
       headers,
       credentials: 'same-origin',
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
@@ -223,7 +228,7 @@ export interface Caps {
 }
 
 export const api = {
-  state: () => call<State>('GET', '/api/state'),
+  state: () => call<State>('GET', '/api/state', undefined, 15000),
   setupFolders: (path: string) => call<Folders>('GET', '/api/setup/folders?path=' + encodeURIComponent(path)),
   setup: (name: string, password: string, folder: string) =>
     call<{ scan: Scan }>('POST', '/api/setup', { name, password, folder }),

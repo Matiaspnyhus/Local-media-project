@@ -5,7 +5,7 @@ import { Choice } from './Choice'
 import { Cover, tight } from './covers'
 import { kept, meet, useArrive } from './memory'
 import { OpenElsewhere } from './OpenElsewhere'
-import { containerLabel, count, facts, formatLength, fullName } from './words'
+import { containerLabel, count, facts, formatLength, fullName, seams, whole } from './words'
 
 const mediaErrors: Record<number, string> = {
   1: 'MEDIA_ERR_ABORTED',
@@ -214,7 +214,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
             hls.recoverMediaError()
             return
           }
-          setProblem('This film stopped while it was being repackaged for this browser. Go back and try again; if it keeps happening, export a support bundle.')
+          setProblem('This film stopped while it was being repackaged for this browser. Go back and try again; if it keeps happening, export a support bundle (under Settings).')
           report('convert-error', `${info.container} ${info.plan.method} ${data.type} ${data.details}`)
         })
         hls.loadSource(info.url)
@@ -308,7 +308,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
     if (chunkPlayer.current) return // hls.js reports its own errors, with more detail
     const code = v?.error?.code || 0
     setProblem(
-      'This browser could not play this file. If the app said it could, that is a mistake worth reporting: export a support bundle from the library page.',
+      'This browser could not play this file. If the app said it could, that is a mistake worth reporting: go back and export a support bundle (under Settings).',
     )
     report('play-error', `${info?.container} ${info?.plan.method} ${mediaErrors[code] || 'code ' + code} ${v?.error?.message || ''}`.trim())
   }
@@ -366,9 +366,9 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
         <button className="back" onClick={onBack}>← Back</button>
         <div className="watch-title">
           <h1 ref={heading} tabIndex={-1} style={tight(title)}>
-            {title}
+            {seams(title)}
           </h1>
-          {known && <p className="dim">{facts(known.durationMs > 0 && formatLength(known.durationMs), `${containerLabel(known.container)} file`)}</p>}
+          {known && <p className="dim facts">{facts(known.durationMs > 0 && formatLength(known.durationMs), `${containerLabel(known.container)} file`)}</p>}
         </div>
       </div>
       {error && <p className="say bad" role="alert">{error}</p>}
@@ -381,7 +381,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
       {info && info.plan.playable === 'no' && !tryAnyway && (
         <div className="unplayable" data-testid="play-problem">
           <div className="unplayable-cover">
-            {item && <Cover id={film ? id : item.showId || id} title={item.showTitle || item.title} year={item.year} has={!film || item.poster} />}
+            {item && <Cover id={film ? id : item.showId || id} title={item.showTitle || item.title} year={item.year} has={!film || item.poster} show={!film} />}
           </div>
           <div className="unplayable-words">
             {/* What is the matter, what to do about it, and then why. Only
@@ -395,10 +395,10 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
             <div className="controls">{elsewhere(true)}</div>
             <div className="why">
               <h3>Why it does not play here</h3>
-              <p>{info.explain}</p>
+              <p>{whole(info.explain)}</p>
               <ul>
                 {info.plan.reasons.map((r) => (
-                  <li key={r}>{r}</li>
+                  <li key={r}>{whole(r)}</li>
                 ))}
               </ul>
               {!info.plan.pcCannot && <p>Another browser or device may be able to play it.</p>}
@@ -469,13 +469,13 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
             <details className="how" data-testid="how-playing">
               <summary>{info.plan.method === 'direct' ? 'How is this playing?' : 'Why is this converting?'}</summary>
               <div className="how-body">
-                <p data-testid="how-text">{info.explain}</p>
+                <p data-testid="how-text">{whole(info.explain)}</p>
                 {info.plan.reasons.length > 0 && (
                   <>
                     <h2>Why the original file is not simply sent to this browser</h2>
                     <ul>
                       {info.plan.reasons.map((r) => (
-                        <li key={r}>{r}</li>
+                        <li key={r}>{whole(r)}</li>
                       ))}
                     </ul>
                   </>
@@ -485,7 +485,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
                     <h2>What is different from the original</h2>
                     <ul data-testid="how-lost">
                       {info.plan.lost.map((r) => (
-                        <li key={r}>{r}</li>
+                        <li key={r}>{whole(r)}</li>
                       ))}
                     </ul>
                   </>

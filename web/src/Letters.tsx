@@ -1,8 +1,9 @@
 // Letters to jump to in a long collection. They are one stop of the
 // keyboard; the arrow keys go from one letter to the next.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { firstBelow, type WallHandle } from './Wall'
+import { firstBelow } from './memory'
+import { type WallHandle } from './Wall'
 
 export const LETTERS_FROM = 40 // in a smaller collection everything is close by
 
@@ -193,8 +194,24 @@ function Sheet({ onClose, children }: { onClose: () => void; children: ReactNode
   const close = useRef<HTMLButtonElement>(null)
   const plate = () => sheet.current?.querySelector<HTMLElement>('.plates [tabindex="0"]')
   useEffect(() => plate()?.focus({ preventScroll: true }), [])
+  // The page behind it stays where it is, or whoever puts the sheet away
+  // again would have lost their place. (Its scroll bar goes for that time,
+  // and leaves its room behind.)
+  useLayoutEffect(() => {
+    const page = document.documentElement
+    const bar = window.innerWidth - page.clientWidth
+    page.style.overflow = 'hidden'
+    if (bar > 0) page.style.paddingRight = `${bar}px`
+    return () => {
+      page.style.overflow = ''
+      page.style.paddingRight = ''
+    }
+  }, [])
   const keys = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') onClose()
+    if (e.key === 'Escape') {
+      e.preventDefault() // it is not for a drawer behind the sheet as well
+      onClose()
+    }
     if (e.key !== 'Tab') return
     // The keyboard stays on the sheet, which has two stops.
     e.preventDefault()
