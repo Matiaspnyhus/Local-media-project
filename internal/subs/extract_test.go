@@ -397,7 +397,9 @@ func TestAFilmWithoutSoundIsFollowedByItsPicture(t *testing.T) {
 func TestAFileOfSubtitlesAlone(t *testing.T) {
 	tl := tools(t)
 	whole := pgs(t, 1920, 1080, twoCaptions)
-	dir, res, percents := extracted(t, tl, written(t, "alone.sup", whole))
+	film := filepath.Join(t.TempDir(), "alone.mkv")
+	made(t, tl, "-copyts", "-i", written(t, "alone.sup", whole), "-map", "0", "-c", "copy", film)
+	dir, res, percents := extracted(t, tl, film)
 	if len(res.Tracks) != 1 || res.Tracks[0].File != "p0.sup" || !res.Tracks[0].Done || res.Tracks[0].FirstMs != 2000 || res.Tracks[0].Width != 1920 || res.Tracks[0].Height != 1080 {
 		t.Fatalf("tracks: %+v", res.Tracks)
 	}
@@ -448,7 +450,7 @@ func TestFontsAloneNeedNoReading(t *testing.T) {
 // whatever the film says about itself.
 func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 	path := `C:\Films\A "quoted"; rm -rf, [in] 'x' -map 0.mkv`
-	plain := regexp.MustCompile(`^[A-Za-z0-9_.:/-]+$`)
+	plain := regexp.MustCompile(`^[A-Za-z0-9_.,:/-]+$`)
 	hostile := `ass -f null; shutdown "now" /etc/passwd`
 	seen := inventory{durationMs: 7200000}
 	for n, codec := range []string{"ass", "subrip", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "mov_text", "ssa", "webvtt", "dvb_teletext", "eia_608", hostile, ""} {
@@ -480,7 +482,7 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 		joined := "\x00" + strings.Join(a, "\x00") + "\x00"
 		copied := "\x00-bsf\x00setts=dts=N-1e9\x00-avoid_negative_ts\x000\x00-f\x00matroska\x00"
 		for _, want := range []string{
-			"\x00-copyts\x00-i\x00", "\x00-nostdin\x00", "\x00-y\x00",
+			"\x00-copyts\x00-protocol_whitelist\x00file\x00-format_whitelist\x00", "\x00-nostdin\x00", "\x00-y\x00",
 			"-dump_attachment:t:0\x00fonts/f0\x00", "-dump_attachment:t:3\x00fonts/f3\x00", "-dump_attachment:t:4\x00fonts/f4\x00",
 			// Every track is copied out as it is, and its file is written
 			// from that copy afterwards.

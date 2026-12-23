@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // Convert says how a film's picture is converted. A Spec that has one is
@@ -192,7 +194,7 @@ func convertArgs(spec Spec, startSeg int) []string {
 		// asTheFilmIs.
 		a = append(a, "-reinit_filter:v", "0")
 	}
-	a = append(a, "-i", spec.Path)
+	a = append(a, onefile.Film(spec.Path)...)
 
 	// The picture, step by step. First all frames are made to be of one kind.
 	chain := c.asTheFilmIs()

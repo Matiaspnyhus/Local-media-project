@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
 )
 
@@ -310,15 +311,16 @@ func (s *Server) runSubtitleJob(ctx context.Context, job *subtitleJob, path stri
 	case <-ctx.Done():
 		return
 	}
-	from := path
+	from := onefile.Film(path)
 	var text []byte
 	if beside {
+		from = onefile.Captions(path)
 		if text = twoByteText(path); text != nil {
-			from = "pipe:0"
+			from = onefile.CaptionText()
 		}
 	}
-	cmd := exec.CommandContext(ctx, s.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-sub_charenc_mode", "ignore", "-i", from,
-		"-map", "0:s:"+strconv.Itoa(n), "-f", "webvtt", "pipe:1")
+	a := append([]string{"-hide_banner", "-nostdin", "-loglevel", "error", "-sub_charenc_mode", "ignore"}, from...)
+	cmd := exec.CommandContext(ctx, s.ffmpeg, append(a, "-map", "0:s:"+strconv.Itoa(n), "-f", "webvtt", "pipe:1")...)
 	hideWindow(cmd)
 	if text != nil {
 		cmd.Stdin = bytes.NewReader(text)

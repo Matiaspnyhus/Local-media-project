@@ -39,7 +39,7 @@ export const films = [
     plot: 'Strangers share a compartment for one night and agree never to say where they are really going.' },
   { title: 'Everyone at the Table Is Lying', year: 2022, mins: 119, art: ['table', '#6e1f28', '#f1e4d1', '#c98d3f', '#2b1416'], type: 'sans',
     plot: 'Eight guests, seven chairs. A dinner party where the only honest person is the one who was not invited.', main: true },
-  { title: 'The Glass Orchard', year: 2024, mins: 138, art: ['orchard', '#f7e3da', '#e9a6a0', '#8c5a78', '#3b2c4a'], type: 'thin', hdr: true,
+  { title: 'The Glass Orchard', year: 2024, mins: 138, art: ['orchard', '#f7e3da', '#e9a6a0', '#8c5a78', '#3b2c4a'], type: 'thin', hdr: true, endless: true,
     plot: 'In a greenhouse the size of a town, a gardener grows the last apple tree and a great many excuses.' },
   { title: 'Kestrel Down', year: 1979, mins: 96, old: true,
     plot: 'A pilot walks out of the hills three days after his own funeral.' },
@@ -357,7 +357,10 @@ export async function makeLibrary(browser, parent, ffmpeg) {
     const name = f.year ? `${plain} (${f.year})` : plain
     const folder = f.home ? ['Home videos'] : ['Films', name]
     const ext = f.old ? '.avi' : f.main || f.hdr || i % 4 === 2 ? '.mkv' : '.mp4'
-    const tags = f.main ? ['-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default', '-metadata:s:a:1', 'language=nor', '-disposition:a:1', '0'] : ext === '.mp4' ? ['-movflags', '+faststart'] : []
+    // Made as if it were sent live, a film does not say how long it is. Such a
+    // one can only be sent as it is, never repackaged or converted, so there
+    // is a film here that cannot be played.
+    const tags = f.endless ? ['-live', '1'] : f.main ? ['-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default', '-metadata:s:a:1', 'language=nor', '-disposition:a:1', '0'] : ext === '.mp4' ? ['-movflags', '+faststart'] : []
     await lengthen(await clip(f, 'film' + i), f.mins + (i % 7) / 7, tags, inFolder(...folder, name + ext))
     if (!f.noPlot) writeFileSync(inFolder(...folder, name + '.nfo'), nfo('movie', f))
     if (f.art) await photo(posterPage(f), 500, 750, inFolder(...folder, 'poster.jpg'))

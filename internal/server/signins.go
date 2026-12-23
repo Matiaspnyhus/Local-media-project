@@ -90,6 +90,7 @@ func (s *Server) noteUse(signIn string, used int64) {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
+		defer s.survive("noting when a device was last used")
 		for s.writeUses() {
 		}
 	}()

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"math"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // FactsVersion is the number of the way PictureFacts are found. Facts that
@@ -627,7 +630,7 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 		return PictureFacts{}, errors.New("ffprobe is not available")
 	}
 	look := func(tracks string, a ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, ffprobe, append(append([]string{"-v", "error", "-select_streams", tracks}, a...), "-of", "json", path)...)
+		cmd := exec.CommandContext(ctx, ffprobe, slices.Concat([]string{"-v", "error", "-select_streams", tracks}, a, []string{"-of", "json"}, onefile.Film(path))...)
 		hideWindow(cmd)
 		out, err := cmd.Output()
 		if err != nil {

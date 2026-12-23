@@ -150,6 +150,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // Kind says what a subtitle track is made of.
@@ -583,8 +585,8 @@ func inspect(ctx context.Context, wait patience, ffprobe, file string) (inventor
 		return inventory{}, errors.New("ffprobe is not available")
 	}
 	out, err := inTime(ctx, wait.look, func(ctx context.Context) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json",
-			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition", "-i", file)
+		cmd := exec.CommandContext(ctx, ffprobe, append([]string{"-v", "error", "-print_format", "json",
+			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition"}, onefile.Film(file)...)...)
 		hideWindow(cmd)
 		cmd.WaitDelay = wait.stop
 		out, err := cmd.Output()

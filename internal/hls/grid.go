@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // Grid says where a film is cut into chunks: the time each chunk begins, in
@@ -226,8 +228,8 @@ func PlainCuts(ctx context.Context, ffprobe, path string, durationMs int64) Grid
 // kind of file.
 func clockStart(ctx context.Context, ffprobe, path string) (startMs, leadMs int64, format string) {
 	// The start as the file states it, and the first frame stored in it.
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
-		"-show_entries", "packet=pts_time:stream=start_time:format=format_name", "-of", "default=noprint_wrappers=1", path)
+	cmd := exec.CommandContext(ctx, ffprobe, append([]string{"-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+		"-show_entries", "packet=pts_time:stream=start_time:format=format_name", "-of", "default=noprint_wrappers=1"}, onefile.Film(path)...)...)
 	hideWindow(cmd)
 	out, _ := cmd.Output()
 	started, first := false, math.NaN()
@@ -268,7 +270,8 @@ func keyFrames(ctx context.Context, ffprobe, path, intervals string) (keys []int
 	if intervals != "" {
 		a = append(a, "-read_intervals", intervals)
 	}
-	cmd := exec.CommandContext(ctx, ffprobe, append(a, "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path)...)
+	a = append(append(a, "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0"), onefile.Film(path)...)
+	cmd := exec.CommandContext(ctx, ffprobe, a...)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {

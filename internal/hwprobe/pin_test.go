@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // The processor's words in this package are a copy of the program's own, and
@@ -125,6 +126,19 @@ func asked(t *testing.T, f *film, g hls.Grid, c hls.Convert) []string {
 		var one []string
 		if json.Unmarshal([]byte(line), &one); slices.Contains(one, "-i") {
 			words = one
+		}
+	}
+	return asItsOwn(words, f.file)
+}
+
+// asItsOwn takes out the rule that ffmpeg may open this one film and nothing
+// else. The program needs it, because films come from anywhere; those here are
+// made by the test itself. It is no part of what the converter does with them.
+func asItsOwn(words []string, file string) []string {
+	rule := onefile.Film(file)
+	for i := 0; i+len(rule) <= len(words); i++ {
+		if slices.Equal(words[i:i+len(rule)], rule) {
+			return slices.Concat(words[:i], []string{"-i", file}, words[i+len(rule):])
 		}
 	}
 	return words

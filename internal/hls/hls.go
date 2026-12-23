@@ -43,6 +43,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // SegmentSeconds is how long each chunk is meant to be. Chunks are cut at
@@ -871,7 +873,7 @@ func args(spec Spec, startSeg int) []string {
 			a = append(a, "-ss", fmt.Sprintf("%d.%03d", at/1000, at%1000), "-noaccurate_seek")
 		}
 	}
-	a = append(a, "-i", spec.Path, "-map", "0:v:0", "-c:v", "copy")
+	a = append(append(a, onefile.Film(spec.Path)...), "-map", "0:v:0", "-c:v", "copy")
 	if spec.VideoCodec == "hevc" {
 		a = append(a, "-tag:v", "hvc1")
 	}

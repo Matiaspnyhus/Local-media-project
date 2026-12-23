@@ -9,11 +9,11 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {}
-  if (method !== 'GET') {
-    headers['X-Requested-With'] = 'localmedia'
-    headers['Content-Type'] = 'application/json'
-  }
+  // This mark is what no other website can put on a request to the PC. The
+  // list of the PC's folders is only given to a request that bears it, so it
+  // is on questions too, not only on what changes something.
+  const headers: Record<string, string> = { 'X-Requested-With': 'localmedia' }
+  if (method !== 'GET') headers['Content-Type'] = 'application/json'
   let res: Response
   try {
     res = await fetch(path, {

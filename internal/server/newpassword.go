@@ -22,8 +22,10 @@ import (
 // there chooses "Set a new password" in the menu of the icon beside the
 // clock. The program makes a code and opens a page of its own with the
 // code in the address; the page asks for a new password and sends it back
-// together with the code. The owner has the new password then, everybody
-// is signed out everywhere, and the browser that was used is signed in.
+// together with the code. The owner has the new password then and is
+// signed out everywhere else, and the browser that was used is signed in.
+// The others stay signed in: a password that was forgotten is no sign that
+// anybody has broken in, and the owner can sign people out one by one.
 //
 // Where there is no icon, a start of the program with --new-password does
 // the same, also while another copy is running (see AskForNewPassword).
@@ -155,7 +157,7 @@ func (s *Server) handleNewPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, failed)
 		return
 	}
-	ended, err := s.setPassword(owner, hash, "", `TRUE`) // everybody's sign-ins
+	ended, err := s.setPassword(owner, hash, "", `user_id=?`, owner)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, failed)
 		return
@@ -164,7 +166,7 @@ func (s *Server) handleNewPassword(w http.ResponseWriter, r *http.Request) {
 	// Wrong tries made before this, by whoever had forgotten the password,
 	// are nothing to wait ten minutes for any more.
 	s.limiter.forget()
-	s.log.Printf("a new password was set for the owner on this PC, which ended %d sign-ins", ended)
+	s.log.Printf("a new password was set for the owner on this PC, which ended %d of their sign-ins", ended)
 	if err := s.startSession(w, r, owner, hash); err != nil {
 		writeErr(w, http.StatusInternalServerError, "The new password is saved, but signing in did not work. Please sign in with it.")
 		return

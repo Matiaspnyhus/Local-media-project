@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
 )
 
@@ -533,7 +534,7 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	const alike = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,scale=3840:1600:flags=bicubic:interl=-1,"
 	const ordinary = ",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL" +
 		",setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v] -map [v]"
-	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 -i film.mkv" +
+	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 " + strings.Join(onefile.Film("film.mkv"), " ") +
 		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset veryfast -crf 22 -maxrate 10000k -bufsize 20000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 3,6,9,12,15,18,21,24 -map 0:a:1 -c:a copy" + out
@@ -545,7 +546,7 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	// drops what comes before three frames ahead of the cut, and asks for
 	// key frames from this cut on.
 	spec.AudioCopy, c.Preset, c.MaxRateK = false, SuperFast, 5000
-	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 -i film.mkv" +
+	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 " + strings.Join(onefile.Film("film.mkv"), " ") +
 		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset superfast -crf 22 -maxrate 5000k -bufsize 10000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 15,18,21,24 -map 0:a:1 -af atrim=start=14.890 -c:a aac -ac 2 -b:a 192k" + out

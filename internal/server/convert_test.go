@@ -1174,7 +1174,7 @@ func TestAMissingFilmIsNotLookedAt(t *testing.T) {
 	}
 	ffprobe := newCounted(t, `'`+e.s.ffprobe+`' "$@"`)
 	e.s.ffprobe = ffprobe.Path
-	if w := e.do("POST", "/api/items/"+film+"/play", remote, c, nil); w.Code != 404 || !strings.Contains(w.Body.String(), "not available right now") {
+	if w := e.do("POST", "/api/items/"+film+"/play", remote, c, nil); w.Code != 404 || !strings.Contains(w.Body.String(), "not where it was") {
 		t.Errorf("play of a film whose file is gone: %d %s", w.Code, w.Body)
 	}
 	if n := ffprobe.runs(); n != 0 {

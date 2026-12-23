@@ -199,11 +199,13 @@ func (a *actor) heard(in io.Reader) {
 	}
 }
 
-// after returns what follows an argument on the stand-in's command line.
+// after returns what follows an argument on the stand-in's command line. (A
+// film is given with "file:" before its name, see package onefile; that is
+// left out.)
 func (a *actor) after(arg string) string {
 	for i, x := range a.Args[:len(a.Args)-1] {
 		if x == arg {
-			return a.Args[i+1]
+			return strings.TrimPrefix(a.Args[i+1], "file:")
 		}
 	}
 	return ""

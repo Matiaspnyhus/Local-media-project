@@ -1087,7 +1087,14 @@ try {
   await step('forty films have letters to jump to, in the order the PC keeps, keyboard only', async () => {
     const names = ['12 Lanterns', '7 Bridges', "'Til the Tide Turns", 'A', 'A Blue Door', 'An Open Window', 'The Amber Ferry', 'Amber Road', 'Anchor', 'the quiet Harbour', 'The Zither', 'Theatre Street', 'Åse on the Ice', 'Élan']
     for (let i = 0; names.length < 36; i++) names.push(`${i % 3 ? '' : 'The '}${'Copper,Distant,Early,Hollow,Kestrel,Last,Midnight,Orchard,Paper,Silver,Winter'.split(',')[i % 11]} ${i % 2 ? 'Signal' : 'Kitchen'}`)
-    for (const n of names) copyFileSync(join(here, 'fixtures', 'Test Clip.mp4'), join(media, `${n} (2001).mp4`))
+    // Exact copies of one file are one film to the PC, whatever they are called,
+    // so each gets its name written into it, in a box that players skip.
+    const clip = readFileSync(join(here, 'fixtures', 'Test Clip.mp4'))
+    for (const n of names) {
+      const box = Buffer.from('....free' + n)
+      box.writeUInt32BE(box.length)
+      writeFileSync(join(media, `${n} (2001).mp4`), Buffer.concat([clip, box]))
+    }
     assert.equal(await setupPage.locator('.plates').count(), 0, 'four films need no letters')
     await focusByText(setupPage, 'Look for new files')
     await setupPage.keyboard.press('Enter')

@@ -552,14 +552,7 @@ func TestNamesThatLookLikeSomethingElse(t *testing.T) {
 func TestEveryStartOfAHelperAsksHere(t *testing.T) {
 	except := map[string]string{
 		"internal/hls/abilities.go": "asks the converter what it can do, and gives it no file",
-		// These wait until the work that goes on in them elsewhere is done.
-		"internal/hls/hls.go":        "to be changed",
-		"internal/hls/convert.go":    "to be changed",
-		"internal/hls/facts.go":      "to be changed",
-		"internal/hls/grid.go":       "to be changed",
-		"internal/subs/extract.go":   "to be changed",
-		"internal/subs/subs.go":      "to be changed",
-		"internal/server/helpers.go": "to be changed",
+		"internal/hwprobe/words.go": "tests the graphics card with films this program has drawn itself",
 	}
 	// A line that starts a helper, or that names a file for it to read.
 	starts := regexp.MustCompile(`exec\.Command(Context)?\(.*(?i:ffmpeg|ffprobe)|"-i"`)

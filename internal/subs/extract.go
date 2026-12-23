@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // Tools are the two programs this package runs.
@@ -211,7 +213,7 @@ func (j job) args(film string) []string {
 	// little off zero in most films and hours off in a TV recording, and
 	// the subtitles would be on a different clock from the picture they
 	// are later laid over.
-	a = append(a, "-copyts", "-i", film)
+	a = append(append(a, "-copyts"), onefile.Film(film)...)
 	for n, f := range j.forms {
 		if f == formNone {
 			continue

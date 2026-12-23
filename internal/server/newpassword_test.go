@@ -58,12 +58,12 @@ func TestAForgottenPasswordIsReplacedOnThePC(t *testing.T) {
 		Ended int
 	}
 	decode(t, w, &out)
-	if w.Code != 200 || !out.OK || out.Name != "owner" || out.Ended != 2 || browser == nil {
+	if w.Code != 200 || !out.OK || out.Name != "owner" || out.Ended != 1 || browser == nil {
 		t.Fatalf("setting a new password: %d %s, cookie %v", w.Code, w.Body, browser)
 	}
 	e.want("the browser it was set in", 200, e.do("GET", "/api/people", local, browser, nil))
 	e.want("the owner's phone", 401, e.do("GET", "/api/movies", remote, phone, nil))
-	e.want("the kid's TV", 401, e.do("GET", "/api/movies", remote, kid, nil))
+	e.want("the kid's TV, which has nothing to do with it", 200, e.do("GET", "/api/movies", remote, kid, nil))
 	e.want("the old password", 401, e.login(remote, "owner", "a good password"))
 	e.want("the new password", 200, e.login(remote, "owner", "a brand new password"))
 	e.want("the kid, with the password they had", 200, e.login(remote, "kid", "the kid's password"))

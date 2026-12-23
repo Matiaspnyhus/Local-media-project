@@ -128,7 +128,7 @@ const screens = {
     await p.waitForFunction(() => document.querySelector('[data-testid=elsewhere-offer]') || /Opened/.test(document.querySelector('[data-testid=elsewhere-said]').textContent))
     return 'whole'
   } },
-  'unplayable': { state: 'full', about: 'a film this device and this PC cannot play', take: async (p) => {
+  'unplayable': { state: 'full', about: 'a film this device cannot play and this PC cannot convert, as it does not say how long it is', take: async (p) => {
     await watch(p, 'The Glass Orchard')
     await p.waitForSelector('div[data-testid=play-problem]')
   } },
