@@ -382,6 +382,10 @@ const (
 	standInLogVar = "LM_SUBS_STANDIN_LOG"
 	// A file that grows for as long as a stand-in that hangs is there.
 	standInAliveVar = "LM_SUBS_STANDIN_ALIVE"
+	// What the stand-in for ffmpeg says on its clock, in thousandths of a
+	// second with spaces between them, if not the usual. It then also says
+	// that it has met something in the film that it cannot make out.
+	standInClockVar = "LM_SUBS_STANDIN_CLOCK"
 )
 
 func standInTools(t *testing.T, how string) Tools {
@@ -435,7 +439,7 @@ const letGoEnding = ".end"
 // seconds of sound, a styled track, a text track, a disc's picture track
 // and a font.
 const standInFilm = `{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [
- {"codec_type": "audio", "codec_name": "ac3"},
+ {"codec_type": "audio", "codec_name": "ac3", "duration": "100.000000"},
  {"codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "eng"}},
  {"codec_type": "subtitle", "codec_name": "subrip"},
  {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle"},
@@ -603,9 +607,16 @@ func standIn(how string) {
 			os.Exit(2)
 		}
 	}
+	times := strings.Fields(os.Getenv(standInClockVar))
 	tell := func(clock any) {
-		if followed != "" {
+		if followed != "" && len(times) == 0 {
 			fmt.Println(clock)
+		}
+	}
+	if len(times) > 0 {
+		fmt.Fprintln(os.Stderr, "[in#0/matroska,webm @ 0x1] 0x00 at pos 5 (0x5) invalid as first byte of an EBML number")
+		if followed != "" {
+			fmt.Println(strings.Join(times, "\n"))
 		}
 	}
 	tell("# timecode format v2")
