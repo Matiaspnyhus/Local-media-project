@@ -641,7 +641,7 @@ func TestPressingPlayOnAConvertedFilmWhileTheIdleCheckIsStopping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for round := 0; round < 3; round++ {
+	for round, next := range []int{4, 1, 4} { // not made yet; made already, if the PC is quick; not made yet
 		if _, err := m.Segment(bg, token, 10*round); err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
@@ -649,9 +649,9 @@ func TestPressingPlayOnAConvertedFilmWhileTheIdleCheckIsStopping(t *testing.T) {
 		arrive(t, reached) // within a second or so: the idle check is stopping ffmpeg
 		play := make(chan error, 1)
 		go func() {
-			b, err := m.Segment(bg, token, 10*round+1)
+			b, err := m.Segment(bg, token, 10*round+next)
 			if err == nil {
-				if what := wholeChunk(spec, header, b, 10*round+1); what != "" {
+				if what := wholeChunk(spec, header, b, 10*round+next); what != "" {
 					err = errors.New(what)
 				}
 			}

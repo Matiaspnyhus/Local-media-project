@@ -358,9 +358,16 @@ func standInData(ms float64) []byte {
 // at 0, 3003, 6006, ... 24024 ms, its picture converted.
 func standInSpec(t *testing.T) Spec {
 	t.Helper()
-	g, c := Lattice(0, 24983, 25025, 24000, 1001)
+	return standInFilm(t, 9)
+}
+
+// standInFilm is the same film, as long as is wanted.
+func standInFilm(t *testing.T, chunks int) Spec {
+	t.Helper()
+	end := int64(chunks-1)*3003 + 1001
+	g, c := Lattice(0, end-42, end, 24000, 1001)
 	c.W, c.H, c.MaxRateK, c.LeadMs = 320, 180, 2500, 2000
-	if err := c.fits(g); err != nil || len(g.Cuts) != 9 {
+	if err := c.fits(g); err != nil || len(g.Cuts) != chunks {
 		t.Fatalf("the stand-in's film: %v %v", err, g.Cuts)
 	}
 	return Spec{Path: "film.mkv", Grid: g, AudioTrack: 0, Convert: &c}
