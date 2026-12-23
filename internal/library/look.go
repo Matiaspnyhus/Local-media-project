@@ -492,10 +492,11 @@ func (l *look) match() error {
 		}
 	}
 	for at, list := range rivals {
-		// (Or several that are copies of each other: it was renamed, and
-		// copied as well. Then it does not matter which of them it is.)
+		// (Or several, if all are new and copies of each other: it was
+		// renamed, and copied as well. Then it does not matter which of
+		// them it is.)
 		p := list[0].fingerprint()
-		if len(bare[at]) == 1 && (len(list) == 1 || p != "" && !slices.ContainsFunc(list, func(s *spot) bool { return s.fingerprint() != p })) {
+		if len(bare[at]) == 1 && (len(list) == 1 || p != "" && !slices.ContainsFunc(list, func(s *spot) bool { return s.own != nil || s.fingerprint() != p })) {
 			list[0].takes(bare[at][0])
 		}
 	}
