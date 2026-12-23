@@ -163,6 +163,16 @@ func newestFirst(c []dated, now time.Time) []dated {
 	return c
 }
 
+// NewestCopy says when the newest copy was made, whichever kind it is. It
+// is the zero time if there is none.
+func NewestCopy(dataDir string, now time.Time) time.Time {
+	dir := filepath.Join(dataDir, backupDir)
+	if all := newestFirst(append(copiesIn(dir), copiesIn(filepath.Join(dir, dailyDir))...), now); len(all) > 0 {
+		return all[0].at
+	}
+	return time.Time{}
+}
+
 // once opens a database file for a single question or two.
 func once(path, params string) (*sql.DB, error) {
 	d, err := sql.Open("sqlite", address(path, params))
