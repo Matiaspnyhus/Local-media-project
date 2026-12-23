@@ -49,8 +49,8 @@ func children(body []byte, fn func(typ string, body []byte)) {
 	}
 }
 
-// videoTrack is the picture track's number and its clock's ticks per second.
-type videoTrack struct {
+// track is a track's number and its clock's ticks per second.
+type track struct {
 	id    uint32
 	scale uint32
 	// edit is the tick of the track's clock that the header says is shown
@@ -63,8 +63,18 @@ type videoTrack struct {
 }
 
 // findVideo reads the header (the body of a moov box) for the picture track.
-func findVideo(moov []byte) videoTrack {
-	v := videoTrack{id: 1, scale: 0}
+func findVideo(moov []byte) track {
+	v := findTrack(moov, "vide")
+	if v.scale == 0 {
+		v.id, v.scale = 1, 1000
+	}
+	return v
+}
+
+// findTrack reads the header for the first track of a kind: "vide" is the
+// picture, "soun" the sound. Its scale is 0 if there is none.
+func findTrack(moov []byte, kind string) track {
+	var v track
 	children(moov, func(typ string, trak []byte) {
 		if typ != "trak" || v.scale != 0 {
 			return
@@ -104,13 +114,10 @@ func findVideo(moov []byte) videoTrack {
 				})
 			}
 		})
-		if handler == "vide" && scale > 0 {
-			v = videoTrack{id: id, scale: scale, edit: edit, editAt: editAt}
+		if handler == kind && scale > 0 {
+			v = track{id: id, scale: scale, edit: edit, editAt: editAt}
 		}
 	})
-	if v.scale == 0 {
-		v.scale = 1000
-	}
 	return v
 }
 
@@ -157,7 +164,9 @@ func setNumber(b []byte, v int64) {
 }
 
 // fragmentStart returns when the key frame that opens a fragment (the body
-// of a moof box) is shown, in milliseconds on the converter's clock.
+// of a moof box) is shown, in milliseconds on the converter's clock. Asked
+// for the sound track, it returns when the sound in the fragment begins; ok
+// says whether the fragment has any of the track that was asked for.
 //
 // That is not the time the fragment is stamped with, which is when the key
 // frame is decoded: frames are stored in the order they are decoded, and how
@@ -167,7 +176,7 @@ func setNumber(b []byte, v int64) {
 // shown at, so that is the time a fragment is filed by.
 //
 // stamp is where in the fragment the time it is stamped with is written.
-func fragmentStart(moof []byte, v videoTrack) (ms float64, stamp []byte, ok bool) {
+func fragmentStart(moof []byte, v track) (ms float64, stamp []byte, ok bool) {
 	children(moof, func(typ string, traf []byte) {
 		if typ != "traf" || ok {
 			return
@@ -194,7 +203,7 @@ func fragmentStart(moof []byte, v videoTrack) (ms float64, stamp []byte, ok bool
 				}
 			}
 		})
-		if at != nil && id == v.id {
+		if at != nil && id == v.id && v.scale != 0 {
 			t := number(at)
 			if len(at) == 4 {
 				t = int64(binary.BigEndian.Uint32(at)) // the short form has no sign
@@ -231,4 +240,64 @@ func firstShownAfter(b []byte) int64 {
 		return int64(binary.BigEndian.Uint32(b[at : at+4]))
 	}
 	return int64(int32(binary.BigEndian.Uint32(b[at : at+4])))
+}
+
+// fragmentLength returns how long all a fragment has of a track lasts, in
+// milliseconds. ffmpeg writes that down for every frame and every piece of
+// sound: once for all of them if they are of one length, or for each.
+func fragmentLength(moof []byte, v track) float64 {
+	var ticks int64
+	children(moof, func(typ string, traf []byte) {
+		if typ != "traf" || v.scale == 0 {
+			return
+		}
+		var id uint32
+		var each int64
+		children(traf, func(typ string, b []byte) {
+			switch {
+			case typ == "tfhd" && len(b) >= 8:
+				id = binary.BigEndian.Uint32(b[4:8])
+				flags, at := binary.BigEndian.Uint32(b[0:4]), 8
+				if flags&0x1 != 0 {
+					at += 8
+				}
+				if flags&0x2 != 0 {
+					at += 4
+				}
+				if flags&0x8 != 0 && len(b) >= at+4 {
+					each = int64(binary.BigEndian.Uint32(b[at : at+4]))
+				}
+			case typ == "trun" && len(b) >= 8 && id == v.id:
+				ticks += allLast(b, each)
+			}
+		})
+	})
+	return float64(ticks) * 1000 / float64(max(v.scale, 1))
+}
+
+// allLast reads a list of frames (the body of a trun box) for how many
+// ticks they last together. each is how long one lasts if the list does not
+// say.
+func allLast(b []byte, each int64) (ticks int64) {
+	flags, n := binary.BigEndian.Uint32(b[0:4]), int64(binary.BigEndian.Uint32(b[4:8]))
+	if flags&0x100 == 0 {
+		return n * each
+	}
+	// After up to two values for the list as a whole come up to four for each
+	// frame, of which how long it lasts is the first.
+	at, size := 8, 0
+	for _, present := range []uint32{0x1, 0x4} {
+		if flags&present != 0 {
+			at += 4
+		}
+	}
+	for _, present := range []uint32{0x100, 0x200, 0x400, 0x800} {
+		if flags&present != 0 {
+			size += 4
+		}
+	}
+	for ; n > 0 && len(b) >= at+4; n, at = n-1, at+size {
+		ticks += int64(binary.BigEndian.Uint32(b[at : at+4]))
+	}
+	return ticks
 }
