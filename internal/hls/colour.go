@@ -137,7 +137,8 @@ func (f PictureFacts) rgb() bool {
 //
 //   - The matrix is BT.709's for a picture stored with 720 lines or more, and
 //     BT.601's for a smaller one. That goes by the lines alone, as it does in
-//     browsers: a wide film cut down to 1280 by 534 counts as a small one.
+//     browsers: a wide film cut down to 1280 by 534 counts as a small one,
+//     unless its bars are stored and only not to be seen.
 //   - The primaries go with the matrix: BT.709's with BT.709's. With BT.601's
 //     they are those of American television in a small picture, and BT.709's in
 //     a large one, which was only given the wrong matrix.
@@ -153,7 +154,7 @@ func (f PictureFacts) Colour() Colour {
 	// the range, which is followed when they are turned into others.)
 	c.Full = !c.RGB && c.Light != DolbyVision && (f.Range == "pc" || strings.HasPrefix(f.Pixels, "yuvj"))
 	m, p := matrices[f.Matrix], primaries[f.Primaries]
-	hd := f.Height >= hdLines
+	hd := f.Height+f.CutLines >= hdLines
 	switch {
 	case m != "" && !c.RGB:
 	case c.Light != NormalLight || p == "bt2020":

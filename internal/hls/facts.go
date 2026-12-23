@@ -50,12 +50,14 @@ type PictureFacts struct {
 	// SarNum:SarDen is the shape of one pixel (1:1 is square; DVDs and some
 	// broadcasts have pixels that are wider or narrower). Rotation is how far
 	// the picture is to be turned to stand upright, as phones record it: 0,
-	// 90, 180 or 270.
+	// 90, 180 or 270. CutLines is how many lines Height lacks for those
+	// edges: there is one thing that goes by all of them (see Colour).
 	Width    int `json:"width"`
 	Height   int `json:"height"`
 	SarNum   int `json:"sarNum"`
 	SarDen   int `json:"sarDen"`
 	Rotation int `json:"rotation,omitempty"`
+	CutLines int `json:"cutLines,omitempty"`
 	// FieldOrder says whether each frame is one picture ("progressive") or
 	// two half-pictures taken at different moments, as on TV ("tt", "bb",
 	// "tb", "bt"), going by the start of the film. It is what the file says,
@@ -447,6 +449,7 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 		// them off before the first step here gets to see a frame, and an
 		// older one knows nothing about it.
 		f.Width, f.Height = less(f.Width, d.Left, d.Right), less(f.Height, d.Top, d.Bottom)
+		f.CutLines = s.Height - f.Height
 	}
 	if f.DoVi == 0 && said(frame.Transfer) == "" && f.Range == "pc" {
 		// Dolby Vision has its profile written on the file. Where that was
