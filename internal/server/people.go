@@ -308,6 +308,7 @@ func (s *Server) handleRemovePerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ended(done)
+	s.limiter.forgetFor(id) // they may be added again, with a new password
 	s.log.Printf("the owner took a person out")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

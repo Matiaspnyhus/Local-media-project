@@ -228,8 +228,14 @@ func TestANewPasswordIsNotHeldUpByTriesAtTheOldOne(t *testing.T) {
 
 	// And for somebody who tried before the owner had added them.
 	turnedAway("before Robin has been added", tablet, "Robin", "Robin's first password")
-	e.add(owner, "Robin", "Robin's first password")
+	robin := e.add(owner, "Robin", "Robin's first password")
 	e.want("Robin, added now", 200, e.login(tablet, "Robin", "Robin's first password"))
+
+	// Some owners will rather take somebody out and add them again.
+	turnedAway("a password Robin half remembers", tablet, "Robin", "Robin's first password")
+	e.want("taking Robin out", 200, e.do("DELETE", "/api/people/"+robin, remote, owner, nil))
+	e.add(owner, "Robin", "Robin's second password")
+	e.want("Robin, added again", 200, e.login(tablet, "Robin", "Robin's second password"))
 }
 
 // A new password for one person must not give anybody new guesses at another
