@@ -504,16 +504,36 @@ type cutFailure struct {
 //     made longer by what has been added since (see longer). Only when there
 //     is twice as much of the film as there was then is it searched anew.
 //     All these searches together then read at most twice what one of the
-//     finished film does, however often it is played.
+//     finished film does, however often it is played;
+//   - what a search that failed left is used in this way only while the file
+//     goes on being written (see beingWritten).
 type cutFilm struct {
-	Head string `json:"head,omitempty"` // what its file begins with (see headOf)
-	Size int64  `json:"size,omitempty"`
+	Head  string `json:"head,omitempty"` // what its file begins with (see headOf)
+	Size  int64  `json:"size,omitempty"`
+	mtime int64  // the date of its file
 }
 
 // grewFrom says that this is the film it was, with more of it there, and not
 // yet so much more that it is worth searching anew.
 func (f cutFilm) grewFrom(was cutFilm) bool {
 	return f.Head != "" && f.Head == was.Head && f.Size >= was.Size && f.Size < 2*was.Size
+}
+
+// beingWritten says that the film's file, which has changed since it was as
+// it was then, is still being written. A film that is being copied to the disk
+// cannot be searched, because the part that is missing has no key frames. Once
+// it is there, it can. The fault: the plain list that was left by a search
+// during the copying was used for the whole film as well, until the library
+// was next looked over. Such a list can end in chunks that are never made, and
+// then the film was closed with an error just before its end.
+//
+// Writing to a file moves its date on, and a program that copies one gives it
+// the original's date when it is done. So a date from before the last minute
+// says that the file is finished. Windows, though, may leave the date where it
+// was for as long as a program has the file open to write to it: a file that
+// has grown and kept its date is not finished either.
+func (f cutFilm) beingWritten(was cutFilm) bool {
+	return f.mtime == was.mtime || time.Since(time.Unix(f.mtime, 0)) < time.Minute
 }
 
 // headOf stands for what a file begins with. That stays the same while the
@@ -645,7 +665,7 @@ func (s *Server) grid(ctx context.Context, fileID, path string, size, mtime, dur
 			h.cutMu.Unlock()
 			return hls.Uniform(durationMs)
 		}
-		run = &cutSearch{asked: time.Now(), film: cutFilm{Size: size}, done: make(chan struct{})}
+		run = &cutSearch{asked: time.Now(), film: cutFilm{Size: size, mtime: mtime}, done: make(chan struct{})}
 		h.cutRuns[key] = run
 		s.background.Add(1)
 		go s.findCuts(run, key, fileID, stamp, path, mtime, durationMs)
@@ -743,14 +763,14 @@ func (h *helpers) aloneAt(ctx context.Context, fileID string, run *cutSearch) bo
 
 // cutsSoFar is the list of cuts for a film whose file is still being
 // written, if there is a list from when there was less of it. After a search
-// that failed that is the plain one, for as long as the failure is
-// remembered.
+// that failed that is the plain one, for as long as the failure is remembered
+// and the file goes on being written.
 func (s *Server) cutsSoFar(fileID string, film cutFilm, durationMs int64) (hls.Grid, bool) {
 	h := s.helpers
 	h.cutMu.Lock()
 	f, failed := h.cutFails[fileID]
 	h.cutMu.Unlock()
-	if failed && film.grewFrom(f.film) && time.Since(f.at) < cutRetryAfter {
+	if failed && film.grewFrom(f.film) && film.beingWritten(f.film) && time.Since(f.at) < cutRetryAfter {
 		return longer(f.plain, durationMs), true
 	}
 	var text string
