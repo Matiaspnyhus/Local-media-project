@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { api, type ApiError, type Item, type PlayInfo } from './api'
 import { builtInChunks } from './caps'
 import { Choice } from './Choice'
@@ -117,7 +117,10 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
     [id],
   )
 
-  useEffect(() => {
+  // The place is kept once more when the film is left. That has to be a layout
+  // effect: by the time the others are cleared up, the player is gone from the
+  // page, and nobody can say any more where it was.
+  useLayoutEffect(() => {
     const onHide = () => save(true)
     window.addEventListener('pagehide', onHide)
     document.addEventListener('visibilitychange', onHide)

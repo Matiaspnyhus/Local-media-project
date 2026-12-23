@@ -833,7 +833,14 @@ try {
     // place it exactly there, or everything after would be out of step.
     if (browserName === 'chromium') assert.ok(Math.abs(v.from - 30) < 0.25, `the chunk for 30 s was placed at ${v.from}`)
     assert.notEqual(v.sub, '', 'the subtitle choice was remembered')
+    // The place is kept every ten seconds, and once more on leaving. Whoever
+    // jumps and leaves at once must find the film where they left it.
+    await page.evaluate(() => (document.querySelector('video').currentTime = 12))
+    await waitPlaying(page, 12.2)
+    const left = page.waitForRequest((r) => r.url().endsWith('/progress') && r.postDataJSON().positionMs < 25000, { timeout: 5000 })
     await page.goBack()
+    const kept = (await left).postDataJSON().positionMs
+    assert.ok(kept >= 12000 && kept < 25000, `left at 12 s, but the PC was told ${kept} ms`)
     await page.waitForSelector('text=Films (4)')
   })
 
