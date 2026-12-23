@@ -27,10 +27,14 @@ func captionText(raw []byte) []byte {
 // whatever encoding their maker's computer used: UTF-8 (with or without a
 // marker at the start), UTF-16 (likewise), or the old Western European one.
 //
+// A file is not always in one encoding from beginning to end: lines from
+// two others can have been put together in it. So where it is not UTF-8
+// throughout, each line is judged by itself (see mended), and one that
+// cannot be told apart that way is taken for what most of the file is.
+//
 // This and the functions it uses are the server's own (they are in
 // internal/server/subtitles.go), copied so that this package does not need
-// the server: a track inside a film and a file beside one are read the same
-// way.
+// the server. Judging line by line is new here.
 func decodeText(raw []byte) []byte {
 	if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
 		raw = raw[3:]
@@ -49,7 +53,17 @@ func decodeText(raw []byte) []byte {
 	if utf8.Valid(raw) {
 		return raw
 	}
-	return mended(raw)
+	groups, stray := accents(raw)
+	out := make([]byte, 0, len(raw)+2*stray)
+	for len(raw) > 0 {
+		end := bytes.IndexAny(raw, "\r\n") + 1
+		if end == 0 {
+			end = len(raw)
+		}
+		out = append(out, mended(raw[:end], groups > stray)...)
+		raw = raw[end:]
+	}
+	return out
 }
 
 // inTwoBytes reports whether raw is text saved two bytes a letter (UTF-16),
@@ -92,17 +106,40 @@ func inTwoBytes(raw []byte) (bigEnd bool, mark int, ok bool) {
 	return false, 0, false
 }
 
-// mended reads text that is not UTF-8 throughout. Nearly always that is
-// text in the old Western European encoding, and all of it is read as that.
-// It can also be UTF-8 with a few stray bytes in it (a damaged file, or one
-// put together from several). Read as the old encoding, every accented
-// letter of such a file would become two wrong ones. The two cases are told
-// apart by counting. In UTF-8 an accented letter is a group of bytes of a
-// form the old encoding gives rise to only by chance ("ß…" is one such
-// pair). Where those groups outnumber the bytes that fit no group, the text
-// is UTF-8, and only its stray bytes are read as the old encoding.
-func mended(raw []byte) []byte {
-	var groups, stray int
+// mended reads a line that may not be UTF-8 throughout. Nearly always such a
+// line is in the old Western European encoding, and all of it is read as
+// that. It can also be UTF-8 with a few stray bytes in it. Read as the old
+// encoding, every accented letter of such a line would become two wrong
+// ones. The two are told apart by counting (see accents): where the letters
+// that are good UTF-8 outnumber the bytes that are not, the line is UTF-8,
+// and only its stray bytes are read as the old encoding. With as many of
+// the one as of the other, likely decides.
+func mended(line []byte, likely bool) []byte {
+	groups, stray := accents(line)
+	switch {
+	case stray == 0:
+		return line
+	case groups < stray, groups == stray && !likely:
+		return fromWindows1252(line)
+	}
+	out := make([]byte, 0, len(line)+2*stray)
+	for i := 0; i < len(line); {
+		r, n := utf8.DecodeRune(line[i:])
+		if r == utf8.RuneError && n == 1 {
+			out = append(out, fromWindows1252(line[i:i+1])...)
+		} else {
+			out = append(out, line[i:i+n]...)
+		}
+		i += n
+	}
+	return out
+}
+
+// accents counts the letters outside the plain English ones that are good
+// UTF-8, and the bytes that are not. In UTF-8 such a letter is a group of
+// bytes of a form the old encoding gives rise to only by chance ("ß…" is
+// one such pair).
+func accents(raw []byte) (groups, stray int) {
 	for i := 0; i < len(raw); {
 		r, n := utf8.DecodeRune(raw[i:])
 		switch {
@@ -113,20 +150,7 @@ func mended(raw []byte) []byte {
 		}
 		i += n
 	}
-	if groups <= stray {
-		return fromWindows1252(raw)
-	}
-	out := make([]byte, 0, len(raw)+2*stray)
-	for i := 0; i < len(raw); {
-		r, n := utf8.DecodeRune(raw[i:])
-		if r == utf8.RuneError && n == 1 {
-			out = append(out, fromWindows1252(raw[i:i+1])...)
-		} else {
-			out = append(out, raw[i:i+n]...)
-		}
-		i += n
-	}
-	return out
+	return groups, stray
 }
 
 // fromWindows1252 reads bytes as the old Western European encoding
