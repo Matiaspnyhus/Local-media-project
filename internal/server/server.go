@@ -115,6 +115,7 @@ type Server struct {
 	watch      *watchers       // who is watching right now, see watching.go
 	names      map[string]bool // what the PC is called on the network, see answersTo
 	opens      *openLimiter    // how often the PC's video player may be started, see routes_handoff.go
+	uses       *useNotes       // when each sign-in was last used, see signins.go
 	ctx        context.Context
 	stop       context.CancelFunc
 	handler    http.Handler
@@ -131,14 +132,14 @@ type User struct {
 	Name      string
 	Role      string
 	SessionID string
-	// SignInEnds is when this sign-in runs out by itself (Unix seconds).
-	// Nothing handed out under it may claim to last longer.
+	// SignInEnds is when this sign-in runs out if it is not used again
+	// (Unix seconds). Nothing handed out under it may claim to last longer.
 	SignInEnds int64
 }
 
 const (
 	cookieName  = "lm_session"
-	sessionLife = 180 * 24 * time.Hour
+	sessionLife = 180 * 24 * time.Hour // counted from the last use, see signins.go
 	linkLife    = 12 * time.Hour
 )
 
@@ -147,7 +148,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		db: cfg.DB, dataDir: cfg.DataDir, version: cfg.Version, port: cfg.Port, assets: cfg.Assets,
 		limiter: newLoginLimiter(), events: &eventLog{}, update: cfg.Update, ffprobe: cfg.FFprobe, caps: map[string]*playback.Caps{},
-		helpers: newHelpers(), watch: newWatchers(), opens: newOpenLimiter(),
+		helpers: newHelpers(), watch: newWatchers(), opens: newOpenLimiter(), uses: newUseNotes(),
 	}
 	if name, err := pcName(); err == nil {
 		s.names = namesOf(name)
@@ -371,6 +372,9 @@ func (s *Server) guard(rt Route) http.HandlerFunc {
 				writeErr(w, http.StatusForbidden, "Only the owner can do this.")
 				return
 			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				s.renewCookie(w, r, u)
+			}
 			r = r.WithContext(context.WithValue(r.Context(), userKey, u))
 		case SignedLink:
 			// The handler verifies the signature; it needs the route's
@@ -388,29 +392,32 @@ func currentUser(r *http.Request) *User {
 	return u
 }
 
+// userFromRequest says who is asking, by the sign-in cookie, or nil if
+// nobody is signed in. Being asked with a sign-in is a use of it.
 func (s *Server) userFromRequest(r *http.Request) *User {
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
 		return nil
 	}
 	var u User
-	var created int64
-	err = s.db.QueryRow(`SELECT u.id, u.name, u.role, s.id, s.created_at FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.revoked_at IS NULL`, auth.HashToken(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.SessionID, &created)
+	var used int64
+	err = s.db.QueryRow(`SELECT u.id, u.name, u.role, s.id, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.revoked_at IS NULL`, auth.HashToken(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.SessionID, &used)
 	if err != nil {
 		return nil
 	}
-	if signInExpired(created) {
+	if signInExpired(used) {
 		return nil
 	}
-	u.SignInEnds = time.Unix(created, 0).Add(sessionLife).Unix()
+	u.SignInEnds = time.Unix(used, 0).Add(sessionLife).Unix()
+	s.noteUse(u.SessionID, used)
 	return &u
 }
 
-// signInExpired reports whether a sign-in made at created (in Unix
+// signInExpired reports whether a sign-in last used at used (in Unix
 // seconds) has run out.
-func signInExpired(created int64) bool {
-	return time.Since(time.Unix(created, 0)) > sessionLife
+func signInExpired(used int64) bool {
+	return time.Since(time.Unix(used, 0)) > sessionLife
 }
 
 // signInAlive reports whether the sign-in with this id may still be used:
@@ -419,12 +426,12 @@ func signInExpired(created int64) bool {
 // original files and the addresses of chunks, which work without the
 // cookie, as much as the cookie itself.
 func (s *Server) signInAlive(sessionID string) bool {
-	var created int64
+	var used int64
 	var revoked sql.NullInt64
-	if err := s.db.QueryRow(`SELECT created_at, revoked_at FROM sessions WHERE id=?`, sessionID).Scan(&created, &revoked); err != nil || revoked.Valid {
+	if err := s.db.QueryRow(`SELECT last_seen_at, revoked_at FROM sessions WHERE id=?`, sessionID).Scan(&used, &revoked); err != nil || revoked.Valid {
 		return false
 	}
-	return !signInExpired(created)
+	return !signInExpired(used)
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
@@ -438,12 +445,16 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 		newID(), hash, userID, device, now, now); err != nil {
 		return err
 	}
+	setSignInCookie(w, secret)
+	return nil
+}
+
+func setSignInCookie(w http.ResponseWriter, secret string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		MaxAge: int(sessionLife.Seconds()),
 		// No Secure flag: the server must work over plain HTTP at home.
 	})
-	return nil
 }
 
 // isLoopback reports whether the request came from the PC itself. It looks

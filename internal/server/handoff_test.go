@@ -698,7 +698,7 @@ func TestHandoffLinkWorksUntilItsSignInEnds(t *testing.T) {
 		t.Fatalf("a second sign-in's link: %d", w.Code)
 	}
 	longAgo := time.Now().Add(-sessionLife - time.Hour).Unix()
-	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=? WHERE id=?`, longAgo, tabletSession); err != nil {
+	if _, err := e.s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE id=?`, longAgo, tabletSession); err != nil {
 		t.Fatal(err)
 	}
 	if w := e.fetchLink(h2.URL); w.Code != 403 {
@@ -707,8 +707,10 @@ func TestHandoffLinkWorksUntilItsSignInEnds(t *testing.T) {
 }
 
 // What the page is told about how long a link lasts is what the viewer
-// reads, so it has to be true: a link dies with its sign-in, and a sign-in
-// can have less left than a link's usual twelve hours.
+// reads, so it has to be true: a link dies with its sign-in. A sign-in that
+// is about to run out for want of use has less left than a link's usual
+// twelve hours; asking for a link is a use, and gives it its full time
+// again.
 func TestALinkNeverClaimsToOutliveItsSignIn(t *testing.T) {
 	e := newEnv(t)
 	c := e.setup()
@@ -717,7 +719,7 @@ func TestALinkNeverClaimsToOutliveItsSignIn(t *testing.T) {
 	var sid string
 	e.s.db.QueryRow(`SELECT id FROM sessions ORDER BY rowid DESC LIMIT 1`).Scan(&sid)
 	ends := time.Now().Add(time.Hour).Unix() // the sign-in has one hour left
-	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=? WHERE id=?`, time.Unix(ends, 0).Add(-sessionLife).Unix(), sid); err != nil {
+	if _, err := e.s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE id=?`, time.Unix(ends, 0).Add(-sessionLife).Unix(), sid); err != nil {
 		t.Fatal(err)
 	}
 	endOf := func(link string) int64 {
@@ -741,6 +743,8 @@ func TestALinkNeverClaimsToOutliveItsSignIn(t *testing.T) {
 		return w, readXSPF(t, w.Body.Bytes()).Tracks[0].Location
 	}
 
+	// This request is what saves the sign-in. Until that is written down,
+	// nothing more than what is certain is promised.
 	var h handoffAnswer
 	decode(t, e.ask("GET", "/api/items/"+id+"/handoff", remote, phoneHost, c, nil, ""), &h)
 	if h.ExpiresAt != ends || h.ValidSeconds > 3600 || h.ValidSeconds < 3600-120 || endOf(h.URL) != ends {
@@ -749,19 +753,19 @@ func TestALinkNeverClaimsToOutliveItsSignIn(t *testing.T) {
 	if w := e.fetchLink(h.URL); w.Code != 206 {
 		t.Errorf("the link itself: %d", w.Code)
 	}
-	if _, link := inPlaylist(""); endOf(link) != ends {
-		t.Errorf("the link in the file for VLC ends at %d, the sign-in at %d", endOf(link), ends)
-	}
+	e.usesWritten()
 
-	// With a full sign-in again, a link lasts its usual time, and the file
+	// With its full time again, a link lasts its usual time, and the file
 	// for VLC ends when the page says the link it shows does: the page
 	// passes that moment on.
-	e.s.db.Exec(`UPDATE sessions SET created_at=? WHERE id=?`, time.Now().Unix(), sid)
+	if _, link := inPlaylist(""); endOf(link) <= ends {
+		t.Errorf("the sign-in has been used since, yet the link in the file for VLC ends at %d, when the sign-in would have", endOf(link))
+	}
 	now := time.Now().Unix()
 	usual := int64(linkLife / time.Second)
 	decode(t, e.ask("GET", "/api/items/"+id+"/handoff", remote, phoneHost, c, nil, ""), &h)
 	if h.ValidSeconds != usual || h.ExpiresAt < now+usual || h.ExpiresAt > now+usual+60 {
-		t.Errorf("a fresh sign-in was told: %+v", h)
+		t.Errorf("a sign-in that has just been used was told: %+v", h)
 	}
 	soon := now + 600
 	w, link := inPlaylist("?at=5&until=" + strconv.FormatInt(soon, 10))
@@ -938,7 +942,7 @@ func TestAFilmBeingSentStopsWhenItsSignInEnds(t *testing.T) {
 
 	// And the same when the sign-in runs out by itself.
 	res = begin(link(tablet))
-	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=? WHERE revoked_at IS NULL`, time.Now().Add(-sessionLife-time.Hour).Unix()); err != nil {
+	if _, err := e.s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE revoked_at IS NULL`, time.Now().Add(-sessionLife-time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := io.Copy(io.Discard, res.Body); err == nil || n >= size-1<<20 {

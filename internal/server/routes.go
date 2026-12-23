@@ -84,6 +84,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"setupDone": s.setupDone.Load(), "version": s.version, "user": nil}
 	if u := s.userFromRequest(r); u != nil {
+		s.renewCookie(w, r, u)
 		out["user"] = map[string]string{"name": u.Name, "role": u.Role}
 	}
 	writeJSON(w, http.StatusOK, out)
