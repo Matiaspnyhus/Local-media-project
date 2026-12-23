@@ -42,16 +42,16 @@ func (e *env) lastSeen() (at int64) {
 	return at
 }
 
-const day = 24 * time.Hour
+const aDay = 24 * time.Hour
 
 func TestASignInLastsFromItsLastUse(t *testing.T) {
 	e := newEnv(t)
 	c := e.setup()
 	// Made years ago, last used half a year ago less a day.
-	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=?`, time.Now().Add(-1000*day).Unix()); err != nil {
+	if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=?`, time.Now().Add(-1000*aDay).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	e.lastUsed(179 * day)
+	e.lastUsed(179 * aDay)
 	if w := e.do("GET", "/api/movies", remote, c, nil); w.Code != 200 {
 		t.Fatalf("a sign-in used 179 days ago: %d %s", w.Code, w.Body)
 	}
@@ -60,13 +60,13 @@ func TestASignInLastsFromItsLastUse(t *testing.T) {
 		t.Fatalf("after a use, the last use is %d seconds ago", ago)
 	}
 	// Another 179 days later that use still counts.
-	e.lastUsed(179 * day)
+	e.lastUsed(179 * aDay)
 	if w := e.do("GET", "/api/movies", remote, c, nil); w.Code != 200 {
 		t.Errorf("used every 179 days: %d %s", w.Code, w.Body)
 	}
 	e.usesWritten()
 
-	e.lastUsed(181 * day)
+	e.lastUsed(181 * aDay)
 	for _, ask := range []string{"/api/movies", "/api/state"} { // the second is answered to anybody, and must not bring it back
 		w := e.do("GET", ask, remote, c, nil)
 		if sessionCookie(w) != nil || (ask == "/api/movies" && w.Code != 401) {
@@ -74,7 +74,7 @@ func TestASignInLastsFromItsLastUse(t *testing.T) {
 		}
 	}
 	e.usesWritten()
-	if ago := time.Now().Unix() - e.lastSeen(); ago < int64((180*day)/time.Second) {
+	if ago := time.Now().Unix() - e.lastSeen(); ago < int64((180*aDay)/time.Second) {
 		t.Errorf("asking with a sign-in that has run out counted as a use of it")
 	}
 }
@@ -157,7 +157,7 @@ func TestNotingAUseKeepsNobodyWaiting(t *testing.T) {
 func TestALastUseStillToComeIsPutRight(t *testing.T) {
 	e := newEnv(t)
 	c := e.setup()
-	e.lastUsed(-365 * day)
+	e.lastUsed(-365 * aDay)
 	if w := e.do("GET", "/api/movies", remote, c, nil); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

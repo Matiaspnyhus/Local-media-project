@@ -108,8 +108,8 @@ func TestGuessingAtThePresentPasswordIsSlowedDown(t *testing.T) {
 func TestNoSignInIsMadeWithAPasswordThatHasJustBeenReplaced(t *testing.T) {
 	e := newEnv(t)
 	c := e.setup()
-	id, old := e.s.personNamed("owner")
-	if id == "" || !auth.VerifyPassword(old, "a good password") {
+	id, old, err := e.s.personNamed("owner")
+	if err != nil || id == "" || !auth.VerifyPassword(old, "a good password") {
 		t.Fatal("the owner is not found by name")
 	}
 	e.want("changing the password", 200, e.do("PUT", "/api/account/password", remote, c, map[string]string{"current": "a good password", "new": "a better password"}))
@@ -118,7 +118,7 @@ func TestNoSignInIsMadeWithAPasswordThatHasJustBeenReplaced(t *testing.T) {
 	if err := e.s.startSession(w, r, id, old); err == nil || sessionCookie(w) != nil {
 		t.Errorf("a sign-in was made with the old password (%v, cookie %v)", err, sessionCookie(w))
 	}
-	if n, err := e.s.setPassword(id, "x", old, ""); err != errPasswordMoved || n != 0 {
+	if n, err := e.s.setPassword(id, "x", old, `TRUE`); err != errPasswordMoved || n != 0 {
 		t.Errorf("the password was replaced a second time on the strength of the old one: %d %v", n, err)
 	}
 	e.want("the browser it was changed in", 200, e.do("GET", "/api/movies", remote, c, nil))

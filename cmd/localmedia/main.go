@@ -37,6 +37,7 @@ type options struct {
 	noTray    bool
 	noUpdate  bool
 	after     bool // started by the previous version as the last step of an update
+	password  bool // begin with the page for setting a new password, see newpassword.go
 }
 
 func main() {
@@ -47,6 +48,7 @@ func main() {
 	flag.BoolVar(&o.noTray, "no-tray", false, "do not show the icon beside the clock")
 	flag.BoolVar(&o.noUpdate, "no-update", false, "never look for or install new versions")
 	flag.BoolVar(&o.after, "after-update", false, "internal: this start is the last step of an update")
+	flag.BoolVar(&o.password, "new-password", false, "open the page on which the owner sets a new password, when the old one is forgotten; works while Local Media is running too")
 	showVer := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVer {
@@ -56,6 +58,20 @@ func main() {
 	if failStart != "" {
 		fmt.Fprintln(os.Stderr, "this build is deliberately broken")
 		os.Exit(3)
+	}
+
+	o.password = o.password && !o.after
+	if o.password {
+		// Usually a copy is running already, and it is that one's page.
+		page, err := newPasswordFromRunningCopy(o)
+		if err != nil {
+			reportFatal("Local Media could not open the page for a new password.\n\n" + err.Error())
+			os.Exit(1)
+		}
+		if page != "" {
+			showNewPassword(page, o)
+			return
+		}
 	}
 
 	app := &app{opts: o, quit: make(chan struct{}), ready: make(chan struct{})}
@@ -178,7 +194,9 @@ func (a *app) run() (err error) {
 	defer os.Remove(pidFile)
 	close(a.ready)
 	a.upd.started()
-	if !o.noBrowser && !o.after {
+	if o.password {
+		go showNewPassword(a.newPasswordURL(), o)
+	} else if !o.noBrowser && !o.after {
 		go openBrowser(a.localURL())
 	}
 
