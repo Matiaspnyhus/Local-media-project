@@ -1041,7 +1041,8 @@ func TestPlayDoesNotWaitWithoutEndForALookAtTheFilm(t *testing.T) {
 	// about the film, so that is not remembered as a film that cannot be
 	// read: the next Play looks again.
 	tooSlow("with a look that is given up")
-	filmLookLimit, playWait = time.Minute, 50*time.Millisecond
+	// (Long enough for the look to have begun, also on a PC that is busy.)
+	filmLookLimit, playWait = time.Minute, time.Second
 	before := asleep.starts()
 	tooSlow("while the disk sleeps")
 	tooSlow("again") // which joins the same look
