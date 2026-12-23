@@ -457,11 +457,26 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 		b       strings.Builder
 		pieces  []part
 		drawing bool   // between {\p1} and {\p0} the "text" is pen movements
+		begun   bool   // there is something in this syllable already
 		now     look   // how letters are drawn at this place in the text
 		gone    []span // when they are not seen, drawn so
 	)
+	// piece has what follows be a piece of its own if it is seen at other
+	// times than what stands before it.
+	piece := func() {
+		if is := now.gone(dur); !slices.Equal(is, gone) {
+			if b.Len() > 0 {
+				pieces = append(pieces, part{b.String(), rest(gone, dur)})
+				b.Reset()
+			}
+			gone = is
+		}
+	}
 	for i := 0; i < len(raw); {
 		c := raw[i]
+		if c != '{' {
+			begun = true
+		}
 		switch {
 		case c == '{':
 			end := strings.IndexByte(raw[i:], '}')
@@ -498,6 +513,10 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 				if strings.Contains(tag, ")") {
 					over = nil
 				}
+				if begun && now.lasts > 0 && redraws(tag) {
+					now.redrawn()
+					piece()
+				}
 				switch {
 				case name == "pos" || name == "move":
 					if place := strings.Split(strings.Trim(said, "() "), ","); !l.pinned && len(place) > 1 {
@@ -505,14 +524,9 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 					}
 					l.pinned = true
 				case now.follow(tag, during, dur):
-					// What follows is a piece of its own if it is seen at
-					// other times than what stands before it.
-					if is := now.gone(dur); !slices.Equal(is, gone) {
-						if b.Len() > 0 {
-							pieces = append(pieces, part{b.String(), rest(gone, dur)})
-							b.Reset()
-						}
-						gone = is
+					piece()
+					if tag[0] == 'k' || tag[0] == 'K' {
+						begun = false
 					}
 				case strings.HasPrefix(tag, "p") && !strings.HasPrefix(tag, "pbo"):
 					// "\p" with a number above 0 begins a drawing; with 0,

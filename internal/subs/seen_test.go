@@ -95,6 +95,14 @@ var hiding = map[string][]span{
 	`{\bord0\1a&HFF&\k100}{\ko50}`:                              {{0, 4000}}, // the shadow stays
 	`{\bord0\1a&HFF&\k100}{\kf50}`:                              {{0, 4000}},
 	`{\bord0\2a&HFF&\k100}{\k50}`:                               {{0, 4000}},
+	// Something is drawn in the syllable already (here it is a drawing of
+	// nothing), and what comes after it is drawn in another way. The converter
+	// has that sung when the syllable ends.
+	`{\bord0\shad0\2a&HFF&\k100\p1}m 0 0{\p0}`:                    {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&\kf100\p1}m 0 0{\p0}`:                   {{1000, 4000}},
+	`{\bord0\shad0\1a&HFF&\k100\p1}m 0 0{\p0}`:                    {{0, 1000}},
+	`{\bord0\shad0\2a&HFF&\k100\p1}m 0 0{\p0\k50}`:                {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&\k100\p1}m 0 0{\p0}{\k50\p1}m 0 0{\p0}`: {{1500, 4000}},
 
 	// Fading, in its long form. The words are there while they fade.
 	`{\fade(255,0,0,2000,2200,4000,4000)}`:                     {{2000, 4000}},
@@ -106,6 +114,10 @@ var hiding = map[string][]span{
 	`{\fade(300,0,0,1000,1000,4000,4000)}`:                     {{0, 4000}},    // which is 44: there is room for 255
 	`{\fade(255,0,0,2000,2200)}`:                               {{0, 4000}},    // too few numbers
 	`{\fade(255,0,0,1000,1000,4000,4000)\fade(0,0,0,0,0,0,0)}`: {{1000, 4000}}, // only the first counts
+	`{\fad(200,200)\fade(255,0,0,2000,2000,4000,4000)}`:        {{0, 4000}},    // of either form
+	`{\fade(200,200)\fad(255,0,0,2000,2000,4000,4000)}`:        {{0, 4000}},    // whatever its name
+	`{\fade(255,0,0,2000,2000,4000,4000)\fad(200,200)}`:        {{2000, 4000}},
+	`{\fad(200)\fade(255,0,0,2000,2000,4000,4000)}`:            {{2000, 4000}}, // one number is none of the forms
 
 	// Spelt oddly.
 	`{\alphaFF}`:                                nil,
@@ -162,6 +174,22 @@ func TestFlattenHasWordsWhenTheyAreSeen(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lines that are seen in part:\n got %+v\nwant %+v", got, want)
 	}
+	// Timed to music, with words in the middle of a syllable that are drawn in
+	// another way: those are sung when it ends. (What does not change how
+	// letters are drawn changes nothing about that.)
+	const unsung = `{\bord0\shad0\2a&HFF&\k100}`
+	for text, want := range map[string][]Cue{
+		unsung + `one {\b1}two {\k50}three`:           {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\1c&HFF&}two {\k50}three`:      {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\b1}two {\i1}three{\k50} four`: {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three four", Song)},
+		unsung + `{\b1}one two {\k50}three`:           {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\pos(5,5)}two {\k50}three`:     {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\fad(0,0)\an8}two {\k50}three`: {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+	} {
+		if got := Flatten(lines(`Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,` + text)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", text, got, want)
+		}
+	}
 }
 
 // The converter draws each of those lines when the caption is there and
@@ -188,10 +216,12 @@ func TestFlattenHasWordsWhenTheyAreDrawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Ten pictures a second, each half-way between two tenths, so that none
-	// falls on the very moment something changes.
+	// falls on the very moment something changes. (Time has to be counted in
+	// thousandths for that. In tenths, as a film of ten pictures a second has
+	// it, there is no half-way.)
 	const size = 160 * 90
 	cmd := exec.Command(tl.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", fmt.Sprintf("color=black:size=160x90:rate=10:duration=%d", len(hows)*6),
-		"-vf", "setpts=PTS+0.05/TB,subtitles=f=s0.ass:fontsdir=fonts", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1")
+		"-vf", "settb=1/1000,setpts=PTS+50,subtitles=f=s0.ass:fontsdir=fonts", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil || len(out) != len(hows)*60*size {
