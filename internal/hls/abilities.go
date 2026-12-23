@@ -47,8 +47,24 @@ func (a Abilities) CanConvert() bool {
 	return a.X264 && a.Basics
 }
 
-// basicFilters are the filters every conversion uses (see convertArgs).
-var basicFilters = []string{"fps", "trim", "scale", "setsar", "format", "atrim"}
+// ToneMaps reports whether this ffmpeg can turn HDR into normal colour, and
+// ToneMapsDolbyVision whether it can do so for the kind of Dolby Vision that
+// is stored in colours of its own (profile 5). Without the first, an HDR film
+// is not converted at all: it would come out grey.
+func (a Abilities) ToneMaps() bool {
+	_, err := a.toneFor(PQ)
+	return a.CanConvert() && err == nil
+}
+
+func (a Abilities) ToneMapsDolbyVision() bool {
+	_, err := a.toneFor(DolbyVision)
+	return a.CanConvert() && err == nil
+}
+
+// basicFilters are the filters that conversions of films in normal colour
+// use (see convertArgs). They are part of ffmpeg itself, and a build without
+// one of them is a rare thing.
+var basicFilters = []string{"fps", "trim", "scale", "colorspace", "setparams", "sidedata", "setsar", "format", "atrim"}
 
 // ParseAbilities reads what "ffmpeg -filters" and "ffmpeg -encoders" print.
 //

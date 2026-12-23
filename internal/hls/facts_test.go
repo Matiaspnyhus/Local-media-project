@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,29 @@ const (
 	probedPhone = `{"packets":[{"pts_time":"0.000000"}],"programs":[],"streams":[{"width":1920,"height":1080,"sample_aspect_ratio":"1:1",
 		"color_space":"bt709","field_order":"progressive","r_frame_rate":"30/1","avg_frame_rate":"163830/5987","start_time":"0.000000","duration":"59.870000",
 		"tags":{},"side_data_list":[{"rotation":-90}]}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000","duration":"59.904000"}}`
+	// The three above are answers to the question in its short form, without
+	// the notes and the first frame (see ProbePicture). In the ones below
+	// packets and frames come in one list, which has another name.
+	//
+	// HDR10, which says so on the file and on its frames.
+	probedHDR = `{"packets_and_frames":[{"type":"packet","pts_time":"0.000000"},{"type":"frame","pix_fmt":"yuv420p10le","interlaced_frame":0,"top_field_first":0,
+		"color_range":"tv","color_space":"bt2020nc","color_primaries":"bt2020","color_transfer":"smpte2084","side_data_list":[
+		{"side_data_type":"H.26[45] User Data Unregistered SEI message"},{"side_data_type":"Mastering display metadata"},{"side_data_type":"Content light level metadata"}]}],
+		"programs":[],"stream_groups":[],"streams":[{"codec_name":"hevc","width":3840,"height":2160,"sample_aspect_ratio":"1:1","pix_fmt":"yuv420p10le","color_range":"tv",
+		"color_space":"bt2020nc","color_transfer":"smpte2084","color_primaries":"bt2020","field_order":"progressive","r_frame_rate":"24000/1001","avg_frame_rate":"24000/1001",
+		"start_time":"0.000000","tags":{"DURATION":"00:00:12.012000000"}}],"format":{"format_name":"matroska,webm","start_time":"0.000000","duration":"12.012000"}}`
+	// Dolby Vision profile 5, which says nothing else about its colours.
+	probedDolby = `{"packets_and_frames":[{"type":"packet","pts_time":"0.000000"},{"type":"frame","pix_fmt":"yuv420p10le","interlaced_frame":0,"top_field_first":0,
+		"color_range":"pc","side_data_list":[{"side_data_type":"H.26[45] User Data Unregistered SEI message"},{"side_data_type":"Dolby Vision RPU Data"},
+		{"side_data_type":"Dolby Vision Metadata","components":[{"pieces":[{}]},{"pieces":[{}]},{"pieces":[{}]}]}]}],"programs":[],"stream_groups":[],
+		"streams":[{"codec_name":"hevc","width":640,"height":360,"pix_fmt":"yuv420p10le","color_range":"pc","r_frame_rate":"24/1","avg_frame_rate":"24/1",
+		"start_time":"0.000000","duration":"0.208333","tags":{},"side_data_list":[{"dv_profile":5,"dv_bl_signal_compatibility_id":0}]}],
+		"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000","duration":"0.208333"}}`
+	// A camcorder's tape in an AVI file. The file says nothing of its
+	// frames being made up of half-pictures; the frames do.
+	probedTape = `{"packets_and_frames":[{"type":"packet","pts_time":"0.000000"},{"type":"frame","pix_fmt":"yuv420p","interlaced_frame":1,"top_field_first":0}],
+		"programs":[],"stream_groups":[],"streams":[{"codec_name":"dvvideo","width":720,"height":576,"sample_aspect_ratio":"16:15","pix_fmt":"yuv420p","r_frame_rate":"25/1",
+		"avg_frame_rate":"25/1","start_time":"0.000000","duration":"2.000000"}],"format":{"format_name":"avi","start_time":"0.000000","duration":"2.000000"}}`
 )
 
 func TestPictureFactsAreReadFromWhatFfprobeSays(t *testing.T) {
@@ -65,15 +89,114 @@ func TestPictureFactsAreReadFromWhatFfprobeSays(t *testing.T) {
 	if err != nil || f != want || end != 59870 {
 		t.Errorf("a phone's video:\n got %+v, picture ends %d (%v)\nwant %+v, picture ends 59870", f, end, err, want)
 	}
-	// It is turned upright before it is scaled, so it comes out upright.
-	if w, h := f.Size(1080); w != 608 || h != 1080 {
-		t.Errorf("a phone's upright video comes out %d by %d, want 608 by 1080", w, h)
+	// It is turned upright before it is scaled, so it comes out upright, and
+	// as large as it is.
+	if w, h := f.Size(1080); w != 1080 || h != 1920 {
+		t.Errorf("a phone's upright video comes out %d by %d, want 1080 by 1920", w, h)
 	}
 	// The facts survive being stored and read back.
 	stored, _ := json.Marshal(want)
 	var back PictureFacts
 	if err := json.Unmarshal(stored, &back); err != nil || back != want {
 		t.Errorf("stored as %s and read back as %+v (%v)", stored, back, err)
+	}
+}
+
+// What the first frame says about its colours and its half-pictures, and the
+// note about Dolby Vision.
+func TestPictureFactsFromTheFirstFrame(t *testing.T) {
+	const mp4 = "mov,mp4,m4a,3gp,3g2,mj2"
+	for _, c := range []struct {
+		name, answer string
+		want         PictureFacts
+	}{
+		{"HDR10", probedHDR, PictureFacts{EndMs: 12012, Codec: "hevc", Pixels: "yuv420p10le", RateNum: 24000, RateDen: 1001, Width: 3840, Height: 2160, SarNum: 1, SarDen: 1,
+			FieldOrder: "progressive", Range: "tv", Matrix: "bt2020nc", Primaries: "bt2020", Transfer: "smpte2084", Format: "matroska,webm"}},
+		{"Dolby Vision 5", probedDolby, PictureFacts{EndMs: 208, Codec: "hevc", Pixels: "yuv420p10le", RateNum: 24, RateDen: 1, Width: 640, Height: 360, SarNum: 1, SarDen: 1,
+			Range: "pc", DoVi: 5, Format: mp4}},
+		// The profile was lost from the file. Its frames have the notes.
+		{"Dolby Vision 5 that only its frames tell of", strings.Replace(probedDolby, `{"dv_profile":5,"dv_bl_signal_compatibility_id":0}`, `{}`, 1),
+			PictureFacts{EndMs: 208, Codec: "hevc", Pixels: "yuv420p10le", RateNum: 24, RateDen: 1, Width: 640, Height: 360, SarNum: 1, SarDen: 1, Range: "pc", DoVi: 5, Format: mp4}},
+		{"a camcorder's tape", probedTape, PictureFacts{EndMs: 2000, Codec: "dvvideo", Pixels: "yuv420p", RateNum: 25, RateDen: 1, Width: 720, Height: 576, SarNum: 16, SarDen: 15,
+			FieldOrder: "bb", Format: "avi"}},
+	} {
+		f, _, err := parsePicture([]byte(c.answer))
+		if err != nil || f != c.want {
+			t.Errorf("%s:\n got %+v (%v)\nwant %+v", c.name, f, err, c.want)
+		}
+		stored, _ := json.Marshal(f)
+		var back PictureFacts
+		if err := json.Unmarshal(stored, &back); err != nil || back != f {
+			t.Errorf("%s: stored as %s and read back as %+v (%v)", c.name, stored, back, err)
+		}
+	}
+
+	// A frame, and the file around it. What the frame says counts, and what
+	// the file says fills the gaps.
+	answer := func(frame, stream string) []byte {
+		return []byte(`{"packets_and_frames":[{"type":"packet","pts_time":"0"},{"type":"frame","interlaced_frame":0` + frame + `},{"type":"frame","color_space":"fcc","interlaced_frame":1}],
+			"streams":[{"width":1920,"height":1080,"start_time":"0"` + stream + `}],"format":{"format_name":"x"}}`)
+	}
+	const hdr = `,"color_range":"tv","color_space":"bt2020nc","color_primaries":"bt2020","color_transfer":"smpte2084"`
+	const none = `,"color_range":"unknown","color_space":"unknown","color_primaries":"reserved","color_transfer":"unknown"`
+	for _, c := range []struct {
+		what, frame, stream                  string
+		rng, matrix, primaries, transfer     string
+		fieldOrder, pixels                   string
+		dovi, base                           int
+		wantLight                            Light
+		wantInterlaced, wantPossiblyHalfPics bool
+	}{
+		{"HDR that only the frames tell of", hdr, "", "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"HDR that only the file tells of", "", hdr, "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"the same, with frames that say they do not know", none, hdr, "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"some of it here and some of it there", `,"color_space":"bt2020nc","color_transfer":"arib-std-b67"`, `,"color_primaries":"bt2020","color_range":"tv","color_transfer":"bt709"`,
+			"tv", "bt2020nc", "bt2020", "arib-std-b67", "", "", 0, 0, HLG, false, true},
+		{"nothing anywhere", none, none, "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+		{"half-pictures, though the file says otherwise", `,"interlaced_frame":1,"top_field_first":1`, `,"field_order":"progressive"`, "", "", "", "", "tt", "", 0, 0, NormalLight, true, true},
+		{"half-pictures whose order the file knows better", `,"interlaced_frame":1,"top_field_first":1`, `,"field_order":"tb"`, "", "", "", "", "tb", "", 0, 0, NormalLight, true, true},
+		{"numbers written as text", `,"interlaced_frame":"1","top_field_first":"0"`, `,"side_data_list":[{"dv_profile":"8","dv_bl_signal_compatibility_id":"4"}]`, "", "", "", "", "bb", "", 8, 4, HLG, true, true},
+		{"what an iPhone records", hdr, `,"codec_name":"hevc","side_data_list":[{"dv_profile":8,"dv_bl_signal_compatibility_id":4},{"rotation":-90}]`, "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 8, 4, PQ, false, false},
+		{"a profile there is not", "", `,"side_data_list":[{"dv_profile":0},{"dv_profile":1e9},{"dv_profile":"x"},{"dv_profile":-5}]`, "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+		{"Dolby Vision's notes on frames that say they are HDR10", hdr + `,"side_data_list":[{"side_data_type":"Dolby Vision RPU Data"}]`, "", "tv", "bt2020nc", "bt2020", "smpte2084", "", "", 0, 0, PQ, false, true},
+		{"the frame knows better what its pixels are", `,"pix_fmt":"yuvj420p"`, `,"pix_fmt":"yuv420p"`, "", "", "", "", "", "yuvj420p", 0, 0, NormalLight, false, true},
+		{"a picture stored as RGB", `,"pix_fmt":"gbrp","color_space":"gbr"`, "", "", "gbr", "", "", "", "gbrp", 0, 0, NormalLight, false, false},
+		{"a word far too long to be one", `,"color_space":"` + strings.Repeat("x", 40) + `"`, "", "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+	} {
+		f, _, err := parsePicture(answer(c.frame, c.stream))
+		if err != nil || f.Range != c.rng || f.Matrix != c.matrix || f.Primaries != c.primaries || f.Transfer != c.transfer || f.FieldOrder != c.fieldOrder || f.Pixels != c.pixels || f.DoVi != c.dovi || f.DoViBase != c.base {
+			t.Errorf("%s: read as %+v (%v)", c.what, f, err)
+		}
+		if f.Colour().Light != c.wantLight || f.Interlaced() != c.wantInterlaced || f.mayInterlace() != c.wantPossiblyHalfPics {
+			t.Errorf("%s: light of kind %d, half-pictures %v, possibly %v; want %d, %v, %v", c.what, f.Colour().Light, f.Interlaced(), f.mayInterlace(), c.wantLight, c.wantInterlaced, c.wantPossiblyHalfPics)
+		}
+	}
+	// Formats that never have two half-pictures in a frame, and a picture
+	// that is turned before anything could be done about them.
+	for _, codec := range []string{"hevc", "vvc", "av1", "vp8", "vp9"} {
+		if (PictureFacts{Codec: codec}).mayInterlace() {
+			t.Errorf("a film in %s is taken to have half-pictures", codec)
+		}
+	}
+	for turn, want := range map[int]bool{0: true, 90: false, 180: false, 270: false} {
+		if f := (PictureFacts{Codec: "h264", Rotation: turn}); f.mayInterlace() != want {
+			t.Errorf("a film turned by %d degrees: half-pictures are made whole: %v, want %v", turn, !want, want)
+		}
+	}
+}
+
+// Kept facts are looked up again when their number is another. So the number
+// must go up with every change to what is found: this list is what goes with
+// the number below it, and a change to one is a change to both.
+func TestTheFactsGoUpInNumberWhenTheyChange(t *testing.T) {
+	const version, found = 1, "start last containerStart end codec pixels rateNum rateDen width height sarNum sarDen rotation fieldOrder range matrix primaries transfer dovi doviBase format keyGap soundLasts"
+	var names []string
+	for of, n := reflect.TypeOf(PictureFacts{}), 0; n < of.NumField(); n++ {
+		name, _, _ := strings.Cut(of.Field(n).Tag.Get("json"), ",")
+		names = append(names, name)
+	}
+	if got := strings.Join(names, " "); got != found || FactsVersion != version {
+		t.Errorf("version %d of the facts is\n%s\nand here is version %d:\n%s\nWhen the facts change, raise FactsVersion, and write both down here.", version, found, FactsVersion, got)
 	}
 }
 
@@ -102,8 +225,39 @@ func TestPictureFactsFromOddAnswers(t *testing.T) {
 	}
 	// No start given for the picture: the first frame stored says it.
 	f, _, err = parsePicture([]byte(`{"packets":[{"pts_time":"0.042000"}],"streams":[{"width":640,"height":480,"start_time":"N/A"}],"format":{"format_name":"avi"}}`))
-	if err != nil || f.StartMs != 42 || f.ContainerStartMs != 42 || f.EndMs != 0 {
+	if err != nil || f.StartMs != 42 || f.EndMs != 0 {
 		t.Errorf("a file that does not say when its picture starts: %+v (%v)", f, err)
+	}
+	// Nor where its own clock starts: then ffmpeg does not know either, and
+	// takes the times it is told to jump to as they stand.
+	if f.ContainerStartMs != 0 {
+		t.Errorf("a file that does not say where its clock starts is taken to start it at %d ms, want 0", f.ContainerStartMs)
+	}
+	// Where a file ends. Most state a length, to be counted from where the
+	// clock starts; what stands in a Matroska file is where it ends, counted
+	// from zero, if ffmpeg wrote it, and the length if others did. That is
+	// one and the same when the clock starts at zero, or as good as.
+	for _, c := range []struct {
+		format, start, length string
+		pictureMs, want       int64
+	}{
+		{"mpegts", "36001.429978", "3600.010022", 36001440, 39601440},
+		{"matroska,webm", "0.000000", "12.012000", 0, 12012},
+		{"matroska,webm", "-0.005000", "6745.030000", 0, 6745025},
+		{"matroska,webm", "5.042000", "25.073000", 5042, 25073},               // twenty seconds of film
+		{"matroska,webm", "36000.042000", "36020.073000", 36000042, 36020073}, // the same, ten hours in
+		{"matroska,webm", "36000.042000", "20.031000", 36000042, 36020073},    // the length is noted, not the end
+		{"mov,mp4,m4a,3gp,3g2,mj2", "5.042000", "20.031000", 5042, 25073},
+		{"avi", "N/A", "10.000000", 0, 10000},
+		{"matroska,webm", "N/A", "36060.000000", 36000000, 36060000}, // no start, but an end
+		{"matroska,webm", "N/A", "60.000000", 36000000, 36060000},    // no start and a length
+		{"matroska,webm", "0", "N/A", 0, 0},
+	} {
+		f, _, err := parsePicture([]byte(fmt.Sprintf(`{"packets":[{"pts_time":"%f"}],"streams":[{"width":640,"height":480}],"format":{"format_name":"%s","start_time":"%s","duration":"%s"}}`,
+			float64(c.pictureMs)/1000, c.format, c.start, c.length)))
+		if err != nil || f.EndMs != c.want {
+			t.Errorf("a %s file that starts at %s and states %s: ends at %d ms (%v), want %d", c.format, c.start, c.length, f.EndMs, err, c.want)
+		}
 	}
 	// A Matroska file notes each track's length as a time of day, counted
 	// from zero. Only one that reads as such is believed.
@@ -171,66 +325,6 @@ func TestFrameRatesAreSnappedToTheUsualOnes(t *testing.T) {
 	} {
 		if num, den := snapRate(rate(c.avg), rate(c.base)); num != c.num || den != c.den {
 			t.Errorf("a picture at %q frames a second (counted in %q) is converted at %d/%d, want %d/%d", c.avg, c.base, num, den, c.num, c.den)
-		}
-	}
-}
-
-// The size of the converted picture: with square pixels, never enlarged,
-// inside the frame its height stands for, and even both ways.
-func TestTheConvertedPictureIsNeverEnlargedAndAlwaysEven(t *testing.T) {
-	for _, c := range []struct {
-		w, h, sarNum, sarDen, height int
-		wantW, wantH                 int
-		what                         string
-	}{
-		{1920, 1080, 1, 1, 1080, 1920, 1080, "full HD stays as it is"},
-		{1920, 1080, 1, 1, 720, 1280, 720, "and is made smaller when asked"},
-		{1920, 1080, 1, 1, 480, 854, 480, ""},
-		{3840, 2160, 1, 1, 1080, 1920, 1080, "4K"},
-		{3840, 1600, 1, 1, 1080, 1920, 800, "a wide 4K film fits the frame by its width"},
-		{1920, 800, 1, 1, 1080, 1920, 800, "a wide film is not made higher"},
-		{1920, 800, 1, 1, 720, 1280, 534, ""},
-		{1280, 720, 1, 1, 1080, 1280, 720, "a small picture is not enlarged"},
-		{640, 360, 1, 1, 1080, 640, 360, ""},
-		{720, 576, 64, 45, 1080, 1024, 576, "a widescreen DVD is as wide as it is shown"},
-		{720, 576, 16, 15, 1080, 768, 576, "a DVD in the old shape"},
-		{720, 480, 32, 27, 1080, 854, 480, "an American widescreen DVD"},
-		{720, 480, 8, 9, 1080, 640, 480, "and one in the old shape, whose pixels are narrow"},
-		{1440, 1080, 4, 3, 1080, 1920, 1080, "HDV"},
-		{1440, 1080, 4, 3, 720, 1280, 720, ""},
-		{853, 480, 1, 1, 1080, 852, 480, "an odd width is rounded down, not up"},
-		{1921, 1081, 1, 1, 1080, 1920, 1080, ""},
-		{639, 479, 1, 1, 1080, 638, 478, ""},
-		{1080, 1920, 1, 1, 1080, 608, 1080, "an upright picture"},
-		{1080, 1920, 1, 1, 720, 406, 720, ""},
-		{4096, 2160, 1, 1, 1080, 1920, 1012, "cinema 4K"},
-		{320, 180, 1, 1, 1080, 320, 180, ""},
-		{3, 3, 1, 1, 1080, 2, 2, "nothing comes out smaller than the encoder takes"},
-		{1920, 1080, 0, 0, 1080, 1920, 1080, "a pixel shape that says nothing is square"},
-		{0, 1080, 1, 1, 1080, 0, 0, "no picture, no size"},
-		{1920, 1080, 1, 1, 0, 0, 0, ""},
-	} {
-		w, h := fit(c.w, c.h, c.sarNum, c.sarDen, c.height)
-		if w != c.wantW || h != c.wantH {
-			t.Errorf("%d by %d with %d:%d pixels, for %dp: %d by %d, want %d by %d %s", c.w, c.h, c.sarNum, c.sarDen, c.height, w, h, c.wantW, c.wantH, c.what)
-		}
-	}
-	// And for any picture at all.
-	for w := 16; w <= 4100; w += 37 {
-		for h := 16; h <= 2200; h += 29 {
-			for _, sar := range [][2]int{{1, 1}, {64, 45}, {8, 9}, {4, 3}} {
-				for _, height := range []int{1080, 720, 480} {
-					gw, gh := fit(w, h, sar[0], sar[1], height)
-					shown := float64(w) * float64(sar[0]) / float64(sar[1])
-					if gw < 2 || gh < 2 || gw%2 != 0 || gh%2 != 0 || gh > h || gh > height || float64(gw) >= shown+1 || gw > height*16/9+2 {
-						t.Fatalf("%d by %d with %d:%d pixels, for %dp, comes out %d by %d", w, h, sar[0], sar[1], height, gw, gh)
-					}
-					// The shape is kept, as nearly as whole even numbers can.
-					if got, want := float64(gw)/float64(gh), shown/float64(h); gw > 64 && gh > 64 && (got/want > 1.04 || want/got > 1.04) {
-						t.Fatalf("%d by %d with %d:%d pixels, for %dp, comes out %d by %d: %.3f wide for its height, where the picture is %.3f", w, h, sar[0], sar[1], height, gw, gh, got, want)
-					}
-				}
-			}
 		}
 	}
 }

@@ -11,12 +11,18 @@ import (
 	"strings"
 )
 
+// FactsVersion is the number of the way PictureFacts are found. Facts that
+// are kept are to be kept together with this number, and looked up again if
+// it is another one by now: it goes up whenever a look at a film finds more
+// than it used to, or finds something differently.
+const FactsVersion = 1
+
 // PictureFacts is what has to be known about a film before its picture can
 // be converted: where its clock stands, how fast its frames come, what
-// shape they are, and which of its sound tracks last as long as the
-// picture. ffprobe finds it with three short looks at the file (see
-// ProbePicture). It does not change while the file does not, so it is
-// worth keeping.
+// shape and what colours they have, and which of its sound tracks last as
+// long as the picture. ffprobe finds it with three short looks at the file
+// (see ProbePicture). It does not change while the file does not, so it is
+// worth keeping (see FactsVersion).
 type PictureFacts struct {
 	// StartMs is when the first frame is shown and LastMs when the last one
 	// is, on the file's own clock, in milliseconds. LastMs is 0 if the last
@@ -25,10 +31,16 @@ type PictureFacts struct {
 	LastMs  int64 `json:"last,omitempty"`
 	// ContainerStartMs is where the file's clock starts, which is the start
 	// of whichever of its tracks starts first: ffmpeg counts from there when
-	// it is told where to jump to. EndMs is where the file ends: that start
-	// plus the length the file states, or 0 if it states none.
+	// it is told where to jump to, and from zero, as here, when the file does
+	// not say. EndMs is where the file ends, going by the length it states,
+	// or 0 if it states none.
 	ContainerStartMs int64 `json:"containerStart"`
 	EndMs            int64 `json:"end,omitempty"`
+	// Codec is how the picture is stored ("h264", "mpeg2video", ...), and
+	// Pixels what its frames are once decoded ("yuv420p", "yuv420p10le",
+	// "gbrp", ...), both as ffprobe names them.
+	Codec  string `json:"codec,omitempty"`
+	Pixels string `json:"pixels,omitempty"`
 	// RateNum/RateDen is the frame rate, as one of the usual rates: the one
 	// the film has, or the nearest to it.
 	RateNum int64 `json:"rateNum"`
@@ -44,11 +56,26 @@ type PictureFacts struct {
 	Rotation int `json:"rotation,omitempty"`
 	// FieldOrder says whether each frame is one picture ("progressive") or
 	// two half-pictures taken at different moments, as on TV ("tt", "bb",
-	// "tb", "bt"). Empty when the file does not say.
+	// "tb", "bt"), going by the start of the film. It is what the file says,
+	// or what is marked on the first frame where the file says nothing or
+	// something else. Empty when neither says (see mayInterlace).
 	FieldOrder string `json:"fieldOrder,omitempty"`
-	// Matrix is the colour matrix, as ffprobe names it ("bt709",
-	// "bt2020nc", ...). Empty when the file does not say.
-	Matrix string `json:"matrix,omitempty"`
+	// Range, Matrix, Primaries and Transfer are what the film says about its
+	// colours, as ffprobe names them ("tv", "bt2020nc", "bt2020",
+	// "smpte2084", ...). A film may say it on its frames, in the file around
+	// them, on both or on neither: what the first frame says counts, and
+	// what the file says fills the gaps. Empty where neither says. What is
+	// made of it is worked out by Colour.
+	Range     string `json:"range,omitempty"`
+	Matrix    string `json:"matrix,omitempty"`
+	Primaries string `json:"primaries,omitempty"`
+	Transfer  string `json:"transfer,omitempty"`
+	// DoVi is the profile of a film in Dolby Vision (5, 7, 8, ...), and 0 for
+	// any other. DoViBase says what its picture is to a player that knows
+	// nothing of Dolby Vision, by the number the file gives for it: 1 or 6 is
+	// HDR10, 2 ordinary video and 4 HLG; 0 is nothing that can be shown.
+	DoVi     int `json:"dovi,omitempty"`
+	DoViBase int `json:"doviBase,omitempty"`
 	// Format is the kind of file, as ffprobe names it.
 	Format string `json:"format"`
 	// KeyGapMs is the longest time between two key frames in the first
@@ -85,6 +112,38 @@ func (f PictureFacts) Indexed() bool {
 	return strings.Contains(f.Format, "matroska") || strings.Contains(f.Format, "mp4")
 }
 
+// matroska reports whether the file is of the kind that MKV and WebM are.
+func (f PictureFacts) matroska() bool {
+	return strings.Contains(f.Format, "matroska")
+}
+
+// Interlaced reports whether the film is known to store two half-pictures in
+// each frame, taken at different moments, as television does. Shown as they
+// are, moving things have edges like a comb.
+func (f PictureFacts) Interlaced() bool {
+	return f.FieldOrder != "" && f.FieldOrder != "progressive"
+}
+
+// mayInterlace reports whether the step that makes such frames whole belongs
+// in this film's conversion. It does unless it cannot be needed: what a file
+// says of itself describes its first frames, and a recording can begin with
+// a film and go on with a football match. Frames that are whole already go
+// through the step untouched, to the last bit, so putting it in where it
+// turns out not to be needed costs nothing.
+//
+// It cannot be needed in formats whose frames ffmpeg never hands out woven
+// together (HEVC, which stores half-pictures one by one, would be damaged by
+// it), nor in a picture stored as RGB. And it cannot help a picture that is to be
+// turned: ffmpeg does that before any other step, and what were lines are
+// then columns.
+func (f PictureFacts) mayInterlace() bool {
+	switch f.Codec {
+	case "hevc", "vvc", "av1", "vp8", "vp9":
+		return false
+	}
+	return f.Rotation == 0 && !f.rgb()
+}
+
 // The lead-in: how long before a chunk the converter is started, so that
 // by the chunk's first frame it is decoding the film properly.
 const (
@@ -110,54 +169,14 @@ func (f PictureFacts) LeadMs() int64 {
 }
 
 // Lattice works out where this film is cut when its picture is converted
-// (see the function Lattice), and fills in everything about the film's
-// clock that the converter is told. The caller adds how large and how good
-// the picture is to be (see Size).
+// (see the function Lattice), and fills in everything the converter is told
+// that follows from the film alone: its clock and its colours. How large and
+// how good the picture is to be, and whatever depends on what this PC's
+// ffmpeg can do, is added by Prepare, which is the function to call.
 func (f PictureFacts) Lattice() (Grid, Convert) {
 	g, c := Lattice(f.StartMs, f.LastMs, f.EndMs, f.RateNum, f.RateDen)
-	c.ContainerStartMs, c.LeadMs, c.SoundLasts = f.ContainerStartMs, f.LeadMs(), f.SoundLasts
+	c.ContainerStartMs, c.LeadMs, c.SoundLasts, c.Colour = f.ContainerStartMs, f.LeadMs(), f.SoundLasts, f.Colour()
 	return g, c
-}
-
-// Size returns how many pixels wide and high the converted picture is, for
-// a picture meant to be at most height pixels high (1080, 720, 480).
-func (f PictureFacts) Size(height int) (w, h int) {
-	sw, sh, sn, sd := f.Width, f.Height, f.SarNum, f.SarDen
-	if f.Rotation == 90 || f.Rotation == 270 {
-		// ffmpeg turns the picture upright before anything else is done to
-		// it, so what is scaled is the turned picture.
-		sw, sh, sn, sd = sh, sw, sd, sn
-	}
-	return fit(sw, sh, sn, sd, height)
-}
-
-// fit is the arithmetic of Size. The picture comes out
-//
-//   - with square pixels: a picture stored with wider or narrower ones keeps
-//     its height and is given the width it is shown at;
-//   - never enlarged: no higher than it is stored, and no wider than it is
-//     shown (give or take the fraction of a pixel that rounding costs);
-//   - inside the frame the height stands for, which is 16:9 (1920x1080,
-//     1280x720, 854x480), so that a very wide film is not more work than the
-//     height suggests;
-//   - with an even width and height, which the encoder insists on.
-func fit(w, h, sarNum, sarDen, height int) (int, int) {
-	if w <= 0 || h <= 0 || height <= 0 {
-		return 0, 0
-	}
-	if sarNum <= 0 || sarDen <= 0 {
-		sarNum, sarDen = 1, 1
-	}
-	shown := float64(w) * float64(sarNum) / float64(sarDen) // the width with square pixels
-	scale := min(1, float64(height)/float64(h), float64(height)*16/9/shown)
-	even := func(v float64) int {
-		n := 2 * int(math.Round(v*scale/2))
-		if float64(n) >= v+1 {
-			n -= 2 // an odd size is rounded down, not up
-		}
-		return max(n, 2)
-	}
-	return even(shown), even(float64(h))
 }
 
 // snapRate chooses the frame rate a picture is converted at from the two
@@ -204,25 +223,33 @@ func snapRate(avg, base float64) (num, den int64) {
 	return 25, 1 // the file says nothing at all: any rate shows its frames
 }
 
-// What ffprobe prints, as far as it is read here. Every value is text.
+// What ffprobe prints, as far as it is read here. Nearly every value is
+// text. The few that are numbers are read whichever way they are written
+// (see figure): one that a version writes otherwise must not make the whole
+// answer unreadable.
 type probedPicture struct {
 	Packets []probedPacket `json:"packets"`
+	// Asked for packets and frames together, ffprobe lists them in one row.
+	Mixed   []probedPacket `json:"packets_and_frames"`
 	Streams []struct {
 		Index      int    `json:"index"`
+		Codec      string `json:"codec_name"`
 		Width      int    `json:"width"`
 		Height     int    `json:"height"`
 		Sar        string `json:"sample_aspect_ratio"`
 		FieldOrder string `json:"field_order"`
-		Matrix     string `json:"color_space"`
-		BaseRate   string `json:"r_frame_rate"`
-		AvgRate    string `json:"avg_frame_rate"`
-		StartTime  string `json:"start_time"`
-		Duration   string `json:"duration"`
-		Tags       struct {
+		probedColours
+		BaseRate  string `json:"r_frame_rate"`
+		AvgRate   string `json:"avg_frame_rate"`
+		StartTime string `json:"start_time"`
+		Duration  string `json:"duration"`
+		Tags      struct {
 			Duration string `json:"DURATION"`
 		} `json:"tags"`
 		SideData []struct {
-			Rotation any `json:"rotation"` // a number, though not every version need write it as one
+			Rotation any `json:"rotation"`
+			DoVi     any `json:"dv_profile"`
+			DoViBase any `json:"dv_bl_signal_compatibility_id"`
 		} `json:"side_data_list"`
 	} `json:"streams"`
 	Format struct {
@@ -232,11 +259,56 @@ type probedPicture struct {
 	} `json:"format"`
 }
 
+// probedColours is said of the file's picture track and of each frame, in
+// the same words.
+type probedColours struct {
+	Pixels    string `json:"pix_fmt"`
+	Range     string `json:"color_range"`
+	Matrix    string `json:"color_space"`
+	Primaries string `json:"color_primaries"`
+	Transfer  string `json:"color_transfer"`
+}
+
+// probedPacket is one entry of ffprobe's list: a packet, as a frame is
+// stored, or a frame once it has been decoded, which has Type "frame".
 type probedPacket struct {
+	Type     string `json:"type"`
 	Time     string `json:"pts_time"`
 	Flags    string `json:"flags"`
 	Stream   int    `json:"stream_index"`
 	Duration string `json:"duration_time"`
+	// Of a frame only.
+	probedColours
+	Interlaced any `json:"interlaced_frame"`
+	TopFirst   any `json:"top_field_first"`
+	SideData   []struct {
+		Type string `json:"side_data_type"`
+	} `json:"side_data_list"`
+}
+
+// figure reads a value that ffprobe writes as a number, or as text.
+func figure(v any) (float64, bool) {
+	n, ok := v.(float64)
+	if text, isText := v.(string); isText {
+		read, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		n, ok = read, err == nil
+	}
+	return n, ok && !math.IsNaN(n) && !math.IsInf(n, 0)
+}
+
+// said returns the first of these words that says something. ffprobe has
+// words for what it has not been told.
+func said(words ...string) string {
+	for _, w := range words {
+		switch w {
+		case "", "unknown", "unspecified", "reserved", "N/A":
+			continue
+		}
+		if len(w) < 32 {
+			return w
+		}
+	}
+	return ""
 }
 
 // millis reads a time in seconds, as ffprobe prints it, into milliseconds.
@@ -300,7 +372,19 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 	if s.Width <= 0 || s.Height <= 0 || s.Width > 1<<15 || s.Height > 1<<15 {
 		return f, 0, fmt.Errorf("the picture's size is given as %d by %d", s.Width, s.Height)
 	}
+	// The first packet, and the frame that was decoded from it. There is no
+	// frame when the film begins in the middle of things, or when none was
+	// asked for (see ProbePicture).
+	var packet, frame probedPacket
+	for _, k := range append(p.Mixed, p.Packets...) {
+		if k.Type == "frame" && frame.Type == "" {
+			frame = k
+		} else if k.Type != "frame" && packet.Time == "" {
+			packet = k
+		}
+	}
 	f.Width, f.Height, f.SarNum, f.SarDen, f.Format = s.Width, s.Height, 1, 1, p.Format.Name
+	f.Codec, f.Pixels = said(s.Codec), said(frame.Pixels, s.Pixels)
 	if a, b, ok := ratio(s.Sar); ok && a >= 1 && b >= 1 && a/b < 100 && b/a < 100 && a < 1<<20 && b < 1<<20 {
 		f.SarNum, f.SarDen = int(a), int(b)
 	}
@@ -308,18 +392,38 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 	case "progressive", "tt", "bb", "tb", "bt":
 		f.FieldOrder = s.FieldOrder
 	}
-	if s.Matrix != "unknown" && len(s.Matrix) < 32 {
-		f.Matrix = s.Matrix
+	if woven, _ := figure(frame.Interlaced); woven == 1 && !f.Interlaced() {
+		// AVI files never say it of the whole film, and digital camcorders'
+		// tapes, which are kept in them, are nothing else.
+		f.FieldOrder = "bb"
+		if top, _ := figure(frame.TopFirst); top == 1 {
+			f.FieldOrder = "tt"
+		}
+	}
+	f.Matrix, f.Primaries, f.Transfer = said(frame.Matrix, s.Matrix), said(frame.Primaries, s.Primaries), said(frame.Transfer, s.Transfer)
+	switch r := said(frame.Range, s.Range); r {
+	case "tv", "pc":
+		f.Range = r
 	}
 	for _, d := range s.SideData {
-		turn, ok := d.Rotation.(float64)
-		if text, isText := d.Rotation.(string); isText {
-			v, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
-			turn, ok = v, err == nil
-		}
-		if ok && !math.IsNaN(turn) && math.Abs(turn) <= 360 {
+		if turn, ok := figure(d.Rotation); ok && math.Abs(turn) <= 360 {
 			// ffprobe gives the turn as anything from -180 to 180.
 			f.Rotation = ((int(math.Round(turn/90))*90)%360 + 360) % 360
+		}
+		if profile, ok := figure(d.DoVi); ok && profile >= 1 && profile < 100 {
+			base, _ := figure(d.DoViBase)
+			f.DoVi, f.DoViBase = int(profile), max(0, min(int(base), 15))
+		}
+	}
+	if f.DoVi == 0 && f.Transfer == "" && f.Range == "pc" {
+		// Dolby Vision has its profile written on the file. Where that was
+		// lost, as when a film was taken out of one file and put into
+		// another by an older program, the notes on the frames give it away.
+		// Profile 5 is the one that says nothing else about its colours.
+		for _, d := range frame.SideData {
+			if strings.HasPrefix(d.Type, "Dolby Vision") {
+				f.DoVi = 5
+			}
 		}
 	}
 	f.RateNum, f.RateDen = snapRate(rate(s.AvgRate), rate(s.BaseRate))
@@ -327,19 +431,29 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 	// The picture's start: as the file states it, or failing that the first
 	// frame stored in it.
 	start, ok := millis(s.StartTime)
-	if !ok && len(p.Packets) > 0 {
-		start, ok = millis(p.Packets[0].Time)
+	if !ok {
+		start, ok = millis(packet.Time)
 	}
 	if !ok {
 		return f, 0, errors.New("the file does not say when its picture starts")
 	}
 	f.StartMs = start
-	f.ContainerStartMs, ok = millis(p.Format.StartTime)
-	if !ok {
-		f.ContainerStartMs = start
-	}
+	// The start of the file's own clock is left at zero when ffprobe cannot
+	// tell it. ffmpeg cannot either, then, and takes the place it is told to
+	// jump to for a time on that clock, as it stands.
+	f.ContainerStartMs, _ = millis(p.Format.StartTime)
 	if d, ok := millis(p.Format.Duration); ok && d > 0 {
 		f.EndMs = f.ContainerStartMs + d
+		if f.matroska() && d > start {
+			// What ffmpeg writes into a Matroska file for its length is where
+			// it ends, counted from zero. That is the length as well when the
+			// clock starts at zero, and hours more when it does not. (Other
+			// programs do write the length: see ProbePicture.)
+			f.EndMs = min(f.EndMs, d)
+		}
+		if f.EndMs <= start {
+			f.EndMs = start + d
+		}
 	}
 	if d, ok := millis(s.Duration); ok && d > 0 {
 		pictureEnd = start + d
@@ -443,14 +557,21 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 		return out, nil
 	}
 	run := func(a ...string) ([]byte, error) { return look("v:0", a...) }
-	const entries = "packet=pts_time:stream=width,height,sample_aspect_ratio,field_order,color_space,r_frame_rate,avg_frame_rate,start_time,duration" +
-		":stream_tags=DURATION:format=format_name,start_time,duration"
-	out, err := run("-read_intervals", "%+#1", "-show_entries", entries+":stream_side_data=rotation")
+	const (
+		entries = "packet=pts_time:stream=codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,color_range,color_space,color_primaries,color_transfer" +
+			",r_frame_rate,avg_frame_rate,start_time,duration:stream_tags=DURATION:format=format_name,start_time,duration"
+		// The notes beside the picture (how it is turned, and the kind of
+		// Dolby Vision), and what is marked on the first frame itself, which
+		// is decoded for it.
+		notes = ":stream_side_data=rotation,dv_profile,dv_bl_signal_compatibility_id" +
+			":frame=interlaced_frame,top_field_first,pix_fmt,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type"
+	)
+	out, err := run("-read_intervals", "%+#1", "-show_entries", entries+notes)
 	if err != nil && ctx.Err() == nil {
 		// ffprobe stops when asked for something it has no name for. Should a
-		// version call the note that says how a picture is turned something
-		// else, every film must not fail for it: ask again without. (A file
-		// that cannot be read fails again, the same way.)
+		// version call one of the notes something else, every film must not
+		// fail for it: ask again without. (A file that cannot be read fails
+		// again, the same way.)
 		out, err = run("-read_intervals", "%+#1", "-show_entries", entries)
 	}
 	if err != nil {
@@ -516,6 +637,11 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 			break
 		}
 		to = from
+	}
+	if f.matroska() && f.ContainerStartMs > 0 && f.EndMs > 0 && f.LastMs >= f.EndMs {
+		// The picture goes on after what was taken for the end of the file,
+		// counted from zero: whatever wrote this file did note its length.
+		f.EndMs += f.ContainerStartMs
 	}
 	// Which sound tracks are still going when the picture ends: the ones
 	// with sound in the last few seconds before its last frame, or after it.

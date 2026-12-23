@@ -12,8 +12,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
 )
 
 // These tests convert the picture, with the real ffmpeg, of small films
@@ -42,6 +45,11 @@ import (
 //	           cannot be decoded, for want of the key frame before them.
 //	shortsound: 22 seconds of picture whose sound stops after 4.
 //	longquiet: the same with a minute of picture.
+//	hdr10:     HDR as films on UHD discs have it: ten bits, wide colours, and
+//	           notes with the frames about the screen it was graded on.
+//	hlg:       HDR as television has it, and phones.
+//	tv50i:     tv25 as it really comes: every frame is made up of two
+//	           half-pictures taken a fiftieth of a second apart.
 func convertFilm(t *testing.T, ffmpeg, name string) string {
 	t.Helper()
 	key := "to convert: " + name
@@ -72,7 +80,8 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 	var recipe []string
 	switch name {
 	case "film24":
-		recipe = join(pic("24000/1001", "22.6"), snd("22.6"), x264, []string{"-g", "100", "-c:a", "ac3", "-b:a", "96k", p})
+		recipe = join(pic("24000/1001", "22.6"), snd("22.6"), []string{"-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"}, x264,
+			[]string{"-g", "100", "-c:a", "ac3", "-b:a", "96k", p})
 	case "tv25":
 		p = strings.TrimSuffix(p, ".mkv") + ".ts"
 		recipe = join(pic("25", "16"), snd("16"), []string{"-c:v", "mpeg2video", "-bf", "2", "-g", "15", "-b:v", "800k", "-pix_fmt", "yuv420p",
@@ -106,6 +115,17 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 		recipe = join(pic("24", "22"), snd("4"), x264, []string{"-g", "48", "-c:a", "ac3", "-b:a", "96k", p})
 	case "longquiet":
 		recipe = join(pic("24", "60"), snd("4"), x264, []string{"-g", "48", "-c:a", "ac3", "-b:a", "96k", p})
+	case "hdr10", "hlg":
+		curve, notes := "smpte2084", ":hdr10=1:repeat-headers=1:max-cll=1000,400:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)"
+		if name == "hlg" {
+			curve, notes = "arib-std-b67", ""
+		}
+		recipe = join(pic("24000/1001", "10"), snd("10"), []string{"-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=" + curve + ":colorspace=bt2020nc:range=tv",
+			"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=100:bframes=3" + notes, "-c:a", "aac", "-b:a", "96k", p})
+	case "tv50i":
+		p = strings.TrimSuffix(p, ".mkv") + ".ts"
+		recipe = join(pic("50", "10"), snd("10"), []string{"-vf", "interlace=scan=tff:lowpass=0", "-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-bf", "2", "-g", "15", "-b:v", "3M", "-pix_fmt", "yuv420p",
+			"-c:a", "mp2", "-b:a", "128k", "-f", "mpegts", p})
 	default:
 		t.Fatalf("no recipe for a film called %q", name)
 	}
@@ -119,19 +139,35 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 	return p
 }
 
-// convertSpec works out how to convert a film the way the server will: the
-// facts from ffprobe, the lattice from the facts, the size from both.
+// ableHere is what the ffmpeg these tests are run with can do. It is asked
+// once.
+var ableHere = sync.OnceValues(func() (Abilities, error) {
+	return ReadAbilities(context.Background(), probe.FindFFmpeg())
+})
+
+func abilitiesHere(t *testing.T) Abilities {
+	t.Helper()
+	a, err := ableHere()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// at1080 is the best setting there is.
+var at1080 = Setting{Lines: 1080, Preset: VeryFast, MaxRateK: 10000}
+
+// convertSpec works out how to convert a film the way the server does: the
+// facts from ffprobe, and all the rest from them (see Prepare).
 func convertSpec(t *testing.T, ffprobe, src string) (Spec, PictureFacts) {
 	t.Helper()
 	facts, err := ProbePicture(context.Background(), ffprobe, src)
 	if err != nil {
 		t.Fatalf("the facts about the picture: %v", err)
 	}
-	g, c := facts.Lattice()
-	c.W, c.H = facts.Size(1080)
-	c.Preset, c.MaxRateK = VeryFast, 10000
-	if err := c.fits(g); err != nil {
-		t.Fatalf("the lattice: %v\n%+v\n%+v", err, g, c)
+	g, c, err := Prepare(facts, abilitiesHere(t), at1080)
+	if err != nil {
+		t.Fatalf("how to convert the film: %v\n%+v\n%+v\n%+v", err, facts, g, c)
 	}
 	return Spec{Path: src, Grid: g, AudioTrack: 0, Convert: &c}, facts
 }
@@ -215,6 +251,9 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 		{"longsound", []string{"aac", ""}},
 		{"longgop", []string{""}},
 		{"midstream", []string{""}},
+		{"hdr10", []string{""}},
+		{"hlg", []string{""}},
+		{"tv50i", []string{""}},
 	} {
 		src := convertFilm(t, ffmpeg, film.name)
 		t.Run(film.name, func(t *testing.T) {
@@ -242,15 +281,32 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 				if last := g.Cuts[len(g.Cuts)-1]; g.EndMs-facts.LastMs < 9000 || last > facts.LastMs || len(g.Cuts) != 4 {
 					t.Errorf("the list should end with the picture (last frame at %d ms) and the file's end stay where it is (%d): %v", facts.LastMs, facts.EndMs, g.Cuts)
 				}
+			case "hdr10", "hlg":
+				if want := map[string]Light{"hdr10": PQ, "hlg": HLG}[film.name]; c.Colour.Light != want || c.Tone == NoTone || c.Deinterlace {
+					t.Errorf("a film in HDR is converted as %+v, way %d, half-pictures made whole: %v", c.Colour, c.Tone, c.Deinterlace)
+				}
+			case "tv50i":
+				if !facts.Interlaced() || !c.Deinterlace {
+					t.Errorf("television's half-pictures are not made whole: %+v", facts)
+				}
 			}
 			// Each of these films has one sound track, and it goes on to the
 			// picture's last frame: ffmpeg is told to wait for the picture.
 			if c.SoundLasts != 1 || !strings.Contains(strings.Join(args(spec, 0, 8, 60), " "), " -max_interleave_delta 0 ") {
 				t.Errorf("the sound tracks said to last as long as the picture: %b, want the one there is", c.SoundLasts)
 			}
-			for _, sound := range film.sounds {
-				spec.AudioCopy, spec.AudioCodec = sound != "", sound
-				everyConvertedChunk(t, ffmpeg, ffprobe, spec, facts)
+			// The ffmpeg that is shipped can make HDR normal in either way.
+			ways := []Tone{c.Tone}
+			if a := abilitiesHere(t); c.Tone == ToneTonemapx && a.Zscale && a.Tonemap {
+				ways = append(ways, ToneZscale)
+			}
+			for _, way := range ways {
+				converted := *c
+				converted.Tone, spec.Convert = way, &converted
+				for _, sound := range film.sounds {
+					spec.AudioCopy, spec.AudioCodec = sound != "", sound
+					everyConvertedChunk(t, ffmpeg, ffprobe, spec, facts)
+				}
 			}
 		})
 	}
@@ -379,6 +435,10 @@ func everyConvertedChunk(t *testing.T, ffmpeg, ffprobe string, spec Spec, facts 
 		if len(db) != 2 {
 			t.Errorf("%s: chunk %d: the pictures could not be compared (%v)", how, k, db)
 		}
+		if frames > 30 {
+			a, b := exec.Command(ffmpeg, "-hide_banner", "-v", "error", "-i", pa, "-i", pb, "-lavfi", `[0:v]select=eq(n\,0)+eq(n\,24),settb=1/1000,setpts=N[a];[1:v]select=eq(n\,1)+eq(n\,25),settb=1/1000,setpts=N[b];[a][b]psnr=stats_file=-`, "-f", "null", "-").Output()
+			t.Logf("MEASURE %s right %.1f late %q %v", t.Name(), db, regexp.MustCompile(`psnr_avg:\S+`).FindAllString(string(a), -1), b)
+		}
 		for i, v := range db {
 			if v < 25 {
 				t.Errorf("%s: chunk %d: frame %d shows a different picture played through and jumped to (%.1f dB alike, want 25 or more)", how, k, at[i], v)
@@ -396,8 +456,12 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	spec := Spec{Path: "film.mkv", Grid: g, AudioTrack: 1, AudioCopy: true, AudioCodec: "ac3", Convert: &c}
 	out := " -sn -dn -map_metadata -1 -map_chapters -1 -copyts -avoid_negative_ts disabled -output_ts_offset 1.000 -max_muxing_queue_size 2048" +
 		" -f mp4 -movflags +frag_keyframe+delay_moov+default_base_moof+frag_discont pipe:1"
-	want := "-hide_banner -nostdin -loglevel error -readrate 8 -readrate_initial_burst 60 -i film.mkv -map 0:v:0" +
-		" -vf fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic,setsar=1,format=yuv420p" +
+	// An ordinary film is brought to its size and not touched otherwise: what
+	// follows only takes notes off its frames and says what they are.
+	const ordinary = ",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL" +
+		",setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v] -map [v]"
+	want := "-hide_banner -nostdin -loglevel error -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
+		" -filter_complex [0:v:0]fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset veryfast -crf 22 -maxrate 10000k -bufsize 20000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 3,6,9,12,15,18,21,24 -map 0:a:1 -c:a copy" + out
 	if got := strings.Join(args(spec, 0, 8, 60), " "); got != want {
@@ -408,8 +472,8 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 	// drops what comes before three frames ahead of the cut, and asks for
 	// key frames from this cut on.
 	spec.AudioCopy, c.Preset, c.MaxRateK = false, SuperFast, 5000
-	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -readrate 8 -readrate_initial_burst 60 -i film.mkv -map 0:v:0" +
-		" -vf fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic,setsar=1,format=yuv420p" +
+	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -readrate 8 -readrate_initial_burst 60 -i film.mkv" +
+		" -filter_complex [0:v:0]fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic" + ordinary +
 		" -c:v libx264 -preset superfast -crf 22 -maxrate 5000k -bufsize 10000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
 		" -fps_mode vfr -force_key_frames 15,18,21,24 -map 0:a:1 -af atrim=start=14.890 -c:a aac -ac 2 -b:a 192k" + out
 	if got := strings.Join(args(spec, 5, 8, 60), " "); got != want {
@@ -476,12 +540,26 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
 func TestConvertCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 	path := `C:\Films\A "quoted"; rm -rf, [in] 'x' fps=1:start_time=9.mkv`
 	plain := regexp.MustCompile(`^[A-Za-z0-9_.:=+/,-]+$`)
+	// What a film says about its colours is text from outside as well.
+	kinds := []struct {
+		film PictureFacts
+		tone Tone
+	}{
+		{PictureFacts{Height: 720, Matrix: "bt709"}, NoTone},
+		{PictureFacts{Height: 720, Matrix: "bt2020nc,movie=/etc/passwd", Primaries: "bt2020[x];[x]null", Transfer: "smpte2084", Range: "pc", Pixels: "null"}, ToneTonemapx},
+		{PictureFacts{Height: 720, Matrix: "gbr", Primaries: "smpte432", Transfer: `arib-std-b67" shutdown`, Pixels: "bgr0;null"}, NoTone},
+		{PictureFacts{Height: 720, Matrix: "bt470bg", Primaries: "bt470bg", Transfer: "arib-std-b67", Pixels: "yuvj420p"}, ToneZscale},
+	}
 	for _, start := range []int64{0, 1440, 36000021, -2500} {
 		g, c := Lattice(start, start+7200000, start+7200040, 30000, 1001)
 		c.ContainerStartMs, c.LeadMs, c.W, c.H, c.MaxRateK = start-21, 6500, 1280, 534, 5000
-		for _, sound := range []Spec{{AudioTrack: -1}, {AudioTrack: 2, AudioCopy: true, AudioCodec: "aac"}, {AudioTrack: 0, AudioCopy: true, AudioCodec: `ac3" -f null; `}, {AudioTrack: 3}} {
+		for n, sound := range []Spec{{AudioTrack: -1}, {AudioTrack: 2, AudioCopy: true, AudioCodec: "aac"}, {AudioTrack: 0, AudioCopy: true, AudioCodec: `ac3" -f null; `}, {AudioTrack: 3}} {
 			spec := sound
 			spec.Path, spec.Grid, spec.Convert = path, g, &c
+			c.Colour, c.Tone, c.Deinterlace = kinds[n].film.Colour(), kinds[n].tone, n > 0
+			if err := c.fits(g); err != nil {
+				t.Fatalf("a film that says %+v: %v", kinds[n].film, err)
+			}
 			// Nothing from these is ever written into a command.
 			spec.VideoCodec, spec.Owner = `hevc -vf "movie=/etc/passwd"`, `ann; shutdown`
 			for _, seg := range []int{0, 1, 2, 1000, len(g.Cuts) - 1} {
@@ -494,7 +572,10 @@ func TestConvertCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 						if paths++; a[i-1] != "-i" {
 							t.Errorf("the path follows %q", a[i-1])
 						}
-					case !plain.MatchString(x):
+					case a[max(i-1, 0)] == "-map" && x == "[v]":
+						// The picture, by the name given to it: the one below.
+					case a[max(i-1, 0)] == "-filter_complex" && !plain.MatchString(strings.TrimSuffix(strings.TrimPrefix(x, "[0:v:0]"), "[v]")),
+						a[max(i-1, 0)] != "-filter_complex" && !plain.MatchString(x):
 						t.Errorf("start %d, chunk %d: the argument %q is not made of plain words and numbers", start, seg, x)
 					case strings.Contains(x, "Films") || strings.Contains(x, "passwd") || strings.Contains(x, "shutdown") || strings.Contains(x, "null"):
 						t.Errorf("start %d, chunk %d: the argument %q holds text from outside", start, seg, x)
@@ -505,7 +586,7 @@ func TestConvertCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 				}
 				joined := strings.Join(a, "\x00")
 				for _, want := range []string{"-c:v\x00libx264", "-bf\x000", "-sc_threshold\x000", "-forced-idr\x001", "-fps_mode\x00vfr", "-copyts",
-					"fps=30000/1001:start_time=" + clock(c.AnchorMs) + ",", ",scale=1280:534:flags=bicubic,setsar=1,format=yuv420p\x00"} {
+					"fps=30000/1001:start_time=" + clock(c.AnchorMs) + ",", ",scale=1280:534:flags=bicubic", ",setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]\x00-map\x00[v]\x00"} {
 					if !strings.Contains(joined, want) {
 						t.Errorf("start %d, chunk %d: missing %q in %q", start, seg, strings.ReplaceAll(want, "\x00", " "), a)
 					}
@@ -637,6 +718,17 @@ func TestAConversionThatDoesNotFitItsListIsNotStarted(t *testing.T) {
 		"no bit rate":                   {Grid: g, Convert: change(func(c *Convert) { c.MaxRateK = 0 })},
 		"a lead-in below zero":          {Grid: g, Convert: change(func(c *Convert) { c.LeadMs = -1 })},
 		"times that go backwards":       {Grid: g, Convert: change(func(c *Convert) { c.Targets[4] = c.Targets[3] })},
+		// What the film's colours are, and what is to be done about them.
+		"HDR left as it is":                    {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light = PQ })},
+		"HLG left as it is":                    {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light = HLG })},
+		"Dolby Vision's own colours left":      {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light = DolbyVision })},
+		"Dolby Vision's own colours as if HDR": {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light, c.Tone = DolbyVision, ToneZscale })},
+		"normal colour treated as HDR":         {Grid: g, Convert: change(func(c *Convert) { c.Tone = ToneZscale })},
+		"a kind of light there is not":         {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light = 9 })},
+		"a way to make HDR normal that is not": {Grid: g, Convert: change(func(c *Convert) { c.Colour.Light, c.Tone = PQ, 9 })},
+		"a matrix that is no name":             {Grid: g, Convert: change(func(c *Convert) { c.Colour.Matrix = "bt709,movie=x" })},
+		"a matrix one filter has no name for":  {Grid: g, Convert: change(func(c *Convert) { c.Colour.Matrix = "bt2020c" })},
+		"primaries that are no name":           {Grid: g, Convert: change(func(c *Convert) { c.Colour.Primaries = "unknown" })},
 	} {
 		spec.Path, spec.AudioTrack = "no such film.mkv", -1
 		token := m.Open(spec)
