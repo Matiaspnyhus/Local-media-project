@@ -546,8 +546,13 @@ func (s *Server) loadShows(u *User, where string, args ...any) ([]showView, erro
 		}
 		return rows.Err()
 	}
-	if len(out) == 1 {
-		if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id = ? AND kind = 'episode' AND presence > 0`, func(v *showView, n int) { v.Episodes = n }, out[0].ID); err != nil {
+	if len(out) <= 60 { // one show, or those that a search has found
+		var listed []any
+		for _, v := range out {
+			listed = append(listed, v.ID)
+		}
+		if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id IN (?`+strings.Repeat(",?", len(out)-1)+`) AND kind = 'episode' AND presence > 0 GROUP BY show_id`,
+			func(v *showView, n int) { v.Episodes = n }, listed...); err != nil {
 			return nil, err
 		}
 	} else if err := fill(`SELECT show_id, count(*) FROM items WHERE show_id IS NOT NULL AND kind = 'episode' AND presence > 0 GROUP BY show_id`, func(v *showView, n int) { v.Episodes = n }); err != nil {

@@ -33,14 +33,18 @@ type ProbeResult struct {
 }
 
 // notInspected says of a file (f, joined to its library folder l) that
-// what is in it as it is now has never been found out, and can be now.
-const notInspected = `(f.missing=0 AND f.away=0 AND l.away_since=0 AND f.retry_at<=unixepoch() AND (f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime))`
+// what is in it as it is now has never been found out, and can be now. (Its
+// first part is written as in the index files_pending, or that is no use.)
+const notInspected = `((f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime) AND f.missing=0 AND f.away=0 AND l.away_since=0 AND f.retry_at<=unixepoch())`
+
+// unreadable says that nothing could be made of it as it is now.
+const unreadable = `(f.probed=2 AND f.missing=0 AND f.probed_size=f.size AND f.probed_mtime=f.mtime)`
 
 // Pending counts the files that are still to be inspected, and those that
 // were and could not be read.
 func Pending(q queryer) (pending, failed int, err error) {
-	err = q.QueryRow(`SELECT COALESCE(sum(`+notInspected+`),0), COALESCE(sum(f.probed=2 AND f.missing=0 AND f.probed_size=f.size AND f.probed_mtime=f.mtime),0)
-		FROM files f JOIN libraries l ON l.id=f.library_id`).Scan(&pending, &failed)
+	err = q.QueryRow(`SELECT (SELECT count(*) FROM files f JOIN libraries l ON l.id=f.library_id WHERE `+notInspected+`),
+		(SELECT count(*) FROM files f WHERE `+unreadable+`)`).Scan(&pending, &failed)
 	return
 }
 
@@ -54,7 +58,7 @@ type BadFile struct {
 // BadFiles lists them, at most as many as limit.
 func BadFiles(q queryer, limit int) ([]BadFile, error) {
 	rows, err := q.Query(`SELECT l.name, f.rel_path, f.retry_at FROM files f JOIN libraries l ON l.id=f.library_id
-		WHERE f.probed=2 AND f.missing=0 AND f.probed_size=f.size AND f.probed_mtime=f.mtime ORDER BY l.name COLLATE NOCASE, f.rel_path LIMIT ?`, limit)
+		WHERE `+unreadable+` ORDER BY l.name COLLATE NOCASE, f.rel_path LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -278,13 +282,16 @@ func storeProbe(d *sql.DB, fileID string, at stamp, r probe.Result) error {
 }
 
 // PrintPending takes the fingerprints that are missing or out of date, a
-// few files at a time.
-func PrintPending(ctx context.Context, d *sql.DB) error {
+// few files at a time. After an update of the program that can be all of
+// them, and somebody may be watching a film from the same disk. So it takes
+// its time: it rests for as long as it works. It ends early when enough
+// says so; what is left is done by the next call.
+func PrintPending(ctx context.Context, d *sql.DB, enough func() bool) error {
 	list, err := jobs(d, `f.missing=0 AND f.away=0 AND l.away_since=0 AND (f.print_size<>f.size OR f.print_mtime<>f.mtime) ORDER BY f.library_id, f.rel_path`)
 	if err != nil {
 		return err
 	}
-	for len(list) > 0 && ctx.Err() == nil {
+	for began := time.Now(); len(list) > 0 && ctx.Err() == nil; began = time.Now() {
 		n := 1
 		for n < min(100, len(list)) && list[n].lib == list[0].lib {
 			n++
@@ -295,7 +302,7 @@ func PrintPending(ctx context.Context, d *sql.DB) error {
 		}
 		root := list[0].root
 		prints, err := patiently(ctx, root, drivePatience, func(ctx context.Context, beat func()) (map[string]printed, error) {
-			prints := printAll(ctx, beat, root, rels)
+			prints := printAll(ctx, beat, 2, root, rels)
 			_, err := readFolder(root)
 			return prints, err
 		})
@@ -304,7 +311,15 @@ func PrintPending(ctx context.Context, d *sql.DB) error {
 			if err != nil {
 				return err
 			}
-			list = list[n:]
+			if list = list[n:]; len(list) > 0 {
+				if enough() {
+					return nil
+				}
+				select {
+				case <-time.After(min(time.Since(began), 2*time.Second)):
+				case <-ctx.Done():
+				}
+			}
 			continue
 		}
 		// The drive has gone; the next look will note it.

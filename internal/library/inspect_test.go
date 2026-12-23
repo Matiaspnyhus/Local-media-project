@@ -227,3 +227,28 @@ func TestADriveThatHangsWhileFilesAreInspected(t *testing.T) {
 		t.Errorf("when it has answered: %s", h.pending())
 	}
 }
+
+// After the update that brought them, the fingerprints of all files are
+// taken once more. A film that turns up meanwhile does not wait until that
+// is over.
+func TestTakingFingerprintsGivesWay(t *testing.T) {
+	h := newHouse(t, "Films")
+	h.prints = false
+	for i := range 250 {
+		h.film(fmt.Sprintf("Films/Film %d (2001).mkv", i), fmt.Sprint("content ", i))
+	}
+	h.look()
+	taken := func(enough func() bool) int {
+		t.Helper()
+		if err := PrintPending(context.Background(), h.d, enough); err != nil {
+			t.Fatal(err)
+		}
+		return count(t, h.d, `SELECT count(*) FROM files WHERE print_size=size AND print_mtime=mtime AND fingerprint<>''`)
+	}
+	if n := taken(func() bool { return true }); n < 100 || n > 200 {
+		t.Errorf("%d were taken before it gave way, want about 100", n)
+	}
+	if n := taken(never); n != 250 {
+		t.Errorf("%d were taken in the end, want all 250", n)
+	}
+}

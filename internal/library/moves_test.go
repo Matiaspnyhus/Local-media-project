@@ -470,7 +470,7 @@ func TestWhatPeopleDoWithFiles(t *testing.T) {
 			}
 			h.look()
 			touch = func(string) error { return nil }
-			if err := PrintPending(context.Background(), h.d); err != nil {
+			if err := PrintPending(context.Background(), h.d, never); err != nil {
 				h.t.Fatal(err)
 			}
 			h.sound()
