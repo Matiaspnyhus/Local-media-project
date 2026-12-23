@@ -47,7 +47,7 @@ func TestTriesSentAllAtOnceAreCounted(t *testing.T) {
 		t.Errorf("sixty guesses at once were answered %v; at most %d may be looked at (401)", codes, loginMaxFails)
 	}
 	for codes[401] < loginMaxFails { // those that were not looked at counted for nothing
-		if w := e.login(remote, "owner", "another guess"); w.Code != 401 {
+		if w := e.login(remote, "owner", fmt.Sprintf("another guess %d", codes[401])); w.Code != 401 {
 			t.Fatalf("a guess after the flood, with %d looked at so far: %d %s", codes[401], w.Code, w.Body)
 		}
 		codes[401]++
@@ -145,7 +145,7 @@ func TestAFloodFromElsewhereLeavesThePCAlone(t *testing.T) {
 				case <-stop:
 					return nil
 				default:
-					e.login(fmt.Sprintf("192.168.%d.%d:1", 10+i, n%250), "owner", "a guess")
+					e.login(fmt.Sprintf("192.168.%d.%d:1", 10+i, n%250), "owner", fmt.Sprintf("a guess %d", n))
 				}
 			}
 		})
@@ -222,15 +222,15 @@ func TestSigningInAsYourselfForgivesOnlyYourOwnMistakes(t *testing.T) {
 		}
 	}
 	for i := 0; i < 4; i++ {
-		want("a guess at the owner's", 401, e.login(remote, "owner", "a guess"))
+		want("a guess at the owner's", 401, e.login(remote, "owner", fmt.Sprintf("a guess %d", i)))
 	}
 	want("the kid's own", 200, e.login(remote, "kid", "the kid's password"))
-	want("the fifth guess at the owner's", 401, e.login(remote, "owner", "a guess"))
-	want("the sixth", 429, e.login(remote, "owner", "a guess"))
+	want("the fifth guess at the owner's", 401, e.login(remote, "owner", "a fifth guess"))
+	want("the sixth", 429, e.login(remote, "owner", "a sixth guess"))
 	// Your own mistakes are forgiven as before.
 	for round := 0; round < 3; round++ {
 		for i := 0; i < 4; i++ {
-			want("the kid mistyping", 401, e.login("192.168.1.60:1", "kid", "teh kid's password"))
+			want("the kid mistyping", 401, e.login("192.168.1.60:1", "kid", fmt.Sprintf("teh kid's password%d", i)))
 		}
 		want("the kid getting it right", 200, e.login("192.168.1.60:1", "kid", "the kid's password"))
 	}
@@ -242,7 +242,7 @@ func TestHowLongToWaitIsSaidInWords(t *testing.T) {
 	at := time.Now()
 	e.s.limiter.now = func() time.Time { return at }
 	for i := 0; i < loginMaxFails; i++ {
-		e.login(remote, "nobody", "a guess")
+		e.login(remote, "nobody", fmt.Sprintf("a guess %d", i))
 		at = at.Add(time.Minute)
 	}
 	for _, c := range []struct {
@@ -278,7 +278,7 @@ func TestPlacesAreForgotten(t *testing.T) {
 		if _, ok := l.begin(from); !ok {
 			t.Fatalf("place %d was turned away", i)
 		}
-		l.wrong(from, "")
+		l.wrong(from, "", tryMark{})
 		at = at.Add(time.Second)
 	}
 	if n := len(l.places); n > 1001 {
@@ -293,4 +293,136 @@ func TestPlacesAreForgotten(t *testing.T) {
 	if len(l.places) != 0 {
 		t.Errorf("%d places are left", len(l.places))
 	}
+}
+
+// A program that signs in by itself goes on with the old password after it
+// has been changed, for as long as it runs. That must not keep the people at
+// the PC it runs on from signing in there with the new one.
+func TestAProgramWithTheOldPasswordKeepsNobodyOut(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	e.want("changing the password on the phone", 200, e.do("PUT", "/api/account/password", remote, owner, map[string]string{"current": "a good password", "new": "a better password"}))
+	failures := func() int { return strings.Count(string(e.s.log.tail(1<<20)), "failed sign-in") }
+	for round := 1; round <= 3; round++ {
+		for i := 0; i < 4*loginMaxFails; i++ {
+			e.want("the program, with the old password", 401, e.login(local, "owner", "a good password"))
+		}
+		if n := failures(); n != round {
+			t.Errorf("round %d: the log tells of %d failed sign-ins; the program's should be told once, not each time", round, n)
+		}
+		e.want("a browser on the same PC, with the new password", 200, e.login(local, "owner", "a better password"))
+	}
+}
+
+// Trying the same wrong password again is no new guess. A different one is,
+// whatever is repeated in between.
+func TestOnlyDifferentGuessesCount(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	for i := 0; i < loginMaxFails-1; i++ {
+		for range 3 {
+			e.want("a guess, three times over", 401, e.login(remote, "owner", fmt.Sprintf("a guess %d", i)))
+		}
+		e.want("the first guess once more", 401, e.login(remote, "owner", "a guess 0"))
+	}
+	e.want("the last guess that is looked at", 401, e.login(remote, "owner", "a fifth guess"))
+	e.want("the first guess after that", 429, e.login(remote, "owner", "a guess 0"))
+	e.want("the right password after that", 429, e.login(remote, "owner", "a good password"))
+
+	// The same password for five different people is five guesses.
+	for i := 0; i < loginMaxFails; i++ {
+		e.want("one password for everybody", 401, e.login("192.168.1.60:1", fmt.Sprintf("somebody %d", i), "12345678"))
+	}
+	e.want("the right password after that", 429, e.login("192.168.1.60:1", "owner", "a good password"))
+
+	// All the same for the present password when it is to be changed.
+	change := func(current string) *httptest.ResponseRecorder {
+		return e.do("PUT", "/api/account/password", remote, owner, map[string]string{"current": current, "new": "a better password"})
+	}
+	for i := 0; i < 3*loginMaxFails; i++ {
+		e.want("the same slip of the finger", 403, change("a good passwrod"))
+	}
+	e.want("the right one after it", 200, change("a good password"))
+}
+
+func TestOneWrongPasswordSentManyTimesAtOnceCountsOnce(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	codes := map[int]int{}
+	for _, w := range together(20, func(i int) *httptest.ResponseRecorder {
+		return e.login("192.168.1.50:"+strconv.Itoa(40000+i), "owner", "the same slip of the finger")
+	}) {
+		codes[w.Code]++
+	}
+	if codes[401] == 0 || codes[401]+codes[503] != 20 {
+		t.Errorf("the same wrong password twenty times at once was answered %v; want 401, or 503 while it is being looked at", codes)
+	}
+	for i := 1; i < loginMaxFails; i++ {
+		e.want("another guess after that", 401, e.login(remote, "owner", fmt.Sprintf("a guess %d", i)))
+	}
+	e.want("the right password after five in all", 429, e.login(remote, "owner", "a good password"))
+}
+
+// A try that is known to be wrong is answered at once, so that a program
+// which sends the same one over and over takes up nobody's turn. That must
+// not tell who has a name here and who has not.
+func TestAKnownWrongPasswordTakesUpNobodysTurn(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	waitsAtMost(t, 50*time.Millisecond)
+	for _, name := range []string{"owner", "nobody"} {
+		e.want("a wrong password for "+name, 401, e.login(remote, name, "a guess"))
+	}
+	if !e.s.limiter.elsewhere.take(context.Background()) {
+		t.Fatal("no turn to take")
+	}
+	defer e.s.limiter.elsewhere.give()
+	for range 4 * loginMaxFails {
+		for _, name := range []string{"owner", "nobody"} {
+			e.want("the same for "+name+", while the turn is taken", 401, e.login(remote, name, "a guess"))
+		}
+	}
+	// Whatever is not quite the same has to wait to be looked at, for a name
+	// that somebody has and for one that nobody has.
+	for _, name := range []string{"OWNER", "NOBODY", "nobody else"} {
+		e.want("the same password for "+name, 503, e.login(remote, name, "a guess"))
+	}
+	e.want("another password", 503, e.login(remote, "owner", "another guess"))
+	e.want("the same from another device", 503, e.login("192.168.1.60:1", "owner", "a guess"))
+}
+
+// Ten minutes on, or once it is somebody's password after all, a password
+// that was wrong is looked at as if it had never been tried.
+func TestAWrongPasswordIsNotHeldAgainstItForLong(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	e.want("a password before it is the owner's", 401, e.login(remote, "owner", "a better password"))
+	e.want("a password before there is anybody by that name", 401, e.login(remote, "Kim", "a password for Kim"))
+	e.want("making it the owner's", 200, e.do("PUT", "/api/account/password", remote, owner, map[string]string{"current": "a good password", "new": "a better password"}))
+	e.add(owner, "Kim", "a password for Kim")
+	e.want("the owner's, now", 200, e.login(remote, "owner", "a better password"))
+	e.want("Kim's, now", 200, e.login(remote, "Kim", "a password for Kim"))
+
+	// It may become the right one while it is being looked at.
+	id, before, err := e.s.personNamed("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.want("changing it", 200, e.do("PUT", "/api/account/password", remote, owner, map[string]string{"current": "a better password", "new": "the best password"}))
+	r := httptest.NewRequest("POST", "/api/login", nil)
+	r.RemoteAddr = remote
+	if end := e.s.tryPassword(httptest.NewRecorder(), r, triesFrom(r), passwordTry{name: "owner", whom: id, hash: before, given: "the best password"}); end != tryWrong {
+		t.Errorf("the new password held against the old one: %d", end)
+	}
+	e.want("the owner's, a moment later", 200, e.login(remote, "owner", "the best password"))
+
+	at := time.Now()
+	e.s.limiter.now = func() time.Time { return at }
+	guess := func(i int) *httptest.ResponseRecorder { return e.login(remote, "owner", fmt.Sprintf("a guess %d", i)) }
+	e.want("a guess", 401, guess(0))
+	at = at.Add(loginWindow + time.Second)
+	for i := 0; i < loginMaxFails; i++ { // the first of them is ten minutes old, and counts again
+		e.want("a guess, ten minutes on", 401, guess(i))
+	}
+	e.want("a sixth", 429, guess(loginMaxFails))
 }

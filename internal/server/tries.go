@@ -2,10 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,13 +25,17 @@ import (
 // guessing slow. It also means that every try costs this PC something, and
 // anybody who can reach the sign-in page can send tries. So everything that
 // checks a password, or makes a new one ready to be stored, goes through
-// this file, which holds three rules:
+// this file, which holds four rules:
 //
 //   - After five wrong passwords from one place within ten minutes, that
 //     place is turned away until the first of them is ten minutes old. A
 //     try counts from the moment it is made, not from when it is found to
 //     be wrong. Counted afterwards, any number of tries sent all at once
 //     would be let in before the first of them was known to be wrong.
+//   - The same wrong password for the same name counts once, however often
+//     it comes. It is no new guess. And a program that goes on with the old
+//     password after it has been changed would otherwise keep everybody out
+//     who uses the same device, for as long as it runs.
 //   - One password is worked on at a time for the PC itself, and one for
 //     everybody else together. A few more wait for their turn, briefly;
 //     the rest are asked to come back in a moment.
@@ -48,6 +56,7 @@ type loginLimiter struct {
 	mu     sync.Mutex
 	now    func() time.Time
 	places map[string]*triesOf
+	key    []byte // for marks, see markOf; another one each time the program starts
 	// The turn of the PC itself, and that of everybody else.
 	here, elsewhere *turns
 }
@@ -58,15 +67,46 @@ type triesOf struct {
 	open  int // tries that are being checked, or wait to be
 }
 
-// wrongTry is a password that turned out to be wrong: when it was tried,
-// and for whom ("" for a name nobody has).
+// wrongTry is a password that turned out to be wrong: when it was first
+// tried, for whom ("" for a name nobody has), and the mark of the try.
 type wrongTry struct {
 	at   time.Time
 	whom string
+	mark tryMark
 }
 
 func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{places: map[string]*triesOf{}, now: time.Now, here: newTurns(), elsewhere: newTurns()}
+	key := make([]byte, 32)
+	rand.Read(key) // cannot fail (it stops the program instead)
+	return &loginLimiter{places: map[string]*triesOf{}, now: time.Now, key: key, here: newTurns(), elsewhere: newTurns()}
+}
+
+// passwordTry is one password given for one person.
+type passwordTry struct {
+	name  string // the name it was given with, just as it was typed
+	whom  string // the id of the person who has that name, "" if nobody does
+	hash  string // that person's password as it is stored
+	given string // the password that was given
+}
+
+// tryMark is what a wrong try is known by when the same one comes again. It
+// is made of everything that the answer depends on:
+//
+//   - the name just as it was typed, whether anybody has it or not. Going by
+//     the person instead, all the names that nobody has would be one, and a
+//     quick answer to the second would tell that neither is anybody's.
+//   - the password that is stored for that name at the time: what was wrong
+//     before a password was changed may be right after it.
+//   - the password that was given.
+//
+// Only a keyed hash of these is kept. What people mistype is often nearly
+// their password, and should not lie about in the program's memory as it is.
+type tryMark [sha256.Size]byte
+
+func (l *loginLimiter) markOf(t passwordTry) tryMark {
+	h := hmac.New(sha256.New, l.key)
+	fmt.Fprintf(h, "%q %q %q", t.name, t.hash, t.given)
+	return tryMark(h.Sum(nil))
 }
 
 // tidy drops the wrong tries of a place that are too old to count, and the
@@ -88,6 +128,20 @@ func (l *loginLimiter) tidy(from string) *triesOf {
 		delete(l.places, from)
 	}
 	return p
+}
+
+// known reports whether this very try has been found wrong within the last
+// ten minutes, from the same place, so that the answer is clear without
+// looking at it again. A place that is turned away is not told even that.
+func (l *loginLimiter) known(from string, mark tryMark) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p := l.tidy(from)
+	return len(p.wrong) < loginMaxFails && p.has(mark)
+}
+
+func (p *triesOf) has(mark tryMark) bool {
+	return slices.ContainsFunc(p.wrong, func(t wrongTry) bool { return t.mark == mark })
 }
 
 // begin asks whether a password may be tried from a place now. If so, the
@@ -115,13 +169,16 @@ func (l *loginLimiter) begin(from string) (wait time.Duration, ok bool) {
 	return 0, true
 }
 
-// wrong ends a try with a wrong password.
-func (l *loginLimiter) wrong(from, whom string) {
+// wrong ends a try with a wrong password. One that was sent several times at
+// once counts once.
+func (l *loginLimiter) wrong(from, whom string, mark tryMark) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p := l.places[from]
 	p.open--
-	p.wrong = append(p.wrong, wrongTry{at: l.now(), whom: whom})
+	if !p.has(mark) {
+		p.wrong = append(p.wrong, wrongTry{at: l.now(), whom: whom, mark: mark})
+	}
 }
 
 // right ends a try with the right password, and forgets the wrong ones
@@ -150,6 +207,24 @@ func (l *loginLimiter) unchecked(from string) {
 	defer l.mu.Unlock()
 	l.places[from].open--
 	l.tidy(from)
+}
+
+// forgetFor forgets the wrong tries for one person, or, with "", those with
+// names that nobody has, from everywhere. It is called when there is a new
+// password. Whoever has forgotten theirs tries a few on the device they want
+// to use, and then asks for a new one, which has to work there at once.
+//
+// Tries at anybody else's password stay. With a phone that is signed in as
+// the owner, the others' passwords can be set as often as one likes, and
+// whoever finds that phone must not get five new guesses at the owner's own
+// each time.
+func (l *loginLimiter) forgetFor(whom string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for from, p := range l.places {
+		p.wrong = slices.DeleteFunc(p.wrong, func(t wrongTry) bool { return t.whom == whom })
+		l.tidy(from)
+	}
 }
 
 // forget forgets every wrong try from everywhere.
@@ -272,17 +347,31 @@ func (s *Server) busySigningIn(w http.ResponseWriter) {
 // two look the same from outside. No password fits it.
 const nobodysPassword = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
-// tryPassword checks a password by the rules at the top of this file, and
-// reports whether it is right. from is the place the try counts for; whom
-// is the id of the person whose password it should be, "" if there is
-// nobody by that name; hash is that person's password as it is stored.
-// When the rules turn the try away, the request has been answered, and
-// answered is true.
-func (s *Server) tryPassword(w http.ResponseWriter, r *http.Request, from, whom, hash, password string) (right, answered bool) {
+// tryEnd is how a try ended.
+type tryEnd int
+
+const (
+	tryAnswered   tryEnd = iota // the rules turned it away, and the request has been answered
+	tryWrong                    // the password is wrong
+	tryWrongAgain               // the same, and it was found so a moment ago
+	tryRight
+)
+
+// tryPassword checks a password by the rules at the top of this file. from
+// is the place the try counts for.
+//
+// A try that is known to be wrong is answered without looking at it again. A
+// program that sends the same one over and over would otherwise take up the
+// turn that everybody else has to wait for.
+func (s *Server) tryPassword(w http.ResponseWriter, r *http.Request, from string, t passwordTry) tryEnd {
+	mark := s.limiter.markOf(t)
+	if s.limiter.known(from, mark) {
+		return tryWrongAgain
+	}
 	wait, ok := s.limiter.begin(from)
 	if !ok && wait == 0 {
 		s.busySigningIn(w)
-		return false, true
+		return tryAnswered
 	}
 	if !ok {
 		minutes := int((wait + time.Minute - 1) / time.Minute)
@@ -292,21 +381,23 @@ func (s *Server) tryPassword(w http.ResponseWriter, r *http.Request, from, whom,
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 		writeErr(w, http.StatusTooManyRequests, "Too many wrong tries. Wait "+words+" and try again.")
-		return false, true
+		return tryAnswered
 	}
-	if whom == "" {
+	hash := t.hash
+	if t.whom == "" {
 		hash = nobodysPassword
 	}
-	if !s.inTurn(w, r, func() { right = auth.VerifyPassword(hash, password) && whom != "" }) {
+	right := false
+	if !s.inTurn(w, r, func() { right = auth.VerifyPassword(hash, t.given) && t.whom != "" }) {
 		s.limiter.unchecked(from)
-		return false, true
+		return tryAnswered
 	}
-	if right {
-		s.limiter.right(from, whom)
-	} else {
-		s.limiter.wrong(from, whom)
+	if !right {
+		s.limiter.wrong(from, t.whom, mark)
+		return tryWrong
 	}
-	return right, false
+	s.limiter.right(from, t.whom)
+	return tryRight
 }
 
 // readyPassword makes a new password ready to be stored. A password that

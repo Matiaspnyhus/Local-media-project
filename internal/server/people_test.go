@@ -96,7 +96,7 @@ func TestGuessingAtThePresentPasswordIsSlowedDown(t *testing.T) {
 		if i%2 == 1 {
 			with = tablet // another device of the same person's does not help
 		}
-		e.want("a guess", 403, e.do("PUT", "/api/account/password", fmt.Sprintf("192.168.1.%d:1", 60+i), with, map[string]string{"current": "a guess", "new": "a better password"}))
+		e.want("a guess", 403, e.do("PUT", "/api/account/password", fmt.Sprintf("192.168.1.%d:1", 60+i), with, map[string]string{"current": fmt.Sprintf("a guess %d", i), "new": "a better password"}))
 	}
 	e.want("the right one after five guesses", 429, e.do("PUT", "/api/account/password", remote, phone, map[string]string{"current": "a good password", "new": "a better password"}))
 	e.want("signing in elsewhere, meanwhile", 200, e.login("192.168.1.70:1", "owner", "a good password"))
@@ -180,6 +180,95 @@ func TestTheOwnerSetsANewPasswordForSomebody(t *testing.T) {
 	e.want("the owner's password after that", 200, e.login(remote, "owner", "a good password"))
 	e.want("nobody's", 404, set(ids.New(), "a new password"))
 	e.want("nonsense", 404, set("nonsense", "a new password"))
+}
+
+// Whoever has forgotten their password tries a few before they ask the owner
+// for a new one. That one has to work at once, on the very device they tried
+// on, and so has changing it.
+func TestANewPasswordIsNotHeldUpByTriesAtTheOldOne(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	kim := e.add(owner, "Kim", "the first password")
+	set := func(password string) {
+		t.Helper()
+		e.want("a new password for Kim", 200, e.do("PUT", "/api/people/"+kim+"/password", remote, owner, map[string]string{"password": password}))
+	}
+	turnedAway := func(what, from, name, right string) {
+		t.Helper()
+		for i := 0; i < loginMaxFails; i++ {
+			e.want(what, 401, e.login(from, name, fmt.Sprintf("was it this one, number %d", i)))
+		}
+		e.want(what+", once more", 429, e.login(from, name, right))
+	}
+	const tablet, telly = "192.168.1.60:1", "192.168.1.61:1"
+	turnedAway("a password Kim half remembers", tablet, "Kim", "the first password")
+	turnedAway("the name mistyped", telly, "Kimm", "the first password")
+	set("the second password")
+	e.want("the new password on the tablet Kim tried on", 200, e.login(tablet, "Kim", "the second password"))
+	e.want("the new password on the TV Kim tried on", 200, e.login(telly, "Kim", "the second password"))
+
+	// The same where Kim changes the password that was set.
+	change := func(c *http.Cookie, current, wanted string) *httptest.ResponseRecorder {
+		return e.do("PUT", "/api/account/password", tablet, c, map[string]string{"current": current, "new": wanted})
+	}
+	phone := e.signInAs("Kim", "the second password", iPhone)
+	for i := 0; i < loginMaxFails; i++ {
+		e.want("a wrong present password", 403, change(phone, fmt.Sprintf("not this one %d", i), "one of Kim's own"))
+	}
+	e.want("the right one after five wrong ones", 429, change(phone, "the second password", "one of Kim's own"))
+	set("the third password")
+	phone = e.signInAs("Kim", "the third password", iPhone)
+	e.want("changing the password the owner has just set", 200, change(phone, "the third password", "one of Kim's own"))
+
+	// Changed by Kim on the phone, the new one works on the TV that was
+	// turned away with the old one.
+	turnedAway("Kim's password mistyped on the TV", telly, "Kim", "one of Kim's own")
+	e.want("changing it on the phone", 200, change(phone, "one of Kim's own", "another of Kim's own"))
+	e.want("the new one on the TV", 200, e.login(telly, "Kim", "another of Kim's own"))
+
+	// And for somebody who tried before the owner had added them.
+	turnedAway("before Robin has been added", tablet, "Robin", "Robin's first password")
+	e.add(owner, "Robin", "Robin's first password")
+	e.want("Robin, added now", 200, e.login(tablet, "Robin", "Robin's first password"))
+}
+
+// A new password for one person must not give anybody new guesses at another
+// person's: whoever finds a phone that is signed in as the owner can set the
+// others' passwords with it as often as they like, and guess at the owner's
+// own in between.
+func TestANewPasswordGivesNoNewGuessesAtAnybodyElses(t *testing.T) {
+	e := newEnv(t)
+	found := e.setup()
+	kid := e.add(found, "kid", "the kid's password")
+	guess := func(i int) *httptest.ResponseRecorder {
+		return e.do("PUT", "/api/account/password", remote, found, map[string]string{"current": fmt.Sprintf("a guess %d", i), "new": "taken over by somebody"})
+	}
+	const tablet, telly = "192.168.1.60:1", "192.168.1.61:1"
+	for i := 0; i < loginMaxFails; i++ {
+		e.want("a guess at the owner's present password", 403, guess(i))
+		e.want("a guess at the owner's password on the kid's tablet", 401, e.login(tablet, "owner", fmt.Sprintf("a guess %d", i)))
+	}
+	still := func(after string) {
+		t.Helper()
+		e.want("guessing on at the present password after "+after, 429, guess(loginMaxFails))
+		e.want("guessing on, on the tablet, after "+after, 429, e.login(tablet, "owner", "a good password"))
+	}
+	still("five guesses")
+	e.want("a new password for the kid", 200, e.do("PUT", "/api/people/"+kid+"/password", remote, found, map[string]string{"password": "the kid's new password"}))
+	still("setting the kid's password")
+	other := e.add(found, "other", "another password")
+	still("adding somebody")
+	e.want("taking them out", 200, e.do("DELETE", "/api/people/"+other, remote, found, nil))
+	still("taking somebody out")
+	// Nor may anybody but the owner find out in this way who has a name here:
+	// tries with names that nobody has go on counting as well.
+	for i := 0; i < loginMaxFails; i++ {
+		e.want("a name that nobody has", 401, e.login(telly, fmt.Sprintf("somebody %d", i), "a guess"))
+	}
+	phone := e.signInAs("kid", "the kid's new password", iPhone)
+	e.want("the kid's own change", 200, e.do("PUT", "/api/account/password", remote, phone, map[string]string{"current": "the kid's new password", "new": "one of the kid's own"}))
+	still("the kid changed their own")
+	e.want("one more name on the TV after that", 429, e.login(telly, "somebody else", "a guess"))
 }
 
 // Taking somebody out leaves nothing of theirs behind, and takes nothing
