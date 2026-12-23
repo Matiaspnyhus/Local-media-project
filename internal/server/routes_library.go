@@ -35,8 +35,9 @@ type itemView struct {
 	PositionMs int64    `json:"positionMs"`
 	Played     bool     `json:"played"`
 	Playable   string   `json:"playable"` // yes, no, unknown
-	Method     string   `json:"method"`   // direct, remux, audio, none
+	Method     string   `json:"method"`   // direct, remux, audio, convert, none
 	Reasons    []string `json:"reasons"`
+	PCCannot   bool     `json:"pcCannot"` // a no that is this PC's doing, not the device's
 	Overview   string   `json:"overview,omitempty"`
 	Poster     bool     `json:"poster"`
 
@@ -188,6 +189,10 @@ type version struct {
 	// What judge adds.
 	plan   playback.Plan // how this device would get this copy, with the file's own main sound
 	pixels int           // how large its picture is; 0 until the file has been inspected
+	// undecided says that the plan's no is only for now: the program has
+	// just started, and ffmpeg has not said yet whether it can convert
+	// pictures.
+	undecided bool
 }
 
 // before reports whether a device should be given v rather than o: the copy
@@ -245,17 +250,18 @@ func preferred(copies []*version) *version {
 // withLength finishes the plan for a copy by asking whether the copy says
 // how long it is. One that does not can only be sent as it is: the list of
 // chunks a player is given covers the whole film, so its length has to be
-// known. The lists and Play both ask here, as they both ask preferred, so
-// that such a copy is not chosen while another plays, and a list does not
-// say "plays" of a film that Play then refuses.
+// known. The lists and Play both ask here (through planOf), as they both
+// ask preferred, so that such a copy is not chosen while another plays, and
+// a list does not say "plays" of a film that Play then refuses.
 func withLength(p playback.Plan, durationMs int64) playback.Plan {
 	if durationMs > 0 || p.Playable == playback.No || p.Method == playback.Direct {
 		return p
 	}
-	p.Playable, p.Method = playback.No, playback.None
-	// (A new list, in case the plan shares the one it was made with.)
-	p.Reasons = append(append([]string{}, p.Reasons...), "The file does not say how long it is, so it cannot be repackaged for this device.")
-	return p
+	done := "repackaged"
+	if p.Method == playback.Convert {
+		done = "converted"
+	}
+	return unplayable(p, "The file does not say how long it is, so it cannot be "+done+" for this device.")
 }
 
 // judge works out how this device would get each copy (see version.plan).
@@ -309,7 +315,9 @@ func (s *Server) judge(u *User, copies []*version) error {
 	// converting for someone else at this moment.
 	caps, limits := s.playCaps(u), s.limits(nil)
 	for _, v := range copies {
-		v.plan = withLength(playback.DecideFor(*media[v.fileID], caps, playback.Want{Audio: -1, Subtitle: -1}, limits), v.durationMs)
+		m := media[v.fileID]
+		v.plan = planOf(*m, v.durationMs, caps, playback.Want{Audio: -1, Subtitle: -1}, limits)
+		v.undecided = v.plan.PCCannot && limits.Converter == playback.ConverterAsked
 	}
 	return nil
 }
@@ -447,7 +455,12 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 		if v.Container == "" {
 			v.Container = strings.TrimPrefix(strings.ToLower(filepath.Ext(c.rel)), ".")
 		}
-		v.Playable, v.Method = string(c.plan.Playable), string(c.plan.Method)
+		v.Playable, v.Method, v.PCCannot = string(c.plan.Playable), string(c.plan.Method), c.plan.PCCannot
+		if c.undecided {
+			// The page keeps a list for a while. It must not go on calling
+			// a film unplayable that plays a moment from now.
+			v.Playable, v.PCCannot = string(playback.Unknown), false
+		}
 		if c.plan.Reasons != nil {
 			v.Reasons = c.plan.Reasons
 		}

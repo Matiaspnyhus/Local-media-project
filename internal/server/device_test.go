@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -246,4 +247,20 @@ func bundleFiles(t *testing.T, w *httptest.ResponseRecorder) map[string]string {
 		out[f.Name] = string(b)
 	}
 	return out
+}
+
+// A report that names more formats than there are is refused, whichever of
+// its lists they are in.
+func TestAReportThatIsTooLargeIsRefused(t *testing.T) {
+	e := newEnv(t)
+	c := e.setup()
+	many := map[string]bool{}
+	for i := 0; i < 41; i++ {
+		many[fmt.Sprintf("format%d", i)] = true
+	}
+	for _, list := range []string{"containers", "video", "audio", "tall"} {
+		if w := e.do("POST", "/api/capabilities", remote, c, map[string]any{list: many}); w.Code != 400 {
+			t.Errorf("a report with 41 formats under %q: %d %s", list, w.Code, w.Body)
+		}
+	}
 }
