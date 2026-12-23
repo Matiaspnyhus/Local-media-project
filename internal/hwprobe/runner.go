@@ -121,6 +121,8 @@ type test struct {
 	// unwritten says that something could not be put on the disk, and lost that
 	// the converter cannot be started any more. Either ends the test.
 	unwritten, lost bool
+	// vain is how often a second turn did not help either.
+	vain int
 }
 
 // card is what is known of a vendor's card.
@@ -186,7 +188,9 @@ func (t *test) startable(p proc, e outcome) bool {
 // first says nothing: when the PC slept in the middle of it, when it could not be
 // started at that moment, or when it ran behind everything else the PC was doing
 // and was not done in time. In the last case it gets its turn like any other
-// program, and twice the time. job describes the process, and is asked again.
+// program, and twice the time. But where that did not help twice, the PC is not
+// busy: something hangs, and then nothing gets a second turn any more. job
+// describes the process, and is asked again.
 func (t *test) process(job func() proc) outcome {
 	for try := 1; ; try++ {
 		p := job()
@@ -200,7 +204,10 @@ func (t *test) process(job func() proc) outcome {
 		case e.how == notStarted:
 			again = t.startable(p, e)
 		case e.how == timeLimit:
-			again = slept || p.quiet
+			again = slept || p.quiet && t.vain < 2
+			if try == 2 {
+				t.vain++
+			}
 		default:
 			again = slept && e.how != endedOK
 		}
@@ -770,7 +777,7 @@ func (t *test) speed(all ...run) {
 		}
 		from := first + t.b.settle.Milliseconds()
 		to := from + window.Milliseconds()
-		e.Speed = speedOver(seen, from, to)
+		e.Speed = speedIn(seen, from, to)
 		if long {
 			e.SpeedFirst4s = speedOver(seen, from, from+t.b.ends.Milliseconds())
 			e.SpeedLast4s = speedOver(seen, to-t.b.ends.Milliseconds(), to)

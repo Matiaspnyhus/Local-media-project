@@ -228,6 +228,17 @@ func speedOver(arrived []arrival, from, to int64) *float64 {
 	return round2(float64(last.frame-first.frame) * 1000 * rateDen / rateNum / (last.atMs - first.atMs))
 }
 
+// speedIn is the speed of a run between two moments of it. When the run stood
+// still just then, because something else had the card or the PC to itself, it is
+// slow, and not unmeasured: then all that came of it counts.
+func speedIn(arrived []arrival, from, to int64) *float64 {
+	v := speedOver(arrived, from, to)
+	if v == nil && len(arrived) > 0 {
+		v = speedOver(arrived, int64(arrived[0].atMs), int64(math.Ceil(arrived[len(arrived)-1].atMs)))
+	}
+	return v
+}
+
 // arrival is one frame of a speed run: which one, when its line came in, and
 // whether it is a key frame.
 type arrival struct {

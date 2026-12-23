@@ -131,7 +131,9 @@ type reading struct {
 func readingOf(r *Report) reading {
 	g := reading{r: r, films: usualFilms(), runs: map[string]*Entry{}, like: map[string]*Comparison{}, skipped: map[string]string{}}
 	for _, e := range r.Runs {
-		g.runs[e.ID] = e
+		if !unseen(e) {
+			g.runs[e.ID] = e
+		}
 	}
 	for _, c := range r.Comparisons {
 		g.like[c.ID] = c
@@ -140,6 +142,14 @@ func readingOf(r *Report) reading {
 		g.skipped[n.ID] = n.Why
 	}
 	return g
+}
+
+// unseen says that a run made a film and nobody got to look at it, because the
+// program or the PC went down right after it. (A report is written when a run is
+// over, and once more when it was looked at.) Such a run is as good as not made.
+func unseen(e *Entry) bool {
+	kind := e.ID[strings.LastIndex(e.ID, "/")+1:]
+	return slices.Contains([]string{"whole", "jump", "again"}, kind) && e.Ended == endedOK && e.Unread == "" && e.OrderOK == nil
 }
 
 // done says whether a run says anything about its path: whether it was made to

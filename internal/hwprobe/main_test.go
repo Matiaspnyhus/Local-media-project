@@ -67,6 +67,7 @@ type answer struct {
 	Like   float64 // how much alike two pictures are, in decibels; the worst frame has LikeLow
 	Low    float64
 	Extra  bool // where the speed is measured there is a key frame that nobody asked for
+	Stands int  // there it also makes nothing at all for so many milliseconds, right after the first frame
 }
 
 func (a answer) fits(command string) bool {
@@ -480,6 +481,11 @@ func (s standIn) crawl(command string, a answer) {
 		}
 		if _, err := os.Stdout.WriteString(lines.String()); err != nil {
 			os.Exit(0)
+		}
+		if a.Stands > 0 {
+			still := time.Duration(a.Stands) * time.Millisecond
+			time.Sleep(still)
+			began, a.Stands = began.Add(still), 0
 		}
 	}
 }
