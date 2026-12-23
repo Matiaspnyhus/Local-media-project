@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
 )
 
 // Stream is one video, audio or subtitle track.
@@ -88,14 +90,16 @@ func fileExists(p string) bool {
 }
 
 // Run inspects one file. The path is passed as a single argument after the
-// options; nothing from a client ever reaches this command line.
+// options; nothing from a client ever reaches this command line. A file that
+// is only a list of other files is refused, and none of them is opened (see
+// package onefile).
 func Run(ctx context.Context, ffprobe, path string) (Result, error) {
 	if ffprobe == "" {
 		return Result{}, errors.New("ffprobe is not available")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-i", path)
+	cmd := exec.CommandContext(ctx, ffprobe, append([]string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams"}, onefile.Film(path)...)...)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {

@@ -172,4 +172,20 @@ func TestRunOnRealFiles(t *testing.T) {
 	if _, err := Run(context.Background(), ff, filepath.Join("..", "..", "go.mod")); err == nil {
 		t.Error("a text file was reported as media")
 	}
+	// Nor is a text file the film that it names (more of this in package
+	// onefile).
+	film, err := os.ReadFile(filepath.Join("..", "..", "e2e", "fixtures", "Dolby.Sound.Test.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	list := filepath.Join(dir, "Some Film (2015).mp4")
+	for path, b := range map[string][]byte{filepath.Join(dir, "Other.mkv"): film, list: []byte("ffconcat version 1.0\nfile Other.mkv\n")} {
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := Run(context.Background(), ff, list); err == nil {
+		t.Errorf("a list of other files was reported as the film it names: %+v", r)
+	}
 }
