@@ -1040,7 +1040,7 @@ func TestAPauseIsNotMissingFilm(t *testing.T) {
 		"later, begun half-way": append(bytes.Clone(early[len(early)/10/188*188:]), late...),
 	} {
 		_, res, _ := extracted(t, tl, written(t, "joined.ts", film))
-		if res.MissingMs != 0 || res.EndMissing {
+		if res.MissingMs != 0 || res.FileDamaged || res.EndMissing {
 			t.Errorf("two recordings, the second from %s: %+v", name, res)
 		}
 	}
