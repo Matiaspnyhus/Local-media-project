@@ -304,11 +304,13 @@ func TestAProgramKeepsTheNameItWasGiven(t *testing.T) {
 	name("Messenger")
 	e.want("the program signing itself out", 200, e.do("POST", "/api/logout", remote, newest, nil))
 	name("Post")
+	pass(1) // the line goes by the sign-in that was used last, which is the next one then
 	e.signIn(program)
 	if v := line(); v.Name != "Post" {
 		t.Errorf("given another name, then signed in anew: %+v", v)
 	}
 	name("")
+	pass(1)
 	e.signIn(program)
 	if v := line(); v.Name != v.Kind {
 		t.Errorf("its name taken away, then signed in anew: %+v", v)
@@ -323,6 +325,11 @@ func TestAProgramKeepsTheNameItWasGiven(t *testing.T) {
 	second := e.signIn(iPhone)
 	if v := e.deviceOf(second); v.Name != "iPhone, Safari" {
 		t.Errorf("another phone that looks the same: %+v", v)
+	}
+	silent := e.signIn("") // a program that does not say what it is
+	e.want("naming it", 200, e.do("PUT", "/api/sign-ins/"+e.deviceOf(silent).ID+"/name", remote, owner, map[string]string{"name": "My script"}))
+	if v := e.deviceOf(e.signIn(tv)); v.Name != v.Kind {
+		t.Errorf("a TV that signs in after a program without a name of its own was: %+v", v)
 	}
 	names := map[string]int{}
 	for _, v := range e.devices(owner) {
