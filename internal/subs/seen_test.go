@@ -190,17 +190,18 @@ func TestFlattenHasWordsWhenTheyAreSeen(t *testing.T) {
 		// It has to be another way. What is so already changes nothing, and what
 		// was changed and changed back does not either. (This was measured with
 		// both converters, by how far to the right anything is drawn.)
-		unsung + `one {\b0}two {\k50}three`:                          {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\i0\frz0}two {\k50}three`:                     {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\b1}{\b0}two {\k50}three`:                     {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\r\bord0\shad0\2a&HFF&}two {\k50}three`:       {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
-		`{\b1\c&HFF&}` + unsung + `one {\b1\1c&HFF&}two {\k50}three`: {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
-		`{\b1}` + unsung + `one {\b0}two {\k50}three`:                {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
-		`{\b1}` + unsung + `one {\b}two {\k50}three`:                 {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\t(0,2000,\1c&HFF&)}two {\k50}three`:          {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\fs30}two {\k50}three`:                        {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\pos(5,5)}two {\k50}three`:                    {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
-		unsung + `one {\fad(0,0)\an8}two {\k50}three`:                {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\b0}two {\k50}three`:                              {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\i0\frz0}two {\k50}three`:                         {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\b1}{\b0}two {\k50}three`:                         {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\r\bord0\shad0\2a&HFF&}two {\k50}three`:           {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		`{\b1\c&HFF&}` + unsung + `one {\b1\1c&HFF&}two {\k50}three`:     {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		`{\b1}` + unsung + `one {\b0}two {\k50}three`:                    {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		`{\b1}` + unsung + `one {\b}two {\k50}three`:                     {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		`{\b1}` + unsung + `one {\r\bord0\shad0\2a&HFF&}two {\k50}three`: {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\t(0,2000,\1c&HFF&)}two {\k50}three`:              {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\fs30}two {\k50}three`:                            {cue(1000, 2000, "one", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\pos(5,5)}two {\k50}three`:                        {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
+		unsung + `one {\fad(0,0)\an8}two {\k50}three`:                    {cue(1000, 2000, "one two", Song), cue(2000, 5000, "one two three", Song)},
 	} {
 		if got := Flatten(lines(`Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,` + text)); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", text, got, want)
