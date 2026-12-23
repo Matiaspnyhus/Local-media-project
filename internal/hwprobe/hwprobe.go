@@ -141,7 +141,7 @@ func runTest(ctx context.Context, o Options, b *bench) (*Report, error) {
 	if t.budget <= 0 {
 		t.budget = usualBudget
 	}
-	t.order = order(t.films)
+	t.order = b.order(t.films)
 	t.watch = newWatcher(b.now)
 	defer t.watch.stop()
 	t.r = &Report{Version: Version, State: stateRunning, Started: b.now().UTC().Truncate(time.Second), PC: PC{System: b.system},

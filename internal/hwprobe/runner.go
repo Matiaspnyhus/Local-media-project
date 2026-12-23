@@ -20,7 +20,8 @@ import (
 // nothing, a clock of their own. Nothing else is different then.
 type bench struct {
 	films  func() map[string]*film
-	system string // as Go calls it; Intel's path is for "windows" only
+	order  func(map[string]*film) []step // everything that is done after the first look
+	system string                        // as Go calls it; Intel's path is for "windows" only
 	kill   func(*os.Process) error
 	now    func() time.Time
 	used   func(t *test) time.Duration // how much of the time for the whole test is gone
@@ -59,6 +60,7 @@ type limits struct {
 func usual() *bench {
 	return &bench{
 		films:  usualFilms,
+		order:  order,
 		system: runtime.GOOS,
 		kill:   (*os.Process).Kill,
 		now:    time.Now,
