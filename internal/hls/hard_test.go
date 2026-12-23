@@ -30,7 +30,7 @@ import (
 // data, nothing cut short), and its first picture must be shown at the
 // moment the list gives for chunk k.
 func wholeChunk(spec Spec, header, chunk []byte, k int) string {
-	var v videoTrack
+	var v track
 	children(header, func(typ string, body []byte) {
 		if typ == "moov" {
 			v = findVideo(body)
