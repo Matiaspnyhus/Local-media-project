@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -112,6 +114,186 @@ func TestAChunkThatBrokeOffIsNotHandedOver(t *testing.T) {
 	}
 }
 
+// unreadable is what ffmpeg says when the disk with the film fails.
+const unreadable = "[in#0/matroska,webm @ 0x55d0a1b2c3d4] Error during demuxing: Input/output error\n"
+
+// damaged is what it says when what is in the file makes no sense to it.
+const damaged = "[in#0/avi @ 0x55d0a1b2c3d4] Error during demuxing: Invalid data found when processing input\n"
+
+// upTo has a stand-in send a film from the chunk it was started for up to
+// chunk n, and the first second of that one, and end as after a job done:
+// that is what ffmpeg does where it can get no further. first it says why.
+func (a *actor) upTo(spec Spec, n int, why string) {
+	from := a.from(spec)
+	n = max(n, from)
+	all := chunksFrom(spec, from)
+	a.say(why)
+	a.send(append(all[:len(all)-len(spec.Grid.Cuts)+n:len(all)-len(spec.Grid.Cuts)+n], standInPart(float64(spec.Grid.Cuts[n])))...)
+	a.quit(0)
+}
+
+// A plug is pulled, a network drive drops, or a part of the disk cannot be
+// read any more, while a film is watched. ffmpeg ends as after a job done
+// then: all it has written is properly ended, and only in words does it say
+// that it could not read on. What came of the chunk it was at is not that
+// chunk, and the film is not over. The viewer is told, can skip past the
+// place, and if the disk is back the film goes on.
+func TestAFilmThatCannotBeReadOn(t *testing.T) {
+	film := standInFilm(t, 20)
+	for _, spec := range []Spec{untouched(film), film} {
+		var back atomic.Bool
+		m, logged := stage(t, func(a *actor) {
+			if n := a.from(spec); n < 8 && !back.Load() {
+				a.upTo(spec, 5, unreadable)
+				return
+			}
+			a.send(chunksFrom(spec, a.from(spec))...)
+			a.quit(0)
+		})
+		token := m.Open(spec)
+		if got := inOrder(t, m, token, spec, 0, 1, 2, 3, 4); got != "0+ 1+ 2+ 3+ 4+" {
+			t.Errorf("up to the place that cannot be read: %s", got)
+		}
+		for i := 1; i <= 2; i++ {
+			b, err := m.Segment(patient(t), token, 5)
+			var told *Trouble
+			if !errors.As(err, &told) || !strings.Contains(told.Say, `"film"`) || !strings.Contains(told.Say, "not connected") {
+				t.Errorf("the chunk that cannot be read: %d bytes, %v (%+v)", len(b), err, told)
+			}
+			if n := startsOf(m, token); n != 1+2*i {
+				t.Errorf("asked for it %d times: the converter was started %d times, want %d", i, n, 1+2*i)
+			}
+		}
+		if text := logged(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "could not be read any further") || !strings.Contains(text, "Input/output error") {
+			t.Errorf("logged: %q", text)
+		}
+		if got := inOrder(t, m, token, spec, 9, 10); got != "9+ 10+" {
+			t.Errorf("skipping past the place: %s", got)
+		}
+		back.Store(true)
+		if got := inOrder(t, m, token, spec, 5, 6, 7, 8); got != "5+ 6+ 7+ 8+" {
+			t.Errorf("when the disk is back: %s", got)
+		}
+	}
+}
+
+// The disk fails for a moment only, or something on the PC asks the
+// converter to end. The viewer does not notice: it is started once more, and
+// they get the whole chunk.
+func TestAConverterThatEndsEarlyInGoodOrder(t *testing.T) {
+	film := standInFilm(t, 20)
+	for _, spec := range []Spec{untouched(film), film} {
+		for how, end := range map[string]func(a *actor){
+			"the disk fails": func(a *actor) { a.upTo(spec, 5, unreadable) },
+			"it is asked to end": func(a *actor) {
+				a.send(append(chunksFrom(spec, 0)[:1+5:1+5], standInPart(float64(spec.Grid.Cuts[5])))...)
+				a.quit(255)
+			},
+		} {
+			var tried takes
+			m, _ := stage(t, func(a *actor) {
+				if tried.next("") == 1 {
+					end(a)
+					return
+				}
+				a.send(chunksFrom(spec, a.from(spec))...)
+				a.quit(0)
+			})
+			token := m.Open(spec)
+			if got := inOrder(t, m, token, spec, 3, 4, 5, 6, 7); got != "3+ 4+ 5+ 6+ 7+" {
+				t.Errorf("picture converted %v, %s in the middle of chunk 5: %s", spec.Convert != nil, how, got)
+			}
+			if n := startsOf(m, token); n != 2 {
+				t.Errorf("picture converted %v, %s in the middle of chunk 5: %d starts, want 2", spec.Convert != nil, how, n)
+			}
+		}
+	}
+}
+
+// A film that is damaged in the middle. ffmpeg gets no further there, and
+// it will be the same the next time. What there is of the chunk is all there
+// is of it, and right behind it is taken for the end. But whoever skips
+// ahead finds the film going on.
+func TestAFilmDamagedInTheMiddle(t *testing.T) {
+	film := standInFilm(t, 20)
+	for _, spec := range []Spec{untouched(film), film} {
+		m, _ := stage(t, func(a *actor) {
+			if a.from(spec) < 8 {
+				a.upTo(spec, 5, damaged)
+				return
+			}
+			a.send(chunksFrom(spec, a.from(spec))...)
+			a.quit(0)
+		})
+		token := m.Open(spec)
+		want := standInPart(float64(spec.Grid.Cuts[5]))
+		if b, err := m.Segment(patient(t), token, 5); err != nil || !bytes.HasPrefix(want, b) || len(b) < 100 {
+			t.Errorf("what there is of the chunk at the damaged place: %d bytes, %v", len(b), err)
+		}
+		if _, err := m.Segment(patient(t), token, 6); !errors.Is(err, ErrPastEnd) || startsOf(m, token) != 1 {
+			t.Errorf("right behind it: %v, with %d starts", err, startsOf(m, token))
+		}
+		if got := inOrder(t, m, token, spec, 9, 10); got != "9+ 10+" {
+			t.Errorf("skipping ahead: %s", got)
+		}
+	}
+}
+
+// The disk is full when the viewer jumps, and what fills it are the very
+// chunks they were watching, which are kept for the case that they come back.
+// Those are given up, and the jump is answered.
+func TestAJumpOnAFullDisk(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has a file that answers as a full disk does")
+	}
+	film := standInFilm(t, 20)
+	for _, spec := range []Spec{untouched(film), film} {
+		manager := make(chan *Manager, 1)
+		m, _ := stage(t, func(a *actor) {
+			if a.from(spec) == 12 {
+				m := <-manager
+				manager <- m
+				if old, _ := filepath.Glob(filepath.Join(m.root, "*", "run-1")); len(old) > 0 {
+					inTheWay(t, m, 12, func(path string) error { return os.Symlink("/dev/full", path) })
+				}
+			}
+			a.send(chunksFrom(spec, a.from(spec))...)
+		})
+		manager <- m
+		token, _ := watched(t, m, spec)
+		if got := inOrder(t, m, token, spec, 12, 13); got != "12+ 13+" {
+			t.Errorf("a jump, with a disk that is full as long as the old chunks are there: %s", got)
+		}
+		if n := startsOf(m, token); n != 3 {
+			t.Errorf("the converter was started %d times, want 3: at first, for the jump, and when there was room", n)
+		}
+	}
+}
+
+// And if there is not even room for the folder the new ones go into.
+func TestRoomIsMadeByGivingUpWhatIsKept(t *testing.T) {
+	dir := t.TempDir()
+	old := &run{dir: filepath.Join(dir, "run-1")}
+	if err := os.Mkdir(old.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, times := &session{dir: dir, kept: old}, 0
+	full := func() error {
+		times++
+		if _, err := os.Stat(old.dir); err == nil {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	if err := s.room(full); err != nil || times != 2 || s.kept != nil {
+		t.Errorf("with something that can be given up: %v after %d tries, and it is still kept: %v", err, times, s.kept != nil)
+	}
+	times = 0
+	if err := s.room(func() error { times++; return syscall.ENOSPC }); !errors.Is(err, syscall.ENOSPC) || times != 1 {
+		t.Errorf("with nothing that can be given up: %v after %d tries", err, times)
+	}
+}
+
 // inTheWay sees to it that chunk n cannot be written by any run of the only
 // open film: something else of that name is in its place already, put there
 // by put.
@@ -145,11 +327,14 @@ func TestAViewerIsToldThatAChunkCouldNotBeWritten(t *testing.T) {
 	}
 	for what, way := range ways {
 		t.Run(what, func(t *testing.T) {
-			var m *Manager
+			manager := make(chan *Manager, 1)
 			m, logged := stage(t, func(a *actor) {
+				m := <-manager
+				manager <- m
 				inTheWay(t, m, 3, way.put)
 				a.send(chunks(standInSpec(t))...)
 			})
+			manager <- m
 			spec := standInSpec(t)
 			spec.Path = filepath.Join(t.TempDir(), "Household Videos", "Test Film (2020).mkv")
 			token := m.Open(spec)

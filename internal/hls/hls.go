@@ -263,6 +263,7 @@ type run struct {
 	looks   int                     // how often it has been looked after: see watch
 	made    atomic.Int64            // up to where in the film, in milliseconds, ffmpeg says it has converted the picture
 	stuck   atomic.Bool             // ffmpeg says that it throws away what it has made, for want of the sound that goes with it
+	unread  atomic.Bool             // ffmpeg says that it could not read on in the film
 	// listens is set while a quiet run listens for the sound (see
 	// listening), and heard is when, in milliseconds of the film, there first
 	// was some after from, where its first chunk begins (or its second, if the
@@ -346,9 +347,13 @@ func (m *Manager) over(r *run) bool {
 // something was wrong, as it may at the end of a damaged film, but has
 // ended its output properly. It does that too when something on the PC asks
 // it to end, wherever in the film it is by then: 255 says that it was asked.
+//
+// And if it could not read on, because the disk with the film has gone away
+// or has a bad spot, it ends as after a job done in every way, and says so
+// only in words (see report).
 func (r *run) complete() bool {
 	state := r.left()
-	return state != nil && state.Success() || r.trailer && (state == nil || state.ExitCode() != 255)
+	return !r.unread.Load() && (state != nil && state.Success() || r.trailer && (state == nil || state.ExitCode() != 255))
 }
 
 func (r *run) file(n int) string {
@@ -816,9 +821,10 @@ func (m *Manager) next(s *session, a *ask) (at int, err error) {
 		at = m.opening(s)
 	case going && a.n >= r.low && from < r.next+m.reach(s) && (r.until == 0 || from < r.until):
 		return -1, nil // it is being made, or soon will be
-	case r != nil && !going && r.ended && a.n >= r.next:
+	case r != nil && !going && r.ended && a.n >= r.next && from < r.next+m.reach(s):
 		// The run finished and this chunk never appeared: the film is
-		// shorter than its stated length.
+		// shorter than its stated length. (Or it is damaged here, and ffmpeg
+		// got no further. Well beyond that it may go on, so there it is tried.)
 		return 0, ErrPastEnd
 	default:
 		// Not started, behind this run, too far ahead of it, or the run was
@@ -843,10 +849,13 @@ func (m *Manager) next(s *session, a *ask) (at int, err error) {
 		return at, nil // stopped for a jump that was then given up
 	case r != a.run:
 		return 0, ErrSuperseded
-	case !a.again && (r.swept || r.why != nil && errors.Is(r.why, errBrokeOff)):
+	case !a.again && (r.swept || r.why != nil && (errors.Is(r.why, errBrokeOff) || errors.Is(r.why, errUnread) || s.kept != nil && r.why.wantsRoom())):
 		// It had begun to send the chunk and died, or the chunk was gone as
 		// soon as it was made: not the film's fault, most likely, but
-		// something on the PC. Try once more before anybody is told.
+		// something on the PC. Or the disk with the film failed, which may have
+		// been for a moment. Or there was no room for the chunk, and there will
+		// be some when those the viewer had before are gone (see halt). Try once
+		// more before anybody is told.
 		a.again = true
 		return at, nil
 	case r.swept:
@@ -956,6 +965,12 @@ func (r *run) report(line string) bool {
 		r.stuck.Store(true)
 		return true
 	}
+	if _, why, ok := strings.Cut(line, "Error during demuxing: "); ok && !strings.HasPrefix(why, "Invalid data found") {
+		// The disk could not be read. (Invalid data is something else: that
+		// was read, and will be the same when it is read again.)
+		r.unread.Store(true)
+		return false // the log is to have it as well
+	}
 	return r.listens && r.hear(line)
 }
 
@@ -1000,7 +1015,7 @@ func (m *Manager) launch(s *session, a *ask, startSeg int) error {
 	if r.listens {
 		told = listening(told, s.spec.AudioTrack)
 	}
-	if err := os.MkdirAll(r.dir, 0o700); err != nil {
+	if err := s.room(func() error { return os.MkdirAll(r.dir, 0o700) }); err != nil {
 		return s.spec.notStarted(unwritten("its folder", err))
 	}
 	cmd := exec.Command(m.ffmpeg, told...)
@@ -1025,6 +1040,19 @@ func (m *Manager) launch(s *session, a *ask, startSeg int) error {
 	return nil
 }
 
+// room does something that takes room on the disk. If there is none, what is
+// kept of the run before (see session.kept) is given up for it, and it is
+// done once more. The caller holds the lock, and no run is going.
+func (s *session) room(do func() error) error {
+	err := do()
+	if err != nil && s.kept != nil {
+		s.kept = nil
+		os.RemoveAll(s.dir)
+		err = do()
+	}
+	return err
+}
+
 // pump reads one run's output to its end and cuts it into chunks.
 func (m *Manager) pump(s *session, r *run) {
 	err := m.slice(s, r, r)
@@ -1035,8 +1063,11 @@ func (m *Manager) pump(s *session, r *run) {
 	state := r.left()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if r.unread.Load() && (err == nil || errors.Is(err, errBrokeOff)) {
+		err = errUnread
+	}
 	ended := err == nil && (state != nil && state.Success() || r.trailer && r.lingers.Load())
-	if r.sound && !r.opened && (ended || strings.Contains(r.stderr.String(), "Cannot write moov atom before")) {
+	if r.sound && !r.opened && (ended || err != errUnread && strings.Contains(r.stderr.String(), "Cannot write moov atom before")) {
 		// It has read to the end of the film, and no sound came.
 		m.dry(s, r, silentFrom(r.first))
 	} else {
@@ -1044,7 +1075,7 @@ func (m *Manager) pump(s *session, r *run) {
 	}
 	if r.wanted() && !r.ended { // (one that was told to end has nothing to explain)
 		how := ""
-		if err == nil || errors.Is(err, errBrokeOff) {
+		if err == nil || err == errUnread || errors.Is(err, errBrokeOff) {
 			how = "it does not leave" // ffmpeg's own doing, or somebody else's
 			if state != nil {
 				how = state.String()
@@ -1084,6 +1115,9 @@ var errStopped = errors.New("stopped")
 // to a viewer who is waiting: ffmpeg only sends a fragment once it has
 // encoded the first frame of the next, so waiting for the next fragment to
 // arrive before calling this one finished would cost a whole chunk's time.
+// (A converter that ends before its time, because it is asked to or cannot
+// read on, ends the fragment it is at as if nothing was wrong. But then the
+// picture in it does not go on up to the next cut.)
 //
 // The chunk that is open when ffmpeg's output ends is whole only if ffmpeg
 // got to the end of the film. If it died on the way, the chunk is as good
@@ -1097,7 +1131,8 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	var move int64 // added to the time each fragment's picture is stamped with: see below
 	var f *os.File
 	cur, skip := -1, false
-	half := false // an index has come, and its data has not
+	half := false  // an index has come, and its data has not
+	short := false // what has come of a converted chunk does not go up to the next cut
 	name := func() string { return "chunk " + strconv.Itoa(cur) }
 	over := func(seg int) (yes bool) {
 		m.locked(func() { yes = m.back(s, r, seg) })
@@ -1215,6 +1250,9 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				// sound. If there is none in it, it has read to the end of the
 				// film, and there was none to be had.
 				at, _, ok := fragmentStart(body, audio)
+				if !ok && r.unread.Load() {
+					return errUnread // or to where it could not read on
+				}
 				if !ok {
 					m.locked(func() { m.dry(s, r, silentFrom(r.first)) })
 					return errStopped
@@ -1250,6 +1288,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 					continue
 				}
 				skip = false
+				short = seg+1 < len(grid.Cuts) && ms+fragmentLength(body, video) < float64(grid.Cuts[seg+1]-latticeSlackMs)
 			} else {
 				if ms, stamp, ok := fragmentStart(body, video); ok {
 					ms -= float64(grid.shift())
@@ -1314,7 +1353,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				return broken(err)
 			}
 			half = false
-			if converted && f != nil && cur < len(grid.Cuts)-1 {
+			if converted && f != nil && cur < len(grid.Cuts)-1 && !short {
 				// One fragment is one chunk: this one is whole. (Not the
 				// last chunk, which is whole when ffmpeg is done.)
 				if err := finish(); err != nil {
@@ -1431,7 +1470,7 @@ func (m *Manager) halt(s *session) {
 	r.leftOver = !over && r.alive()
 	s.halting = nil
 	close(done)
-	if full := (*notWritten)(nil); r.why != nil && errors.As(r.why, &full) {
+	if r.why != nil && r.why.wantsRoom() {
 		s.kept = nil
 	}
 	found, _ := os.ReadDir(s.dir)
