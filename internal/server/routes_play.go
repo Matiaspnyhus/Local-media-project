@@ -420,9 +420,15 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	if in.Lower < 0 || in.Lower > playback.NumRungs+1 {
 		in.Lower = 0 // nonsense is ignored, not obeyed
 	}
+	// How long this request waits for the helper programs, in all.
+	patience, cancel := context.WithTimeout(r.Context(), playWait)
+	defer cancel()
 	// Of several copies of the film, the one this device plays best: the
 	// same one the lists judged it by.
 	ver, err := s.playedVersion(u, itemID)
+	if err == nil && ver != nil && ver.undecided && s.converterAnswers(patience) {
+		ver, err = s.playedVersion(u, itemID) // now that it is known what the PC can do
+	}
 	if err != nil || ver == nil {
 		writeErr(w, http.StatusNotFound, "That file is not available right now.")
 		return
@@ -459,7 +465,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	// The viewer picked the sound for this play only if the request names
 	// it; otherwise it comes from their settings or an earlier pick.
 	want := playback.Want{Audio: choice.Audio, AudioAuto: in.Audio == nil, Subtitle: -1, Lower: in.Lower}
-	plan := withLength(playback.DecideFor(ft.media, caps, want, limits), durationMs)
+	plan := planOf(ft.media, durationMs, caps, want, limits)
 	if plan.Playable == playback.No {
 		// The preferred sound track may be what stands in the way (it takes
 		// repackaging to switch, which a file that does not say how long it
@@ -470,25 +476,56 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		// for its sound.
 		main := want
 		main.Audio, main.AudioAuto = -1, false
-		if alt := withLength(playback.DecideFor(ft.media, caps, main, limits), durationMs); alt.Playable != playback.No {
-			plan = alt
+		if alt := planOf(ft.media, durationMs, caps, main, limits); alt.Playable != playback.No {
+			plan, want = alt, main
 		}
 	}
 
 	path := filepath.Join(libPath, filepath.FromSlash(rel))
+	if plan.Method == playback.Remux || plan.Method == playback.Audio || plan.Method == playback.Convert {
+		// Before any helper program is pointed at the file: it must be a
+		// real file inside its library, and be there. (A drive that was
+		// unplugged takes its films with it.)
+		f, now, err := openMedia(libPath, rel)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "That file is not available right now.")
+			return
+		}
+		f.Close()
+		// What is found out about the file from here on is kept for the
+		// file as it is at this moment. The library may have noted its size
+		// and date before it was replaced by another of the same name.
+		size, mtime = now.Size(), now.ModTime().Unix()
+	}
 	var grid hls.Grid
 	var convert *hls.Convert
 	if plan.Method == playback.Convert {
 		// Converting starts from a few facts about the picture (where its
 		// clock stands, how fast its frames come, what shape they are),
 		// found by a short look at the file the first time.
-		facts, err := s.pictureFacts(r.Context(), fileID, path, size, mtime)
-		if err == nil {
+		facts, err := s.pictureFacts(patience, fileID, path, size, mtime)
+		if err == nil && facts.RateNum > 0 && facts.RateDen > 0 {
+			// The decision went by the frame rate the library noted. The
+			// converter goes by the one the look has found, which is the
+			// truer of the two. The decision is made again with that one,
+			// so that what it says is lost is what the converter leaves out.
+			ft.media.Video[0].FrameRate = float64(facts.RateNum) / float64(facts.RateDen)
+			plan = planOf(ft.media, durationMs, caps, want, limits)
+		}
+		if err == nil && plan.Method == playback.Convert {
 			grid, convert, err = convertSpec(facts, plan.Video)
 		}
 		if err != nil {
 			if r.Context().Err() != nil {
 				return // the viewer has gone
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				// Nothing is the matter with the film, as far as is known.
+				// The look carries on, and the next Play finds what it found.
+				s.log.Printf("%s was not started: finding out about its picture took too long", filepath.Base(path))
+				w.Header().Set("Retry-After", "5")
+				writeErr(w, http.StatusServiceUnavailable, "This PC could not read the film in time. The disk it is on may have been asleep: try again in a moment.")
+				return
 			}
 			s.log.Printf("%s cannot be converted: %s", filepath.Base(path), s.pathless(strings.ReplaceAll(err.Error(), path, filepath.Base(path))))
 			plan = unplayable(plan, "This PC could not work out how to convert this film's picture.")
@@ -506,12 +543,6 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		"explain":    plan.Explain(),
 	}
 	if plan.Method == playback.Remux || plan.Method == playback.Audio || plan.Method == playback.Convert {
-		f, _, err := openMedia(libPath, rel) // confirms the file is a real file inside its library
-		if err != nil {
-			writeErr(w, http.StatusNotFound, "That file is not available right now.")
-			return
-		}
-		f.Close()
 		if convert == nil {
 			grid = s.grid(r.Context(), fileID, path, size, mtime, durationMs)
 		}
@@ -838,6 +869,19 @@ func (s *Server) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 	s.subtitleByFFmpeg(w, r, filepath.Join(libPath, filepath.FromSlash(rel)), n, false, keptName(fileID, key, size, mtime))
 }
 
+// convertsPictures says whether this PC converts the picture of films a
+// device cannot show, for the settings page: yes, no, or unknown while its
+// converter has not said what it can do.
+func (s *Server) convertsPictures() playback.Answer {
+	switch l := s.limits(nil); {
+	case l.Convert:
+		return playback.Yes
+	case l.Converter == playback.ConverterAsked, l.Converter == playback.ConverterSilent:
+		return playback.Unknown
+	}
+	return playback.No
+}
+
 // handleDiagnostics says what this device reported it can play and what the
 // PC has to convert with: the facts behind every "why is this converting?".
 func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
@@ -846,9 +890,11 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		"device":    s.capsFor(u),
 		"inspector": s.ffprobe != "",
 		"converter": s.hls != nil,
-		"running":   0, // conversions at work this moment
-		"open":      0, // films open for conversion, working or not
-		"userAgent": r.UserAgent(),
+		// Whether it converts pictures as well as sound: yes, no, unknown.
+		"convertsPictures": s.convertsPictures(),
+		"running":          0, // conversions at work this moment
+		"open":             0, // films open for conversion, working or not
+		"userAgent":        r.UserAgent(),
 	}
 	if s.hls != nil {
 		out["running"], out["open"] = s.hls.Running(), s.hls.Sessions()
