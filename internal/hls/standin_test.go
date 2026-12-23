@@ -446,7 +446,9 @@ func TestAStandInDoesNotOutliveTheTestProgram(t *testing.T) {
 		close(went)
 	})
 	program := exec.Command(os.Args[0], "-test.run", "^TestAStandInDoesNotOutliveTheTestProgram$")
-	program.Env = append(os.Environ(), cutOff+"=yes", standInSeen+"="+seen)
+	// What it leaves behind, because it is cut off, goes with this test.
+	left := t.TempDir()
+	program.Env = append(os.Environ(), cutOff+"=yes", standInSeen+"="+seen, "TMPDIR="+left, "TMP="+left, "TEMP="+left)
 	if err := program.Start(); err != nil {
 		t.Fatal(err)
 	}

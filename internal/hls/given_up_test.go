@@ -219,7 +219,8 @@ func TestSeveralChunksAskedForAtOnceTakeOneConverter(t *testing.T) {
 	ctx, film := patient(t), standInFilm(t, 40)
 	for _, spec := range []Spec{untouched(film), film} {
 		m, _ := stage(t, func(a *actor) { a.send(chunksFrom(spec, a.from(spec))...) })
-		for _, order := range [][]int{{20, 21, 22, 23, -1}, {23, 22, 21, 20, -1}, {-1, 22, 20, 23, 21}} {
+		m.Ahead, m.ConvertAhead = 2, 7
+		for _, order := range [][]int{{20, 21, 22, 23, -1}, {23, 22, 21, 20, -1}, {-1, 22, 20, 23, 21}, {20, 21, 22, 23, 24, 25}, {20, 22, 21}, {20, 24, 22, 23, 21}} {
 			token := m.Open(spec)
 			got := make(chan error, len(order))
 			// They come one after the other, but none is answered in between:
@@ -255,6 +256,81 @@ func TestSeveralChunksAskedForAtOnceTakeOneConverter(t *testing.T) {
 			}
 			m.Stop(token)
 		}
+	}
+}
+
+// Three chunks in a row are asked for at once, and the last of them arrives
+// before the one in the middle, when the converter has just been started for
+// the first. It stays there for all three.
+func TestTheLastOfThreeChunksArrivesBeforeTheSecond(t *testing.T) {
+	film := standInFilm(t, 40)
+	for _, spec := range []Spec{untouched(film), film} {
+		came, all := make(chan struct{}, 9), make(chan struct{})
+		m, _ := stage(t, func(a *actor) {
+			came <- struct{}{}
+			<-all
+			a.send(chunksFrom(spec, a.from(spec))...)
+		})
+		token := m.Open(spec)
+		first, _ := asking(t, m, token, 20)
+		<-came
+		second, _ := asking(t, m, token, 21)
+		last, _ := asking(t, m, token, 23)
+		middle, _ := asking(t, m, token, 22)
+		time.Sleep(2 * moment) // each of them has looked for its chunk by now
+		close(all)
+		for n, got := range map[int]<-chan answer{20: first, 21: second, 22: middle, 23: last} {
+			if a := told(t, got, "one of the chunks"); a.err != nil {
+				t.Errorf("chunk %d: %v", n, a.err)
+			}
+		}
+		if n := startsOf(m, token); n != 1 {
+			t.Errorf("the converter was started %d times, want once", n)
+		}
+	}
+}
+
+// A converter that was moved for a jump nobody waits for any more makes two
+// chunks there, in case they come back to it, and no more.
+func TestAConverterMovedForNobodyMakesTwoChunksThere(t *testing.T) {
+	film := standInFilm(t, 40)
+	for _, spec := range []Spec{untouched(film), film} {
+		came := make(chan *actor, 8)
+		m, _ := stage(t, func(a *actor) {
+			if a.from(spec) == 20 {
+				came <- a
+				return
+			}
+			a.send(chunksFrom(spec, a.from(spec))...)
+		})
+		token, _ := watched(t, m, spec)
+		got, giveUp := asking(t, m, token, 20)
+		moved := <-came
+		giveUp()
+		told(t, got, "the jump that was given up")
+		go moved.send(chunksFrom(spec, 20)...)
+		running(t, m, token, "nobody waits for what it makes, so it makes two chunks and is held back", func(s *session, r *run) bool {
+			return r.first == 20 && r.next == 22 && r.held && m.early(s, r, 22)
+		})
+	}
+}
+
+// Only the header is asked for, after the converter was stopped because
+// nobody was watching. It is known, and nothing is started for it.
+func TestTheHeaderNeedsNoConverterOnceItIsKnown(t *testing.T) {
+	spec := untouched(standInFilm(t, 40))
+	m, _ := stage(t, func(a *actor) { a.send(chunksFrom(spec, a.from(spec))...) })
+	clock := byHand(m)
+	token, _ := watched(t, m, spec)
+	clock.goOn(m.IdleStop + time.Second)
+	if !settled(func() bool { return m.Running() == 0 && len(folders(m, token)) == 0 }) {
+		t.Fatal("the converter was not stopped")
+	}
+	if _, err := m.Init(patient(t), token); err != nil {
+		t.Fatal(err)
+	}
+	if n := startsOf(m, token); n != 1 {
+		t.Errorf("the converter was started %d times, want once: the header was there", n)
 	}
 }
 
