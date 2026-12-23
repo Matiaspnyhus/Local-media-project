@@ -440,25 +440,38 @@ func TestAWrongPasswordIsNotHeldAgainstItForLong(t *testing.T) {
 	e.want("Kim's, now", 200, e.login(remote, "Kim", "a password for Kim"))
 
 	// It may become the right one while it is being looked at.
-	id, before, err := e.s.personNamed("owner")
+	id, old, err := e.s.personNamed("owner")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.want("changing it", 200, e.do("PUT", "/api/account/password", remote, owner, map[string]string{"current": "a better password", "new": "the best password"}))
 	r := httptest.NewRequest("POST", "/api/login", nil)
 	r.RemoteAddr = remote
-	if end := e.s.tryPassword(httptest.NewRecorder(), r, triesFrom(r), passwordTry{name: "owner", whom: id, hash: before, given: "the best password"}); end != tryWrong {
+	if end := e.s.tryPassword(httptest.NewRecorder(), r, triesFrom(r), passwordTry{name: "owner", whom: id, hash: old, given: "the best password"}); end != tryWrong {
 		t.Errorf("the new password held against the old one: %d", end)
 	}
 	e.want("the owner's, a moment later", 200, e.login(remote, "owner", "the best password"))
 
+	// The ten minutes run from the first time, however often it is repeated
+	// in between. So a program that never stops trying shows in the log every
+	// ten minutes.
 	at := time.Now()
 	e.s.limiter.now = func() time.Time { return at }
 	guess := func(i int) *httptest.ResponseRecorder { return e.login(remote, "owner", fmt.Sprintf("a guess %d", i)) }
+	told := func() int { return strings.Count(string(e.s.log.tail(1<<20)), "failed sign-in") }
+	before := told()
 	e.want("a guess", 401, guess(0))
-	at = at.Add(loginWindow + time.Second)
+	at = at.Add(loginWindow / 2)
+	e.want("the same, five minutes on", 401, guess(0))
+	if n := told() - before; n != 1 {
+		t.Errorf("the log tells %d times of one guess that was made twice", n)
+	}
+	at = at.Add(loginWindow/2 + time.Second)
 	for i := 0; i < loginMaxFails; i++ { // the first of them is ten minutes old, and counts again
 		e.want("a guess, ten minutes on", 401, guess(i))
+	}
+	if n := told() - before; n != 1+loginMaxFails {
+		t.Errorf("the log tells of %d wrong passwords in ten minutes and a second, want %d", n, 1+loginMaxFails)
 	}
 	e.want("a sixth", 429, guess(loginMaxFails))
 }
