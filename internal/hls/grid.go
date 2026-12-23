@@ -104,6 +104,15 @@ func (g Grid) seconds(k int) float64 {
 	return max(float64(end-g.Cuts[k])/1000, 0.1)
 }
 
+// longest is how long the longest chunk is, in seconds.
+func (g Grid) longest() float64 {
+	most := 0.0
+	for k := range g.Cuts {
+		most = max(most, g.seconds(k))
+	}
+	return most
+}
+
 // maxProbes bounds how many places in a film are looked at, which also
 // keeps the command line a sensible length.
 const maxProbes = 2000
