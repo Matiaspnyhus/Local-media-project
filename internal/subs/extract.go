@@ -1058,7 +1058,9 @@ func (h *heard) Write(p []byte) (int, error) {
 // of a recording that begins in the middle of a picture it says a good deal
 // then. What counts is what it says as the reader of the film. Such a line
 // begins with the name of the kind of file ("[matroska,webm @ "), and with
-// the converter that ships with the number of the file too ("[in#0/").
+// the converter that ships with the number of the file too ("[in#0/"). One of
+// them is about nothing a viewer would miss: a list of chapters that another
+// program took out of an MP4 without the note that it is there.
 func (h *heard) look() {
 	line := strings.TrimSpace(string(h.line))
 	h.line = h.line[:0]
@@ -1073,6 +1075,7 @@ func (h *heard) look() {
 		h.about.ended = true
 	case says(tooLong):
 		h.about.overlong = true
+	case says("referenced qt chapter track not found"):
 	case strings.HasPrefix(line, "[in#0"), h.reader != "" && strings.HasPrefix(line, "["+h.reader+" @ "):
 		h.about.odd = true
 	}
