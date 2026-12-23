@@ -182,8 +182,8 @@ func TestWrongTriesNeverStandInTheWayOfANewPassword(t *testing.T) {
 	e.setup()
 	waitsAtMost(t, 50*time.Millisecond)
 	for i := 0; i < 20; i++ {
-		e.login(local, "owner", "a guess")
-		e.login(remote, "owner", "a guess")
+		e.login(local, "owner", fmt.Sprintf("a guess %d", i))
+		e.login(remote, "owner", fmt.Sprintf("a guess %d", i))
 	}
 	e.want("the right password at the PC after twenty wrong ones", 429, e.login(local, "owner", "a good password"))
 	// Wrong codes are not counted at all.
