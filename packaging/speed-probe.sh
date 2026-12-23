@@ -2,10 +2,11 @@
 # How fast does this machine convert pictures?
 #
 # M4 converts a film's picture while it is watched, which only works if the
-# PC converts faster than the film plays. This script makes two test films
-# (ordinary full HD, and 4K HDR) and times every size and quality setting
-# the app may choose, printing each as "film seconds per second": 1.00x is
-# exactly real time, and the app wants 1.5x (1.2x for 4K HDR) to be safe.
+# PC converts faster than the film plays. This script makes four test films
+# (ordinary full HD, an old film in the size of a DVD, television in
+# half-pictures, and 4K HDR) and times the size and quality settings the app
+# may choose, printing each as "film seconds per second": 1.00x is exactly
+# real time, and the app wants 1.5x (1.2x for 4K HDR) to be safe.
 #
 # It is a measuring tool for the people building the app, not part of it.
 # At GitHub it runs only when a commit message contains [speed-probe].
@@ -27,15 +28,32 @@ echo "--- what this converter has"
 echo "--- making the test films ($SECS seconds each)"
 # Moving noise is added so that the films cost about as much to decode as
 # real ones of the same size; a clean test pattern is far too easy.
-"$FFMPEG" -hide_banner -loglevel error -nostdin -y \
-  -f lavfi -i "testsrc2=size=1920x1080:rate=24000/1001:duration=$SECS,noise=alls=12:allf=t" \
+#
+# What a film says about its colours is written on its frames before they
+# reach the encoder (setparams), and gets from there into the picture and onto
+# the file. Told the same things as options of the encoder, ffmpeg 8 leaves
+# them off the file.
+make() { "$FFMPEG" -hide_banner -loglevel error -nostdin -y -f lavfi -i "$@"; }
+noise=noise=alls=12:allf=t
+bt709=setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
+make "testsrc2=size=1920x1080:rate=24000/1001:duration=$SECS,$noise,$bt709" \
   -c:v libx264 -preset veryfast -b:v 8M -maxrate 12M -bufsize 16M -pix_fmt yuv420p "$WORK/sdr1080.mkv"
-"$FFMPEG" -hide_banner -loglevel error -nostdin -y \
-  -f lavfi -i "testsrc2=size=3840x2160:rate=24000/1001:duration=$SECS,noise=alls=12:allf=t,format=yuv420p10le" \
-  -c:v libx265 -preset ultrafast -b:v 25M \
-  -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr-opt=1:repeat-headers=1:log-level=error" \
-  -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc "$WORK/hdr2160.mkv"
+make "testsrc2=size=720x576:rate=25:duration=$SECS,$noise" \
+  -c:v mpeg4 -b:v 1800k -bf 1 -pix_fmt yuv420p "$WORK/old576.mkv"
+make "testsrc2=size=1920x1080:rate=50:duration=$SECS,$noise,interlace=scan=tff:lowpass=0,$bt709" \
+  -c:v libx264 -preset veryfast -flags +ildct+ilme -x264-params tff=1 -b:v 10M -maxrate 14M -bufsize 14M -pix_fmt yuv420p "$WORK/tv1080.mkv"
+make "testsrc2=size=3840x2160:rate=24000/1001:duration=$SECS,$noise,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv" \
+  -c:v libx265 -preset ultrafast -b:v 25M -x265-params "hdr-opt=1:repeat-headers=1:log-level=error" "$WORK/hdr2160.mkv"
 ls -l "$WORK"/*.mkv | awk '{printf "%s  %.1f MB\n", $NF, $5/1048576}'
+
+# What is done to the picture of each, step by step, as the app does it. SIZE
+# stands for the size it is brought to. These lines are the app's own (see
+# internal/hls/colour.go), and a test there fails when the two come apart.
+STEPS_HD="bwdif=mode=send_frame:parity=auto:deint=interlaced,fps=24000/1001:start_time=0.000,scale=SIZE:flags=bicubic,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+STEPS_OLD="bwdif=mode=send_frame:parity=auto:deint=interlaced,fps=25/1:start_time=0.000,scale=SIZE:flags=bicubic,format=yuv420p,setparams=color_primaries=smpte170m:color_trc=iec61966-2-1:colorspace=smpte170m:range=tv,colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+STEPS_TV="bwdif=mode=send_frame:parity=auto:deint=interlaced,fps=25/1:start_time=0.000,scale=SIZE:flags=bicubic,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+STEPS_TONEMAPX="fps=24000/1001:start_time=0.000,scale=SIZE:flags=bicubic,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,tonemapx=tonemap=mobius:desat=0:peak=1000:t=bt709:m=bt709:p=bt709:r=tv:apply_dovi=0:format=yuv420p,sidedata=mode=delete,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+STEPS_ZSCALE="fps=24000/1001:start_time=0.000,scale=SIZE:flags=bicubic,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,zscale=t=linear:npl=203,format=gbrpf32le,tonemap=tonemap=mobius:desat=0:peak=49.26,zscale=p=bt709:t=bt709:m=bt709:r=tv,sidedata=mode=delete,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
 
 # measure NAME INPUT ARGS...: the best of two runs, in film seconds per second.
 measure() {
@@ -54,30 +72,37 @@ measure() {
   printf '%-52s %6sx\n' "$name" "$best"
 }
 
-# x264 SIZE PRESET CEILING: the encoder settings of one "rung".
-x264() {
-  echo "-c:v libx264 -preset $1 -crf 22 -maxrate $2 -bufsize $(( ${2%M} * 2 ))M -profile:v high -bf 0 -sc_threshold 0 -g 144"
+# convert NAME INPUT STEPS SIZE PRESET CEILING: measures one "rung", which is a
+# size, an effort of the encoder and the most the picture may take.
+convert() {
+  measure "$1" "$2" -filter_complex "[0:v:0]${3/SIZE/$4}[v]" -map "[v]" \
+    -c:v libx264 -preset "$5" -crf 22 -maxrate "$6" -bufsize "$(( ${6%M} * 2 ))M" -profile:v high -bf 0 -sc_threshold 0 -g 146
 }
 
 echo "--- ordinary full HD film (H.264, 8 Mbit/s)"
 measure "decoding only" "$WORK/sdr1080.mkv"
-measure "1080p veryfast  (rung 1)" "$WORK/sdr1080.mkv" -vf "scale=1920:1080:flags=bicubic,setsar=1,format=yuv420p" $(x264 veryfast 10M)
-measure "1080p superfast (rung 2)" "$WORK/sdr1080.mkv" -vf "scale=1920:1080:flags=bicubic,setsar=1,format=yuv420p" $(x264 superfast 12M)
-measure "720p veryfast   (rung 3)" "$WORK/sdr1080.mkv" -vf "scale=1280:720:flags=bicubic,setsar=1,format=yuv420p" $(x264 veryfast 5M)
-measure "720p superfast  (rung 4)" "$WORK/sdr1080.mkv" -vf "scale=1280:720:flags=bicubic,setsar=1,format=yuv420p" $(x264 superfast 5M)
-measure "480p ultrafast  (rung 5)" "$WORK/sdr1080.mkv" -vf "scale=854:480:flags=bicubic,setsar=1,format=yuv420p" $(x264 ultrafast 3M)
+convert "1080p veryfast  (rung 1)" "$WORK/sdr1080.mkv" "$STEPS_HD" 1920:1080 veryfast 10M
+convert "1080p superfast (rung 2)" "$WORK/sdr1080.mkv" "$STEPS_HD" 1920:1080 superfast 12M
+convert "720p veryfast   (rung 3)" "$WORK/sdr1080.mkv" "$STEPS_HD" 1280:720 veryfast 5M
+convert "720p superfast  (rung 4)" "$WORK/sdr1080.mkv" "$STEPS_HD" 1280:720 superfast 5M
+convert "480p ultrafast  (rung 5)" "$WORK/sdr1080.mkv" "$STEPS_HD" 854:480 ultrafast 3M
+
+echo "--- old film in the size of a DVD (MPEG-4), colours brought to those of HD"
+measure "decoding only" "$WORK/old576.mkv"
+convert "576p veryfast" "$WORK/old576.mkv" "$STEPS_OLD" 720:576 veryfast 10M
+
+echo "--- television, full HD in half-pictures (H.264, 10 Mbit/s), made whole"
+measure "decoding only" "$WORK/tv1080.mkv"
+convert "1080p veryfast" "$WORK/tv1080.mkv" "$STEPS_TV" 1920:1080 veryfast 10M
 
 echo "--- 4K HDR film (HEVC 10-bit, 25 Mbit/s), colours brought down to normal"
 measure "decoding only" "$WORK/hdr2160.mkv"
 for size in 1920:1080 1280:720 854:480; do
   for preset in veryfast superfast ultrafast; do
-    measure "tonemapx   ${size/:/x} $preset" "$WORK/hdr2160.mkv" \
-      -vf "scale=$size:flags=bicubic,tonemapx=tonemap=bt2390:desat=0:peak=100:t=bt709:m=bt709:p=bt709:format=yuv420p" $(x264 "$preset" 10M)
+    convert "tonemapx   ${size/:/x} $preset" "$WORK/hdr2160.mkv" "$STEPS_TONEMAPX" "$size" "$preset" 10M
   done
 done
 for size in 1920:1080 1280:720; do
-  w=${size%:*} h=${size#*:}
-  measure "zscale+tonemap ${w}x${h} superfast" "$WORK/hdr2160.mkv" \
-    -vf "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv,zscale=w=$w:h=$h:t=linear:npl=100,format=gbrpf32le,tonemap=tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p" $(x264 superfast 10M)
+  convert "zscale+tonemap ${size/:/x} superfast" "$WORK/hdr2160.mkv" "$STEPS_ZSCALE" "$size" superfast 10M
 done
 echo "--- done"
