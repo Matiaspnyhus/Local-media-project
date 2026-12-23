@@ -168,12 +168,13 @@ const meant = `(SELECT id FROM items WHERE id=@item AND kind IN ('movie','episod
 // What is known of a film that is no longer there goes to the next file with
 // the same content that turns up (see fromElsewhere and restore). So what a
 // viewer takes back is taken back there as well. sameGone are the items of
-// films that are gone and have the content of one that is meant; sameKept
-// are the marks that were put aside of such files, or of what was in the
-// place of one (see keepMarks).
+// films that are gone and have the content of one that is meant (or whose
+// drive is away: when it is back, they may turn out to be gone from it);
+// sameKept are the marks that were put aside of such files, or of what was
+// in the place of one (see keepMarks).
 const (
 	sameGone = `(SELECT w.item_id FROM versions v CROSS JOIN files f ON f.version_id=v.id CROSS JOIN files g ON g.fingerprint=f.fingerprint AND g.size=f.size
-		CROSS JOIN versions w ON w.id=g.version_id CROSS JOIN items i ON i.id=w.item_id WHERE v.item_id IN ` + meant + ` AND f.fingerprint<>'' AND i.presence=0)`
+		CROSS JOIN versions w ON w.id=g.version_id CROSS JOIN items i ON i.id=w.item_id WHERE v.item_id IN ` + meant + ` AND f.fingerprint<>'' AND i.presence<>1)`
 	sameKept = `id IN (SELECT k.id FROM versions v CROSS JOIN files f ON f.version_id=v.id CROSS JOIN libraries l ON l.id=f.library_id CROSS JOIN kept_marks k ON k.user_id=@user
 		WHERE v.item_id IN ` + meant + ` AND (f.fingerprint<>'' AND f.fingerprint=k.fingerprint OR f.rel_path=k.rel_path AND l.path=k.folder))`
 )
