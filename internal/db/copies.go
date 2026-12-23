@@ -29,8 +29,9 @@ import (
 //
 // When the program starts and finds the database damaged, or empty while
 // there are copies, it puts the database aside under a name that says so,
-// never deletes it, and carries on with the newest copy that is good. The
-// owner is told (see Note).
+// never deletes it, and carries on with the newest copy that is good. What
+// can still be read in the damaged one of what was watched since is joined
+// into that copy first (see rescue.go). The owner is told (see Note).
 
 const (
 	backupDir  = "backups"
@@ -265,6 +266,7 @@ type Note struct {
 	CopyOf int64  `json:"copyOf"` // when the copy now in use was made, in Unix seconds; 0 if there was none
 	At     int64  `json:"at"`     // when this happened
 	Aside  string `json:"aside"`  // the name the old file has now, in the data folder; "" if there was none
+	Since  string `json:"since"`  // how much was still read of what was watched after the copy was made: see ReadAll
 }
 
 // NoteKey is the setting that holds the latest Note, as JSON.
@@ -273,12 +275,23 @@ const NoteKey = "database_note"
 // mend looks at the database before it is opened and, where it cannot be
 // used, puts the newest good copy in its place. It returns nil when there
 // was nothing to do.
+//
+// The copy is made ready under another name: brought up to date, joined
+// with what the damaged file still gives, the note in it. Only then is the
+// damaged file put aside and the finished one given its name. If the
+// program ends before that, the next start begins anew; if it ends between
+// the two, the next start finds the finished file and goes on from there.
 func mend(dataDir, path string, now time.Time) (*Note, error) {
 	found := examine(path)
 	if found != empty && found != damaged {
 		return nil, nil
 	}
-	if found == empty {
+	finished := path + ".restored"
+	all := append(copiesIn(filepath.Join(dataDir, backupDir)), copiesIn(filepath.Join(dataDir, backupDir, dailyDir))...)
+	left := noteOf(finished)
+	if left != nil {
+		all = append(all, dated{finished, time.Unix(left.At, 0)})
+	} else if found == empty {
 		if err := fetchStrayed(path); err != nil {
 			return nil, err
 		}
@@ -286,7 +299,6 @@ func mend(dataDir, path string, now time.Time) (*Note, error) {
 			return nil, nil
 		}
 	}
-	all := append(copiesIn(filepath.Join(dataDir, backupDir)), copiesIn(filepath.Join(dataDir, backupDir, dailyDir))...)
 	var copied *dated
 	for _, c := range newestFirst(all, now) {
 		if isGood(c.path) {
@@ -302,39 +314,109 @@ func mend(dataDir, path string, now time.Time) (*Note, error) {
 		}
 		return nil, nil // a new start, as on the first day
 	}
-	ready := path + ".restoring"
-	if err := copyFile(copied.path, ready); err != nil {
-		return nil, fmt.Errorf("%s cannot be used, and the copy of it from %s could not be put in its place: %w", theFile, copied.at.Local().Format("2 January 2006 at 15:04"), err)
+	if copied.path == finished {
+		return nil, left.takePlace(finished, path)
 	}
 	note := &Note{Why: "damaged", CopyOf: copied.at.Unix(), At: now.Unix()}
 	if found == empty {
 		note.Why = "empty"
 	}
-	aside, err := putAside(path, note.Why, now)
-	if err != nil {
-		return nil, fmt.Errorf("%s cannot be used, and it could not be given another name to make room for the copy of it: %w", theFile, err)
+	if _, err := os.Lstat(path); err == nil {
+		note.Aside = note.aside()
 	}
-	note.Aside = aside
-	return note, rename(ready, path)
+	if err := note.makeReady(copied.path, path, finished, now); err != nil {
+		return nil, fmt.Errorf("%s cannot be used, and the copy of it from %s could not be put in its place: %w", theFile, copied.at.Local().Format("2 January 2006 at 15:04"), err)
+	}
+	return note, note.takePlace(finished, path)
 }
 
-// putAside gives the database another name, which says what is the matter
-// with it, and the two files SQLite keeps beside it names to match: the
-// newest entries may be in those. They must not stay in any case, or
-// SQLite would work them into the copy that takes the database's place.
-func putAside(path, why string, now time.Time) (string, error) {
-	name := "localmedia-" + why + "-" + now.UTC().Format(stampStyle) + ".db"
-	aside := ""
-	for _, end := range []string{"-wal", "-shm", ""} {
-		switch err := rename(path+end, filepath.Join(filepath.Dir(path), name+end)); {
-		case errors.Is(err, os.ErrNotExist):
-		case err != nil:
-			return "", err
-		case end == "":
-			aside = name
+// makeReady turns a copy into the file that is to be the database.
+func (n *Note) makeReady(from, path, finished string, now time.Time) error {
+	making := path + ".restoring"
+	for _, end := range []string{"-wal", "-shm", "-journal"} {
+		os.Remove(making + end) // left by a start that ended half-way
+	}
+	if err := copyFile(from, making); err != nil {
+		return err
+	}
+	// (What SQLite needs to take a change back is kept in memory: this file
+	// is of no use anyway if the program ends now.)
+	d, err := once(making, "_txlock=immediate&_pragma=journal_mode(MEMORY)&_pragma=synchronous(OFF)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := migrate(d, ""); err != nil {
+		return err
+	}
+	if n.Why == "damaged" {
+		n.Since = rescue(d, path, now)
+	}
+	if err := n.keep(d); err != nil {
+		return err
+	}
+	if err := d.Close(); err != nil {
+		return err
+	}
+	if err := settle(making); err != nil {
+		return err
+	}
+	return rename(making, finished)
+}
+
+// noteOf reads the note in a file that an earlier start had made ready. It
+// is nil if there is no such file.
+func noteOf(finished string) *Note {
+	if _, err := os.Lstat(finished); err != nil {
+		return nil
+	}
+	d, err := once(finished, "mode=ro&immutable=1")
+	if err != nil {
+		return nil
+	}
+	defer d.Close()
+	var b []byte
+	n := &Note{}
+	if d.QueryRow(`SELECT value FROM settings WHERE key=?`, NoteKey).Scan(&b) != nil || json.Unmarshal(b, n) != nil {
+		return nil
+	}
+	return n
+}
+
+// takePlace gives the finished file the name of the database, once that has
+// been put aside.
+func (n *Note) takePlace(finished, path string) error {
+	if err := putAside(path, n.aside()); err != nil {
+		return fmt.Errorf("%s cannot be used, and it could not be given another name to make room for the copy of it: %w", theFile, err)
+	}
+	return rename(finished, path)
+}
+
+// aside is the name that the old database gets. It says what is the matter
+// with it.
+func (n *Note) aside() string {
+	return "localmedia-" + n.Why + "-" + time.Unix(n.At, 0).UTC().Format(stampStyle) + ".db"
+}
+
+// putAside gives the database another name, and the two files SQLite keeps
+// beside it names to match: the newest entries may be in those. They must
+// not stay in any case, or SQLite would work them into the copy that takes
+// the database's place.
+func putAside(path, name string) error {
+	to := filepath.Join(filepath.Dir(path), name)
+	if _, err := os.Lstat(path); err == nil {
+		if _, err := os.Lstat(to); err == nil {
+			// The damaged one is there already, and what is here now came
+			// after it. Nothing ever takes the place of a file put aside.
+			to = strings.TrimSuffix(to, ".db") + "-" + time.Now().UTC().Format(stampStyle) + ".db"
 		}
 	}
-	return aside, nil
+	for _, end := range []string{"", "-wal", "-shm"} {
+		if err := rename(path+end, to+end); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // rename is os.Rename with some patience: Windows refuses while another
@@ -415,10 +497,7 @@ func fetchStrayed(path string) error {
 	if err := copyInto(d, ready); err != nil {
 		return fmt.Errorf("%s is at %s, where an earlier version put it, and could not be copied from there: %w", theFile, from, err)
 	}
-	if _, err := putAside(path, "empty", time.Now()); err != nil {
-		return err
-	}
-	return rename(ready, path)
+	return (&Note{Why: "empty", At: time.Now().Unix()}).takePlace(ready, path)
 }
 
 // What can go wrong when the database is read or written, as far as it

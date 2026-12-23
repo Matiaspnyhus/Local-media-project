@@ -144,7 +144,7 @@ func (s *Server) notices() []notice {
 		if copied := db.NewestCopy(s.dataDir, s.keep.now()); !copied.IsZero() {
 			out = append(out, notice{ID: "damaged", At: damaged.Unix(),
 				Text: "The file in which Local Media keeps the accounts, the list of films and what everybody has watched is damaged. Close Local Media and start it again soon: it then uses the copy of that file from " +
-					copied.Local().Format(dayAndTime) + ". What is watched after that is not remembered."})
+					copied.Local().Format(dayAndTime) + ", with as much of what was watched after that as can still be read."})
 		}
 	}
 	if broken != "" {
@@ -176,8 +176,16 @@ func (s *Server) copyInUse() (text string, at int64) {
 	if note.CopyOf == 0 {
 		what += " There was no copy of it, so Local Media goes on with what could still be read. Something may be missing."
 	} else {
-		what += fmt.Sprintf(" A copy of it from %s is in use now. What was watched after that is not remembered.",
-			time.Unix(note.CopyOf, 0).Format(dayAndTime))
+		what += fmt.Sprintf(" A copy of it from %s is in use now.", time.Unix(note.CopyOf, 0).Format(dayAndTime))
+		switch note.Since {
+		case db.ReadAll:
+			what += " What was watched after that could still be read from the damaged file, and is remembered too."
+		case db.ReadSome:
+			what += " Some of what was watched after that could still be read from the damaged file and is remembered too. The rest is not."
+		default:
+			what += " What was watched after that is not remembered."
+		}
+		what += " Anything else that was changed after that, such as the library folders or a password, is as it was then."
 	}
 	if note.Aside != "" {
 		what += " The old file has been kept, in Local Media's own folder, as " + note.Aside + "."

@@ -158,6 +158,58 @@ func TestTheOwnerIsToldThatACopyIsInUse(t *testing.T) {
 	}
 }
 
+// A part of the database is spoilt that has nothing to do with what was
+// watched. What the copy lacks of that is read from the damaged file, and
+// the owner is told what is true.
+func TestTheOwnerIsToldHowMuchCouldStillBeRead(t *testing.T) {
+	e, c := showEnv(t)
+	film := e.firstItem(c, "Amélie")
+	e.report(c, film, 2_400_000, 7_200_000, 10_000)
+	e.s.tend() // makes the day's copy
+	e.report(c, film, 3_000_000, 7_200_000, 10_000)
+	e.s.db.Exec(`UPDATE progress SET updated_at=updated_at+60`)
+	var page int64
+	e.s.db.QueryRow(`SELECT rootpage FROM sqlite_schema WHERE name='items_lookup'`).Scan(&page)
+	data := e.s.dataDir
+	e.s.Close()
+	e.s.db.Close()
+	f, err := os.OpenFile(filepath.Join(data, db.FileName), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteAt(make([]byte, 4096), (page-1)*4096)
+	f.Close()
+	d, err := db.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if e.s, err = New(Config{DB: d, DataDir: data, Version: "test", Port: 8177}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.s.Close() })
+	if at := e.resumesAt(c, film); at != 3_000_000 {
+		t.Errorf("the film carries on at %d", at)
+	}
+	is := func(says ...string) {
+		t.Helper()
+		text := e.notices(c)["copy"].Text
+		for _, part := range append(says, "was damaged", "A copy of it from ", "is as it was then", "as localmedia-damaged-") {
+			if !strings.Contains(text, part) {
+				t.Errorf("%q does not say %q", text, part)
+			}
+		}
+		if len(says) == 1 && strings.Contains(text, "not remembered") {
+			t.Errorf("%q says that something is not remembered", text)
+		}
+	}
+	is("What was watched after that could still be read from the damaged file, and is remembered too.")
+	e.s.setSetting(db.NoteKey, strings.Replace(e.s.setting(db.NoteKey), `"since":"all"`, `"since":"some"`, 1))
+	is("Some of what was watched after that", "The rest is not.")
+	e.s.setSetting(db.NoteKey, strings.Replace(e.s.setting(db.NoteKey), `"since":"some"`, `"since":"none"`, 1))
+	is("What was watched after that is not remembered.", "")
+}
+
 // The database is damaged while the program runs. Viewers may notice nothing
 // for weeks, but there are no new copies from then on.
 func TestTheDaysCopyFindsTheDatabaseDamaged(t *testing.T) {
