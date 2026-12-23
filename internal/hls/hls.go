@@ -170,6 +170,8 @@ type session struct {
 	edited bool
 	// pace is how fast the picture is being converted (see Manager.Pace).
 	pace pacer
+	// said holds what the log has been told about this film (see news).
+	said map[string]bool
 }
 
 // A converted picture's bounds are kept in seconds, and here turned into
@@ -209,10 +211,12 @@ type run struct {
 	stopped sync.Once
 	exited  chan struct{} // closed when ffmpeg is gone and its output read
 	stderr  *tail
-	// why is set when the run was ended here, by the cutter, because a
-	// converted picture did not come out where the list says (see
-	// ErrLeftLattice). ffmpeg itself has then said nothing.
-	why error
+	wait    func() // waits for ffmpeg to be gone, once its output has been read
+	trailer bool   // ffmpeg has written what it ends every output with; only its reader looks at this
+	// why is set when the run did not get to the end of the film: ffmpeg
+	// failed, or was ended here because of what it sent (see ErrLeftLattice)
+	// or because that could not be kept.
+	why *Trouble
 }
 
 func (r *run) alive() bool {
@@ -229,6 +233,23 @@ func (r *run) alive() bool {
 func (r *run) kill() {
 	r.stopped.Do(func() { close(r.stop) })
 	r.cmd.Process.Kill()
+}
+
+// content waits for ffmpeg to be gone, once all it sent has been read, and
+// says whether its exit status is that of a job done.
+func (r *run) content() bool {
+	r.wait()
+	state := r.cmd.ProcessState
+	return state != nil && state.Success()
+}
+
+// complete reports whether ffmpeg has sent all it was going to: it is
+// content, or it says that something was wrong, as it may at the end of a
+// damaged film, but has ended its output properly. It does that too when
+// something on the PC asks it to end, wherever in the film it is by then:
+// 255 says that it was asked.
+func (r *run) complete() bool {
+	return r.content() || r.trailer && r.cmd.ProcessState.ExitCode() != 255
 }
 
 func (r *run) file(n int) string {
@@ -496,6 +517,7 @@ func (m *Manager) reach(s *session) int {
 func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error) {
 	deadline := time.Now().Add(30 * time.Second)
 	launched := false
+	again := false      // this request has started a run that broke off once more
 	var unreadable *run // the run whose file for this request could not be read
 	for {
 		m.mu.Lock()
@@ -579,6 +601,11 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 				s.quietFrom = r.first
 			}
 			startAt, launched = n, false
+		case launched && !again && r != nil && !alive && r.first == n && r.why != nil && errors.Is(r.why, errBrokeOff):
+			// The run this request started had begun to send the chunk, and
+			// died: not the film's fault, most likely, but something on the
+			// PC. Try once more before anybody is told.
+			startAt, launched, again = n, false, true
 		case n < 0:
 			// The header was asked for and nothing is running: start at the
 			// top, or where the stopped run began. The same when what is
@@ -606,14 +633,11 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 				var err error = ErrSuperseded
 				switch {
 				case lost:
-					err = errors.New("the converter's files are removed from the disk as fast as it makes them")
+					err = s.spec.lost()
 				case r != nil && !alive && r.first == startAt && r.why != nil:
-					err = fmt.Errorf("the converter was stopped: %w", r.why)
-				case r != nil && !alive && r.first == startAt:
-					err = fmt.Errorf("the converter stopped: %s", s.spec.said(r.stderr))
+					err = r.why
 				}
-				m.mu.Unlock()
-				return nil, err
+				return nil, m.fail(s, err)
 			}
 			if err := ctx.Err(); err != nil {
 				// Whoever asked has stopped waiting (a player that jumps
@@ -624,8 +648,7 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 			}
 			launched = true
 			if err := m.launch(ctx, s, startAt); err != nil {
-				m.mu.Unlock()
-				return nil, err
+				return nil, m.fail(s, err)
 			}
 		}
 		var exited chan struct{}
@@ -644,6 +667,17 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 		case <-time.After(30 * time.Millisecond):
 		}
 	}
+}
+
+// fail returns the error a request is answered with, once the log has been
+// told of it. The caller holds the lock, and does so no longer afterwards.
+func (m *Manager) fail(s *session, err error) error {
+	news := s.news(err)
+	m.mu.Unlock()
+	if news {
+		m.Log("%s", err)
+	}
+	return err
 }
 
 // args builds the ffmpeg command line for one run.
@@ -715,7 +749,7 @@ func outputArgs(g Grid) []string {
 func (m *Manager) launch(ctx context.Context, s *session, startSeg int) error {
 	if c := s.spec.Convert; c != nil {
 		if err := c.fits(s.spec.Grid); err != nil {
-			return err
+			return s.spec.notStarted(err)
 		}
 	}
 	m.halt(s)
@@ -737,19 +771,20 @@ func (m *Manager) launch(ctx context.Context, s *session, startSeg int) error {
 	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: m.clock(), first: startSeg, low: startSeg, next: startSeg, quiet: quiet,
 		stop: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{}}
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
-		return err
+		return s.spec.notStarted(unwritten("its folder", err))
 	}
 	cmd := exec.Command(m.ffmpeg, args(spec, startSeg)...)
 	hideWindow(cmd)
 	cmd.Stderr = r.stderr
 	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
+	if err == nil {
+		err = cmd.Start()
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("the converter could not be started: %w", err)
+	if err != nil {
+		return s.spec.notStarted(fmt.Errorf("%s: %w", filepath.Base(m.ffmpeg), reason(err)))
 	}
 	r.cmd = cmd
+	r.wait = sync.OnceFunc(func() { cmd.Wait() })
 	s.run = r
 	s.starts++
 	s.pace.restart()
@@ -765,23 +800,25 @@ func (m *Manager) pump(s *session, r *run, out io.Reader) {
 		r.cmd.Process.Kill()
 		io.Copy(io.Discard, out)
 	}
-	werr := r.cmd.Wait()
+	content, news := r.content(), false
 	m.mu.Lock()
-	r.ended = err == nil && werr == nil
-	if errors.Is(err, ErrLeftLattice) {
-		r.why = err
-	}
-	delete(m.live, r)
-	m.mu.Unlock()
+	r.ended = err == nil && content
 	select {
 	case <-r.stop: // stopped on purpose: nothing to report
 	default:
 		if !r.ended {
-			// Nor does the log need to say where on this PC the chunks are
-			// kept, which is under the name of whoever uses it.
-			why := strings.ReplaceAll(fmt.Sprint(err), m.root, "chunks")
-			m.Log("the converter stopped: %s %v %s", why, werr, s.spec.said(r.stderr))
+			ended := ""
+			if err == nil || errors.Is(err, errBrokeOff) {
+				ended = r.cmd.ProcessState.String() // ffmpeg's own doing, or somebody else's
+			}
+			r.why = s.spec.trouble(err, ended, s.spec.said(r.stderr))
+			news = s.news(r.why)
 		}
+	}
+	delete(m.live, r)
+	m.mu.Unlock()
+	if news {
+		m.Log("%s", r.why)
 	}
 	close(r.exited)
 }
@@ -800,6 +837,10 @@ var errStopped = errors.New("stopped")
 // to a viewer who is waiting: ffmpeg only sends a fragment once it has
 // encoded the first frame of the next, so waiting for the next fragment to
 // arrive before calling this one finished would cost a whole chunk's time.
+//
+// The chunk that is open when ffmpeg's output ends is whole only if ffmpeg
+// got to the end of the film. If it died on the way, the chunk is as good
+// as not begun: a player would take half of it for all of it.
 func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	br := bufio.NewReaderSize(out, 256<<10)
 	grid := s.spec.Grid
@@ -809,6 +850,8 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	var move int64 // added to the time each fragment's picture is stamped with: see below
 	var f *os.File
 	cur, skip := -1, false
+	half := false // an index has come, and its data has not
+	name := func() string { return "chunk " + strconv.Itoa(cur) }
 	finish := func() error {
 		if f == nil {
 			return nil
@@ -817,6 +860,9 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 		f = nil
 		if err == nil {
 			err = os.Rename(r.file(cur)+".tmp", r.file(cur))
+		}
+		if err != nil {
+			return unwritten(name(), err)
 		}
 		m.mu.Lock()
 		r.next = cur + 1
@@ -835,7 +881,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			s.pace.made(time.Duration(film)*time.Millisecond, m.clock())
 		}
 		m.mu.Unlock()
-		return err
+		return nil
 	}
 	defer func() {
 		if f != nil {
@@ -844,11 +890,14 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	}()
 	for {
 		typ, raw, payload, err := boxHeader(br)
-		if err == io.EOF {
+		if err == io.EOF && !half {
+			if f != nil && !r.complete() {
+				return errBrokeOff
+			}
 			return finish()
 		}
 		if err != nil {
-			return err
+			return broken(err)
 		}
 		switch typ {
 		case "ftyp", "moov":
@@ -857,7 +906,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			}
 			body := make([]byte, payload)
 			if _, err := io.ReadFull(br, body); err != nil {
-				return err
+				return broken(err)
 			}
 			if typ == "moov" {
 				video = findVideo(body)
@@ -883,11 +932,12 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			}
 			header = append(append(header, raw...), body...)
 			if typ == "moov" {
-				if err := os.WriteFile(r.file(-1)+".tmp", header, 0o600); err != nil {
-					return err
+				err := os.WriteFile(r.file(-1)+".tmp", header, 0o600)
+				if err == nil {
+					err = os.Rename(r.file(-1)+".tmp", r.file(-1))
 				}
-				if err := os.Rename(r.file(-1)+".tmp", r.file(-1)); err != nil {
-					return err
+				if err != nil {
+					return unwritten("the header", err)
 				}
 				m.mu.Lock()
 				r.header = true
@@ -898,17 +948,18 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			}
 		case "moof":
 			if payload > 64<<20 {
-				return errors.New("the converter's output is not in the expected form")
+				return errOddOutput
 			}
+			half = true
 			body := make([]byte, payload)
 			if _, err := io.ReadFull(br, body); err != nil {
-				return err
+				return broken(err)
 			}
 			seg := max(cur, r.first)
 			if converted {
 				ms, stamp, ok := fragmentStart(body, video)
 				if !ok {
-					return errors.New("the converter's output is not in the expected form")
+					return errOddOutput
 				}
 				if move != 0 {
 					setNumber(stamp, number(stamp)+move)
@@ -957,23 +1008,28 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				}
 				cur = seg
 				if f, err = os.Create(r.file(cur) + ".tmp"); err != nil {
-					return err
+					return unwritten(name(), err)
 				}
 			}
 			if _, err := f.Write(append(raw, body...)); err != nil {
-				return err
+				return unwritten(name(), err)
 			}
 		case "mdat":
-			if skip || f == nil {
-				_, err = io.CopyN(io.Discard, br, payload)
-			} else {
-				if _, err = f.Write(raw); err == nil {
-					_, err = io.CopyN(f, br, payload)
-				}
+			var to io.Writer = io.Discard
+			if !skip && f != nil {
+				to = f
+			}
+			if _, err = to.Write(raw); err == nil {
+				_, err = io.CopyN(to, br, payload)
+			}
+			var path *os.PathError
+			if errors.As(err, &path) && path.Op == "write" {
+				return unwritten(name(), err)
 			}
 			if err != nil {
-				return err
+				return broken(err)
 			}
+			half = false
 			if converted && f != nil && cur < len(grid.Cuts)-1 {
 				// One fragment is one chunk: this one is whole. (Not the
 				// last chunk, which is whole when ffmpeg is done.)
@@ -983,10 +1039,20 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			}
 		default:
 			if _, err := io.CopyN(io.Discard, br, payload); err != nil {
-				return err
+				return broken(err)
 			}
+			r.trailer = r.trailer || typ == "mfra"
 		}
 	}
+}
+
+// broken is what an error in reading ffmpeg's output is when more of it had
+// to come: when it simply ended, it broke off.
+func broken(err error) error {
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return errBrokeOff
+	}
+	return err
 }
 
 // hold makes the reader wait before it takes chunk seg from ffmpeg, for as

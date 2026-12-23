@@ -81,6 +81,12 @@ func TestAConverterThatLeavesTheLatticeIsStopped(t *testing.T) {
 	}
 	if text := logged(); !strings.Contains(text, "the converter stopped") || !strings.Contains(text, "left the lattice: chunk 2 begins at 6.048 s") {
 		t.Errorf("the log does not say why the converter was stopped:\n%s", text)
+	} else if n := strings.Count(text, "left the lattice"); n != 1 {
+		t.Errorf("the log says it %d times, want once though it happened twice:\n%s", n, text)
+	}
+	var told *Trouble
+	if !errors.As(err, &told) || !strings.HasPrefix(told.Say, "The PC cannot convert \"film\" properly at this point.") {
+		t.Errorf("what the viewer is told: %+v", told)
 	}
 	// A viewer who jumps past the bad place gets the film from there: a
 	// run for the next chunk begins before it and drops what it makes

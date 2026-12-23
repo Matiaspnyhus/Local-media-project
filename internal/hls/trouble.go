@@ -1,0 +1,140 @@
+package hls
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Trouble is why a film cannot go on, for two readers. Say is for the
+// viewer: what happened and what to do next, in plain words, with the
+// film's name and never a folder. Error is for the log and for whoever
+// looks into it; it names no folder either.
+type Trouble struct {
+	Say string
+	Err error
+}
+
+func (t *Trouble) Error() string { return t.Err.Error() }
+func (t *Trouble) Unwrap() error { return t.Err }
+
+// errBrokeOff means that what the converter sent ended in the middle of a
+// chunk: it died, or was ended by something else on the PC.
+var errBrokeOff = errors.New("what the converter sent broke off in the middle of a chunk")
+
+// errOddOutput means that what the converter sent is not what it is told to
+// send.
+var errOddOutput = errors.New("the converter's output is not in the expected form")
+
+// notWritten is why a run is ended whose chunk could not be put on the disk.
+type notWritten struct {
+	what string // the chunk, or whatever else it was
+	err  error
+}
+
+func (e *notWritten) Error() string { return e.what + " could not be written: " + e.err.Error() }
+func (e *notWritten) Unwrap() error { return e.err }
+
+// unwritten makes a notWritten of what the system said.
+func unwritten(what string, err error) error { return &notWritten{what, reason(err)} }
+
+// reason is what the system said was wrong with a file, without the file it
+// said it about: where on this PC the chunks are kept, or the program is,
+// is nobody's business, and the chunks' folder has the session's token for
+// a name.
+func reason(err error) error {
+	var path *os.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &path):
+		return path.Err
+	case errors.As(err, &link):
+		return link.Err
+	}
+	return err
+}
+
+// title is what a film is called when its viewer is told about it. This
+// package knows only the name of its file.
+func (spec Spec) title() string {
+	name := filepath.Base(spec.Path)
+	return `"` + strings.TrimSuffix(name, filepath.Ext(name)) + `"`
+}
+
+// trouble makes a Trouble of why a run of this film ended before its time.
+// ended says how ffmpeg itself ended, and said what it had to say; each is
+// "" when there is nothing.
+func (spec Spec) trouble(why error, ended, said string) *Trouble {
+	film := spec.title()
+	t := &Trouble{}
+	var lost *notWritten
+	switch {
+	case errors.As(why, &lost) && diskFull(lost.err):
+		t.Say = "The PC cannot go on with " + film + " because its disk is full. Make some room on that disk, then press play again."
+	case errors.As(why, &lost):
+		t.Say = "The PC cannot go on with " + film + ": what it prepared could not be saved on its disk. Restart Local Media on the PC, then press play again."
+	case errors.Is(why, ErrLeftLattice), errors.Is(why, errOddOutput):
+		t.Say = "The PC cannot convert " + film + " properly at this point. Skip ahead a little, or press play again."
+	default:
+		t.Say = "The PC could not prepare " + film + " from this point on. The file may be damaged here, or the disk it is on is not connected. Skip ahead a little, or press play again."
+	}
+	rest := ""
+	for _, more := range []string{ended, said} {
+		if more != "" {
+			rest += ": " + more
+		}
+	}
+	if why == nil {
+		t.Err = errors.New("the converter stopped" + rest)
+	} else {
+		t.Err = fmt.Errorf("the converter stopped: %w%s", why, rest)
+	}
+	return t
+}
+
+// notStarted is the Trouble when ffmpeg could not even be started.
+func (spec Spec) notStarted(why error) *Trouble {
+	var lost *notWritten
+	if errors.As(why, &lost) {
+		return spec.trouble(why, "", "")
+	}
+	return &Trouble{
+		Say: "The PC could not start the converter that " + spec.title() + " needs on this device. A virus scanner may have removed it. Install Local Media again on the PC, then press play again.",
+		Err: fmt.Errorf("the converter could not be started: %w", why),
+	}
+}
+
+// lost is the Trouble when the chunks are gone from the disk as soon as
+// they are made.
+func (spec Spec) lost() *Trouble {
+	return &Trouble{
+		Say: "What the PC prepares of " + spec.title() + " is removed from its disk as soon as it is made. A cleaning program or a virus scanner may be doing that. Close it, then press play again.",
+		Err: errors.New("the converter's files are removed from the disk as fast as it makes them"),
+	}
+}
+
+// inMemory is how ffmpeg names a part of itself that has something to say:
+// by where it is in memory, which differs from run to run.
+var inMemory = regexp.MustCompile(`0x[0-9a-f]+`)
+
+// news reports whether an error is a trouble this session has not had
+// before, so that the log says it once however often it happens: a player
+// that gets no answer asks again, and again. The caller holds the lock.
+func (s *session) news(err error) bool {
+	var t *Trouble
+	if !errors.As(err, &t) {
+		return false
+	}
+	text := inMemory.ReplaceAllString(t.Error(), "")
+	if s.said[text] {
+		return false
+	}
+	if s.said == nil {
+		s.said = map[string]bool{}
+	}
+	s.said[text] = true
+	return true
+}
