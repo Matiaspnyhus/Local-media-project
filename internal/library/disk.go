@@ -52,6 +52,8 @@ var (
 // not happened for too long. Its result, should it ever come, is thrown
 // away. Until it has ended, that folder is not asked anything again:
 // otherwise there would be more and more waiting for one dead drive.
+// (Not so when it is given up only because ctx ends: that says nothing
+// about the drive.)
 func patiently[T any](ctx context.Context, root string, patience time.Duration, work func(ctx context.Context, beat func()) (T, error)) (T, error) {
 	var nothing T
 	stuckMu.Lock()
@@ -105,7 +107,7 @@ func patiently[T any](ctx context.Context, root string, patience time.Duration, 
 			err = errSilent
 		}
 		stuckMu.Lock()
-		if !ended {
+		if !ended && err == errSilent {
 			givenUp = true
 			stuck[root]++
 		}
