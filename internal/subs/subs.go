@@ -409,13 +409,15 @@ type Result struct {
 	// may not: nobody can say. (ffmpeg does not mention everything. Of an MP4
 	// it says next to nothing, but there a caption that is not whole is
 	// counted as Lost. In a TV recording that lacks some of what was sent it
-	// finds nothing odd.)
+	// finds nothing odd, nor in a DVD's file with a hole in it, as after
+	// copying a scratched disc.)
 	FileDamaged bool `json:"fileDamaged,omitempty"`
 	// MissingMs is how much of the film is not in its file, or not in a form
 	// that can be made out: all the stretches together in which the track
 	// that the reading was followed by has nothing, in a film that is
-	// FileDamaged. A file with a hole in it has that, from a download that
-	// never got one of its pieces, or a disk that failed. It is 0 for a film
+	// FileDamaged. An MKV with a hole in it has that, from a download that
+	// never got one of its pieces, or a disk that failed. It is 0 where ffmpeg
+	// finds nothing odd (see there), hole or not. It is 0 as well for a film
 	// in good order, whatever pauses its sound or its picture make, and for
 	// every MP4, which has the times of what is in a hole in another place.
 	// (What is missing behind the end of the file is not in this.)

@@ -1104,6 +1104,9 @@ func TestWhatFFmpegSaysAboutTheReading(t *testing.T) {
 		"[matroska,webm @ 0x1] 0x00 at pos 5000 (0x1388) invalid as first byte of an EBML number": {mkv, remarks{odd: true}},
 		"[in#0/mpegts @ 0x1] max resync size reached, could not find sync byte":                   {ts, remarks{odd: true}},
 		"[mpegts @ 0x1] max resync size reached, could not find sync byte":                        {ts, remarks{odd: true}},
+		// The list of chapters is gone, and the film is whole.
+		"[in#0 @ 0x1] Referenced QT chapter track not found":                    {mp4, remarks{}},
+		"[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] Referenced QT chapter track not found": {mp4, remarks{}},
 		// What it says when it tries to decode the beginning of a recording,
 		// or about what it writes, is not about the reading.
 		"[h264 @ 0x1] non-existing PPS 0 referenced\n[h264 @ 0x1] no frame!":      {ts, remarks{}},

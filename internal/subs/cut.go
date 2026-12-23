@@ -23,9 +23,11 @@ import (
 // DVD's file (".vob") is a row of small pieces that says nowhere how many
 // there should be: one that simply ends too soon looks like a shorter one.
 // And ffmpeg reads past a hole in the middle of a film, without the
-// captions that were in it (Result.FileDamaged says so). What is taken out
-// of such a file is right as far as the file goes; when the file changes,
-// so does what is known of it, and it is read again.
+// captions that were in it. Of most films it says so (and then so does
+// Result.FileDamaged), of a DVD's file never, and of a TV recording only if
+// it trips over what is in the hole, a long run of zeros for example. What
+// is taken out of such a file is right as far as the file goes; when the
+// file changes, so does what is known of it, and it is read again.
 func stopsEarly(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
