@@ -16,6 +16,15 @@ import (
 // everything else, and that it is not held back. This is a real one, though not
 // ffmpeg.
 func TestHowWindowsRunsIt(t *testing.T) {
+	// A program that runs behind the others itself hands that on to those it
+	// starts, unless it says otherwise.
+	normal := uint32(windows.NORMAL_PRIORITY_CLASS)
+	switch own, err := windows.GetPriorityClass(windows.CurrentProcess()); {
+	case err != nil:
+		t.Error(err)
+	case own == windows.BELOW_NORMAL_PRIORITY_CLASS, own == windows.IDLE_PRIORITY_CLASS:
+		normal = own
+	}
 	for _, quiet := range []bool{true, false} {
 		here := filepath.Join(t.TempDir(), "here")
 		exe := standIn{How: "pretend", Rules: []answer{{Has: []string{"anything"}, Out: "one\n", Hang: true, Touch: here}}}.use(t)
@@ -40,7 +49,7 @@ func TestHowWindowsRunsIt(t *testing.T) {
 				}
 				return true
 			}})
-		want := uint32(windows.NORMAL_PRIORITY_CLASS)
+		want := normal
 		if quiet {
 			want = windows.BELOW_NORMAL_PRIORITY_CLASS
 		}

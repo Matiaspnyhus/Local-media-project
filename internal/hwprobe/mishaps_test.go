@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -29,8 +30,9 @@ func at(stage string, do func()) func(*Options, *bench) {
 }
 
 // movable is the stand-in under a name of its own, so that it can be taken away.
-// (Taken away means renamed: Windows does not let anybody delete a program while
-// it runs, under whatever name, and this one is the test that is running.)
+// Taken away means renamed. On Windows it is a copy: nobody can delete a program
+// there while it runs, under whatever name, and this one is the test that is
+// running. The folder it is in has to go at the end.
 func movable(t *testing.T) string {
 	t.Helper()
 	self, err := os.Executable()
@@ -38,7 +40,7 @@ func movable(t *testing.T) string {
 		t.Fatal(err)
 	}
 	name := filepath.Join(t.TempDir(), "converter"+filepath.Ext(self))
-	if err := os.Link(self, name); err != nil {
+	if runtime.GOOS == "windows" || os.Link(self, name) != nil {
 		b, err := os.ReadFile(self)
 		if err == nil {
 			err = os.WriteFile(name, b, 0o700)
@@ -50,9 +52,11 @@ func movable(t *testing.T) string {
 	return name
 }
 
+// rename tries for a while: on Windows something else may have a file open for a
+// moment.
 func rename(t *testing.T, from, to string) {
 	t.Helper()
-	if err := os.Rename(from, to); err != nil {
+	if err := patiently(func() error { return os.Rename(from, to) }); err != nil {
 		t.Error(err)
 	}
 }
@@ -104,6 +108,7 @@ func TestConverterHeldForAMoment(t *testing.T) {
 	held := movable(t)
 	r, _ := tested(t, context.Background(), standIn{}, func(o *Options, b *bench) {
 		o.FFmpeg, b.patience = held, 10*time.Second
+		leaveOut(stageNvidiaCloser, stageOthers, stageWarm)(o, b)
 		at(stageNvidiaOrdinary, func() {
 			rename(t, held, held+"-held")
 			time.AfterFunc(300*time.Millisecond, func() { rename(t, held+"-held", held) })
@@ -209,7 +214,8 @@ func TestSleepAnywhere(t *testing.T) {
 // is busy with something would never have an HDR film to try.
 func TestSecondTurn(t *testing.T) {
 	quick := func(limit time.Duration) func(*Options, *bench) {
-		return func(_ *Options, b *bench) {
+		return func(o *Options, b *bench) {
+			decides(o, b)
 			b.films = func() map[string]*film {
 				all := usualFilms()
 				all["hdr"].makeLimit = limit
@@ -217,8 +223,8 @@ func TestSecondTurn(t *testing.T) {
 			}
 		}
 	}
-	slow := answer{Has: []string{" -y -f lavfi", "hdr.mkv"}, WaitMs: 3000, Work: true} // both times
-	r, commands := tested(t, context.Background(), standIn{Rules: []answer{slow}}, quick(2*time.Second))
+	slow := answer{Has: []string{" -y -f lavfi", "hdr.mkv"}, WaitMs: 3200, Work: true} // both times
+	r, commands := tested(t, context.Background(), standIn{Rules: []answer{slow}}, quick(3*time.Second))
 	n := 0
 	for _, c := range commands {
 		if slow.fits(c) {
@@ -244,7 +250,7 @@ func TestTheProcessorGetsLonger(t *testing.T) {
 	stop, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	slow := func(encoder string) answer {
-		return answer{Has: []string{encoder, "-i sdr.mkv", "-f mp4"}, Not: []string{"-ss", "cuda"}, WaitMs: 5500, Work: true}
+		return answer{Has: []string{encoder, "-i sdr.mkv", "-f mp4"}, Not: []string{"-ss", "cuda"}, WaitMs: 4200, Work: true}
 	}
 	r, _ := tested(t, stop, standIn{Rules: []answer{slow("libx264"), slow("h264_nvenc")}}, func(o *Options, b *bench) {
 		b.films = func() map[string]*film {
@@ -254,7 +260,7 @@ func TestTheProcessorGetsLonger(t *testing.T) {
 		}
 		at(stageProcessorHDR, func() { cancel(ErrStopped) })(o, b)
 	})
-	if e := find(t, r, "software/sdr/whole"); e.Ended != endedOK || e.TookMs < 5500 {
+	if e := find(t, r, "software/sdr/whole"); e.Ended != endedOK || e.TookMs < 4200 {
 		t.Errorf("the processor's run ended as %q after %d ms", e.Ended, e.TookMs)
 	}
 	if e := find(t, r, "nvidia-encode/sdr/whole"); e.Ended != timeLimit {
@@ -267,7 +273,7 @@ func TestTheProcessorGetsLonger(t *testing.T) {
 func TestBusyForAMoment(t *testing.T) {
 	odd := answer{Has: []string{"h264_nvenc", "-i sdr.mkv", "-f mp4"}, Only: 1, Said: "[error] nobody knows this", Exit: 1}
 	busy := answer{Has: []string{"testsrc2=size=1920x1080", "h264_nvenc"}, Only: 3, Said: "[h264_nvenc @ 0x5581] [error] OpenEncodeSessionEx failed: out of memory (10): (no details)", Exit: 1}
-	r, _ := tested(t, context.Background(), standIn{Rules: []answer{odd, busy}}, nil)
+	r, _ := tested(t, context.Background(), standIn{Rules: []answer{odd, busy}}, decides)
 	ids := idsOf(r)
 	i := slices.Index(ids, "nvidia-encode/open-check")
 	if i < 0 || ids[i+1] != "nvidia-encode/open-check-2" || r.Runs[i].Class != busyCard || r.Runs[i+1].Ended != endedOK {
@@ -417,9 +423,9 @@ func TestStillsAreKept(t *testing.T) {
 // The films that are converted are short. That a card adds a key frame of its own
 // after a while is only seen where its speed is measured.
 func TestKeyFramesOfALongRun(t *testing.T) {
-	// The long run is the fourth of its kind, after the short one and the two at once.
-	odd := answer{Has: []string{"scale_cuda", "-stream_loop -1 -i hdr.mkv"}, Not: []string{"hwdownload"}, Only: 4, Work: true, Extra: true}
-	r, _ := tested(t, context.Background(), standIn{Rules: []answer{odd}}, nil)
+	// The long run is the second of its kind here, after the short one.
+	odd := answer{Has: []string{"scale_cuda", "-stream_loop -1 -i hdr.mkv"}, Only: 2, Work: true, Extra: true}
+	r, _ := tested(t, context.Background(), standIn{Rules: []answer{odd}}, leaveOut(stageNvidiaCloser, stageIntel, stageOthers))
 	if e := find(t, r, "nvidia-full/hdr/long"); !slices.Equal(e.ExtraMs, []int64{filmMs(extraKey)}) || len(e.MissingMs) != 0 {
 		t.Errorf("%+v", e)
 	}
