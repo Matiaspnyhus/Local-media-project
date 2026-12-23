@@ -708,6 +708,13 @@ func lying(width, height int) (w, h int, upright bool) {
 	return width, height, false
 }
 
+// Fits says a picture is no larger than the frame of the rung that is lines
+// tall, so that it keeps its size when it is converted at that rung. Width
+// and height are as it is shown.
+func Fits(width, height, lines int) bool {
+	return width > 0 && height > 0 && fits(width, height, lines)
+}
+
 // fits says a picture is no larger than the frame that is lines tall.
 // Films wider than 16:9 are measured by their width: 1920x800 is a 1080p
 // picture although it has 800 lines. And up to 1088 lines fit the 1080p

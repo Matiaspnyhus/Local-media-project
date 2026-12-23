@@ -189,6 +189,8 @@ type version struct {
 	// What judge adds.
 	plan   playback.Plan // how this device would get this copy, with the file's own main sound
 	pixels int           // how large its picture is; 0 until the file has been inspected
+	frame  int           // where it is converted, the size it is shown at (see shownAs)
+	shown  int           // and how many pixels that is
 	// undecided says that the plan's no is only for now: the program has
 	// just started, and ffmpeg has not said yet whether it can convert
 	// pictures.
@@ -198,9 +200,29 @@ type version struct {
 // before reports whether a device should be given v rather than o: the copy
 // it plays most cheaply, and of two that cost the same the better picture.
 // The rest only makes the answer the same every time.
+//
+// Where the picture is converted, the better picture is the one that comes
+// out, not the one in the file. A 1080p copy converted at its full size is
+// better than a 4K copy shown at 720p. Of two shown at the same size, it is
+// the one converted at the better setting, and at the same setting the one
+// with more picture in it; the smaller file picture is then less work.
 func (v *version) before(o *version) bool {
 	if a, b := effort(v.plan), effort(o.plan); a != b {
 		return a < b
+	}
+	if v.plan.Method == playback.Convert { // and so is o's
+		if v.frame != o.frame {
+			return v.frame > o.frame
+		}
+		if a, b := v.plan.Video.Rung, o.plan.Video.Rung; a != b {
+			return a < b
+		}
+		if v.shown != o.shown {
+			return v.shown > o.shown
+		}
+		if v.pixels != o.pixels {
+			return v.pixels < o.pixels
+		}
 	}
 	if v.pixels != o.pixels {
 		return v.pixels > o.pixels
@@ -317,6 +339,9 @@ func (s *Server) judge(u *User, copies []*version) error {
 	for _, v := range copies {
 		m := media[v.fileID]
 		v.plan = planOf(*m, v.durationMs, caps, playback.Want{Audio: -1, Subtitle: -1}, limits)
+		if v.plan.Method == playback.Convert {
+			v.frame, v.shown = shownAs(m.Video[0], v.plan.Video)
+		}
 		v.undecided = v.plan.PCCannot && limits.Converter == playback.ConverterAsked
 	}
 	return nil
