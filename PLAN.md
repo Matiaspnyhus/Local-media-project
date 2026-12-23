@@ -48,7 +48,7 @@ The owner asked for a better design, chose the look called "film shelf" (look B 
 | The library | `prog/library` | never losing what was watched, films that hide each other, putting a wrong match right |
 | The household | `prog/household` | forgotten passwords, devices, more than one person, a first day on Windows |
 | The graphics card | `prog/hw` | the test that only reports |
-| Phone to TV | `prog/casting` | a design first (`docs/design/casting.md`) |
+| Phone to TV | in this branch | the design is settled (`docs/design/casting.md`); nothing of it is built, and nobody begins before the owner says to go on |
 
 After those come the page's half of the repairs and what an ordinary evening needs (the next episode by itself, a page for a film, marks, what is new). The next version is planned as v0.4.0. **The owner was promised that no new version is published without being asked first.**
 
