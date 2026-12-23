@@ -803,8 +803,8 @@ func (t *test) decode(r run, vendor string) {
 		all = nil
 		return proc{whole: t.b.limits.decode, out: likenesses(&all)}
 	})
-	if entries == nil || entries[0].Ended == wasCancelled {
-		return
+	if entries == nil || !done(entries[0]) {
+		return // the card was not asked
 	}
 	d := Decoded{Sample: r.sample.id, Frames: len(all), Class: entries[0].Class}
 	d.Average, _, _, _, _, _ = summary(all)
