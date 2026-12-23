@@ -370,3 +370,13 @@ About 19:00 UTC on 2026-11-12 every helper stopped in the middle of its work (th
 - *A jump that was given up* moves the mark the pace goes by, so the converter runs on to that place unheld and throws away chunks the viewer needs next. (The one-line repair is in `docs/design/M4-open-findings.md`.)
 
 **Not changed: a converted picture** still uses ffmpeg's own limit, and has the same weakness: with sleeps 60 ms late, a 90-second film took 61 seconds with the limit and 1.4 without. A PC that wakes ffmpeg late would fall behind the viewer after the first minute. The same repair will do, but tests of rough treatment use that limit to slow a conversion down and need another way to do it first.
+
+## 2026-12-23: Seeing the app in Safari's engine
+
+The owner's phone is an iPhone, and nothing here can show what Safari makes of the page. So a job called `safari` in `.github/workflows/checks.yml` runs on GitHub's Mac when, and only when, the newest commit's message contains `[safari]` (Mac machines are scarce, and pictures are only wanted when the look has changed). It runs the browser test in Safari's engine and then `e2e/look.mjs`, the camera that photographs every screen, by day and by night. The pictures are kept as a download for 14 days; small copies are also printed into the job's log as text (`packaging/pictures-into-log.sh`), because a cloud session can read a log but not fetch the download. `packaging/pictures-from-log.sh` takes them out again.
+
+What it said the first time (run of 463906a): the browser test passed all its steps, and 63 pictures were taken. Two things came of it:
+- *Leaving a film did not save the last few seconds in Safari.* The page sends the place once more as it is left, but does not ask the browser to finish sending it, and Safari drops such a request ("due to access control checks" in its own words). To be repaired with the page's other everyday faults.
+- *The screen for a film that cannot be played has to be photographed with another film.* It used an HDR film, which a Mac plays as it is.
+
+It is Safari's engine on a Mac, not an iPhone: the phone's own full-screen player, its touch controls and its memory limits are still only the owner's to check.
