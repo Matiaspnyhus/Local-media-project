@@ -119,47 +119,6 @@ func (f PictureFacts) Lattice() (Grid, Convert) {
 	return g, c
 }
 
-// Size returns how many pixels wide and high the converted picture is, for
-// a picture meant to be at most height pixels high (1080, 720, 480).
-func (f PictureFacts) Size(height int) (w, h int) {
-	sw, sh, sn, sd := f.Width, f.Height, f.SarNum, f.SarDen
-	if f.Rotation == 90 || f.Rotation == 270 {
-		// ffmpeg turns the picture upright before anything else is done to
-		// it, so what is scaled is the turned picture.
-		sw, sh, sn, sd = sh, sw, sd, sn
-	}
-	return fit(sw, sh, sn, sd, height)
-}
-
-// fit is the arithmetic of Size. The picture comes out
-//
-//   - with square pixels: a picture stored with wider or narrower ones keeps
-//     its height and is given the width it is shown at;
-//   - never enlarged: no higher than it is stored, and no wider than it is
-//     shown (give or take the fraction of a pixel that rounding costs);
-//   - inside the frame the height stands for, which is 16:9 (1920x1080,
-//     1280x720, 854x480), so that a very wide film is not more work than the
-//     height suggests;
-//   - with an even width and height, which the encoder insists on.
-func fit(w, h, sarNum, sarDen, height int) (int, int) {
-	if w <= 0 || h <= 0 || height <= 0 {
-		return 0, 0
-	}
-	if sarNum <= 0 || sarDen <= 0 {
-		sarNum, sarDen = 1, 1
-	}
-	shown := float64(w) * float64(sarNum) / float64(sarDen) // the width with square pixels
-	scale := min(1, float64(height)/float64(h), float64(height)*16/9/shown)
-	even := func(v float64) int {
-		n := 2 * int(math.Round(v*scale/2))
-		if float64(n) >= v+1 {
-			n -= 2 // an odd size is rounded down, not up
-		}
-		return max(n, 2)
-	}
-	return even(shown), even(float64(h))
-}
-
 // snapRate chooses the frame rate a picture is converted at from the two
 // rates ffprobe gives for it: avg is the number of frames divided by the
 // time they take, and base the rate the frames' times are counted in. It
