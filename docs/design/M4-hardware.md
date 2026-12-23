@@ -702,7 +702,7 @@ They run on every system (number 10 only on Windows, and the small disk of 6 onl
 
 What 9 and 10 log is the first sight of the Windows words, and Go shows what a passing test logs only when told to. So GitHub's Windows job needs a step `go test -v -run 'TestWhatWindowsSays|TestHowWindowsRunsIt|TestTheRealConverter' ./internal/hwprobe`. If 9 fails there, its log shows Windows' real words, and they belong into 3.8.
 
-All of them together took five to ten minutes here, on four processors with a lot of other work (*ran*); more than half of that is waiting. `go test` stops a package after ten minutes unless it is told otherwise, so where a machine is that busy, or slow, it needs `-timeout 20m`.
+All of them together took four to ten minutes here, on four processors with more or less other work (*ran*). Two of those are work, and the rest is waiting. `go test` stops a package after ten minutes unless it is told otherwise, so a machine that is that busy, or slow, needs `-timeout 20m`.
 
 ### 3.14 What building it changed
 
