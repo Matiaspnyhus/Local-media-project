@@ -434,16 +434,20 @@ func (s *Server) signInAlive(sessionID string) bool {
 	return !signInExpired(used)
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
-	secret, hash := auth.NewToken()
+// startSession signs a person in on the browser that sent r. hash is their
+// password as it was stored when it was checked: if it has been replaced
+// since, which ended every sign-in made with it, no new one is made.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, hash string) error {
+	secret, tokenHash := auth.NewToken()
 	now := time.Now().Unix()
-	device := r.UserAgent()
-	if len(device) > 200 {
-		device = device[:200]
-	}
-	if _, err := s.db.Exec(`INSERT INTO sessions(id, token_hash, user_id, device_name, created_at, last_seen_at) VALUES(?,?,?,?,?,?)`,
-		newID(), hash, userID, device, now, now); err != nil {
+	device := clip(r.UserAgent(), 300)
+	res, err := s.db.Exec(`INSERT INTO sessions(id, token_hash, user_id, device_name, created_at, last_seen_at)
+		SELECT ?, ?, id, ?, ?, ? FROM users WHERE id=? AND password_hash=?`, newID(), tokenHash, device, now, now, userID, hash)
+	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errPasswordMoved
 	}
 	setSignInCookie(w, secret)
 	return nil

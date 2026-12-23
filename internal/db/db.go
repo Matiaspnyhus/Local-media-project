@@ -240,6 +240,13 @@ UPDATE files SET probed_size = -1 WHERE probed = 1 AND (
     OR id IN (SELECT file_id FROM streams WHERE kind = 'video' AND codec IN ('vp8','vp9','av1'))))
   OR (container IN ('mp4','mov') AND id IN (SELECT file_id FROM streams WHERE kind = 'video' AND codec = 'hevc')));
 `,
+	// 7: the people of a household and their devices. A device is listed
+	// under a name made from how its browser describes itself, which was
+	// kept from the start; this is the name its person gave it instead, ''
+	// for none.
+	`
+ALTER TABLE sessions ADD COLUMN given_name TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // SchemaVersion is the version this build expects.

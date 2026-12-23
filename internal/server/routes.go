@@ -32,6 +32,11 @@ func (s *Server) routeTable() []Route {
 		{"POST", "/api/setup", SetupLocal, s.handleSetup},
 
 		{"POST", "/api/logout", Session, s.handleLogout},
+		{"PUT", "/api/account/password", Session, s.handleChangePassword},
+		{"GET", "/api/sign-ins", Session, s.handleSignIns},
+		{"PUT", "/api/sign-ins/{id}/name", Session, s.handleNameSignIn},
+		{"DELETE", "/api/sign-ins/{id}", Session, s.handleEndSignIn},
+		{"POST", "/api/sign-ins/end-others", Session, s.handleEndOtherSignIns},
 		{"POST", "/api/capabilities", Session, s.handleCapabilities},
 		{"GET", "/api/home", Session, s.handleHome},
 		{"GET", "/api/movies", Session, s.handleMovies},
@@ -54,6 +59,12 @@ func (s *Server) routeTable() []Route {
 		{"GET", "/api/connect/qr.png", Session, s.handleQR},
 		{"POST", "/api/client-events", Session, s.handleClientEvent},
 
+		{"GET", "/api/people", Owner, s.handlePeople},
+		{"POST", "/api/people", Owner, s.handleAddPerson},
+		{"PUT", "/api/people/{id}/password", Owner, s.handleSetPersonPassword},
+		{"DELETE", "/api/people/{id}", Owner, s.handleRemovePerson},
+		{"DELETE", "/api/people/{id}/sign-ins", Owner, s.handleEndPersonSignIns},
+		{"DELETE", "/api/people/{id}/sign-ins/{signIn}", Owner, s.handleEndPersonSignIn},
 		{"GET", "/api/folders", Owner, s.handleFolders},
 		{"GET", "/api/libraries", Owner, s.handleLibraries},
 		{"POST", "/api/libraries", Owner, s.handleAddLibrary},
@@ -109,8 +120,12 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 64 {
+	if in.Name == "" {
 		writeErr(w, http.StatusBadRequest, "Choose a user name.")
+		return
+	}
+	if problem := unfitName(in.Name); problem != "" {
+		writeErr(w, http.StatusBadRequest, "That user name cannot be used. "+problem)
 		return
 	}
 	if in.Folder == "" {
@@ -147,7 +162,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	s.log.Printf("setup finished; first scan found %d video files", res.Total)
 	s.inspectSoon()
 	s.enrichSoon()
-	if err := s.startSession(w, r, userID); err != nil {
+	if err := s.startSession(w, r, userID, hash); err != nil {
 		writeErr(w, http.StatusInternalServerError, "Account created, but sign-in failed. Please sign in.")
 		return
 	}
@@ -162,8 +177,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	var id, hash string // both stay empty when nobody has that name
-	s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, strings.TrimSpace(in.Name)).Scan(&id, &hash)
+	id, hash := s.personNamed(in.Name)
 	right, answered := s.tryPassword(w, r, triesFrom(r), id, hash, in.Password)
 	if answered {
 		return
@@ -173,21 +187,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Wrong user name or password.")
 		return
 	}
-	if err := s.startSession(w, r, id); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not sign in.")
+	if err := s.startSession(w, r, id, hash); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Could not sign in. Try again.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r)
-	s.db.Exec(`UPDATE sessions SET revoked_at=? WHERE id=?`, time.Now().Unix(), u.SessionID)
-	if s.hls != nil {
-		s.hls.Drop(u.SessionID) // stop anything being converted for this sign-in
+	if err := s.signOut([]string{currentUser(r).SessionID}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Could not sign out just now. Try again.")
+		return
 	}
-	s.forgetCaps(u.SessionID)
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", HttpOnly: true, MaxAge: -1, SameSite: http.SameSiteLaxMode})
+	forgetSignInCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
