@@ -208,7 +208,12 @@ var languageShape = regexp.MustCompile(`^[a-z]{2,8}(-[a-z0-9]{1,8})*$`)
 // not have the shape of a language's code is dropped, and so is "und",
 // which is how films say they do not know. What is kept is letters, digits
 // and hyphens only, so nothing a later step does with it can go wrong.
+//
+// A TV recording can have one track that names its language several times,
+// once for each sort of viewer it is meant for ("eng,eng": for everybody,
+// and for the hard of hearing). The first is taken.
 func language(said string) string {
+	said, _, _ = strings.Cut(said, ",")
 	l := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(said)), "_", "-")
 	if l == "und" || len(l) > 35 || !languageShape.MatchString(l) {
 		return ""

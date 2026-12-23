@@ -1239,6 +1239,7 @@ func TestWhatAFilmSaysAboutItselfIsTidied(t *testing.T) {
 	for said, want := range map[string]string{
 		"nor": "nor", "NO": "no", " nor ": "nor", "English": "english", "zh-Hant-TW": "zh-hant-tw", "sr-Latn": "sr-latn", "es-419": "es-419",
 		"und": "", "": "", "../..": "", "-vf": "", "en us": "", "e": "", "eng;rm": "", "eng\nnor": "", "en--us": "", "en-": "", "1eng": "",
+		"eng,eng": "eng", "swe,nor": "swe", " NOR , nor ": "nor", "und,eng": "", ",": "", ",eng": "", "eng;,eng": "",
 		"abcdefghi": "", "a-very-long-row-of-parts-that-no-language-has": "", "nor/eng": "", `nor\eng`: "", "C:": "",
 	} {
 		if got := language(said); got != want {
