@@ -722,7 +722,7 @@ func (s *storing) restore(e *entry) error {
 		if e.name().Kind == naming.Episode {
 			list = slices.DeleteFunc(slices.Clone(list), func(k kept) bool {
 				return k.print != "" && slices.ContainsFunc(s.prints[k.print], func(o *entry) bool {
-					return o != e && o.there() && o.at.size == k.size && label(o.name()) != label(e.name())
+					return o != e && o.there() && o.at.size == k.size && label(o.name()) != label(e.name()) && !s.wasThere(o)
 				})
 			})
 		}
@@ -736,6 +736,12 @@ func (s *storing) restore(e *entry) error {
 		}
 	}
 	return nil
+}
+
+// wasThere reports whether a file was in its place already when what had
+// been watched of it was put aside.
+func (s *storing) wasThere(e *entry) bool {
+	return e.lib == s.folder.ID && slices.ContainsFunc(s.keptFor["at "+e.rel], func(k kept) bool { return k.print == e.print })
 }
 
 // crossOff removes the kept marks that have been given back.
