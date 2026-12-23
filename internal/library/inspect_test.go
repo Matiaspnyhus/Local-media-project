@@ -106,6 +106,144 @@ func TestAFileThatCannotBeOpenedNow(t *testing.T) {
 	}
 }
 
+// If that stays so, because the program may not read the file or the disk has
+// a bad spot there, it is tried less and less often, and after a few minutes
+// the owner is told of it.
+func TestAFileThatCannotBeOpenedAtAll(t *testing.T) {
+	h, ff := clips(t, 3)
+	h.look()
+	tried := 0
+	closed := func(p string) error {
+		if strings.HasSuffix(p, "Film 2 (2002).mp4") {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	faulty(t, closed)
+	next := func() time.Duration {
+		t.Helper()
+		in, err := NextTry(h.d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.Round(time.Minute)
+	}
+	list := func() string {
+		t.Helper()
+		files, err := BadFiles(h.d, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, f := range files {
+			out = append(out, f.Path+": "+f.Why)
+		}
+		return strings.Join(out, "\n")
+	}
+	minutes := []time.Duration{1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 720, 720}
+	for i, want := range minutes {
+		res := h.inspect(ff, "v1")
+		tried++
+		told := tried == openTries
+		if res.PutOff != 1 || res.Failed != 0 || res.GivenUp != b(told) {
+			t.Errorf("try %d: %+v", tried, res)
+		}
+		if got := next(); got != want*time.Minute {
+			t.Errorf("after try %d it is due in %v, want %v", tried, got, want*time.Minute)
+		}
+		if again := h.inspect(ff, "v2"); again != (ProbeResult{}) {
+			t.Errorf("before that time: %+v", again)
+		}
+		wantList, wantPending := "", "0 to do, 0 failed"
+		if i+1 >= openTries {
+			wantList, wantPending = "Film 2 (2002).mp4: "+whyShut, "0 to do, 1 failed"
+		}
+		if list() != wantList || h.pending() != wantPending {
+			t.Errorf("after try %d the owner is told %q (%s)", tried, list(), h.pending())
+		}
+		h.later(want*time.Minute + time.Second)
+	}
+
+	// The owner has them tried again, and now it can be opened.
+	h.inspect(ff, "v1")
+	touch = func(string) error { return nil }
+	if n, err := TryAgain(h.d); n != 1 || err != nil {
+		t.Errorf("trying again: %d %v", n, err)
+	}
+	if res := h.inspect(ff, "v1"); res.Inspected != 1 || list() != "" || h.pending() != "0 to do, 0 failed" || next() != 0 {
+		t.Errorf("when it can be opened: %+v, %q, %s", res, list(), h.pending())
+	}
+	if n := count(t, h.d, `SELECT max(tries) FROM files`); n != 0 {
+		t.Errorf("the tries are still counted: %d", n)
+	}
+}
+
+// What could not be opened a few times and then turns out to be no film has
+// failed once, not five times. And one that was known to be none, and can
+// not even be opened now, waits as long as before.
+func TestAFileThatIsShutAndThenNoFilm(t *testing.T) {
+	h, ff := clips(t, 1)
+	h.film("Films/Broken (2005).mkv", "this is not a film")
+	h.look()
+	shut := func(p string) error {
+		if strings.HasSuffix(p, "Broken (2005).mkv") {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	due := func() time.Duration {
+		t.Helper()
+		files, err := BadFiles(h.d, 10)
+		if err != nil || len(files) != 1 || files[0].Why != whyUnreadable {
+			t.Fatalf("%+v %v", files, err)
+		}
+		return time.Until(time.Unix(files[0].Again, 0)).Round(time.Minute)
+	}
+	faulty(t, shut)
+	for range 3 {
+		h.inspect(ff, "v1")
+		h.later(24 * time.Hour)
+	}
+	touch = func(string) error { return nil }
+	if res := h.inspect(ff, "v1"); res.Failed != 1 || due() != time.Hour {
+		t.Errorf("no film: %+v, due in %v", res, due())
+	}
+	h.later(2 * time.Hour)
+	touch = shut
+	if res := h.inspect(ff, "v1"); res.PutOff != 1 || res.GivenUp != 0 || due() != 6*time.Hour {
+		t.Errorf("not even to be opened now: %+v, due in %v", res, due())
+	}
+	if res := h.inspect(ff, "v2"); res.PutOff != 1 { // a new version tries at once,
+		t.Errorf("by a new version: %+v", res)
+	}
+	if res := h.inspect(ff, "v2"); res != (ProbeResult{}) { // and once
+		t.Errorf("by the same version once more: %+v", res)
+	}
+}
+
+// The program makes a mistake on one film. The others are inspected, and
+// the log can say which film it was and where in the program.
+func TestAMistakeWhileAFileIsInspected(t *testing.T) {
+	h, ff := clips(t, 3)
+	h.look()
+	faulty(t, func(p string) error {
+		if strings.HasSuffix(p, "Film 2 (2002).mp4") {
+			var nothing []int
+			return fmt.Errorf("%d", nothing[len(p)])
+		}
+		return nil
+	})
+	res := h.inspect(ff, "v1")
+	if res.Inspected != 2 || res.Failed != 1 || h.pending() != "0 to do, 1 failed" {
+		t.Errorf("%+v, %s", res, h.pending())
+	}
+	for _, want := range []string{"Film 2 (2002).mp4: ", "index out of range", "inspect_test.go line "} {
+		if !strings.Contains(res.Crashed, want) || strings.Count(res.Crashed, "\n") != 1 {
+			t.Errorf("the log would say %q, want %q in it", res.Crashed, want)
+		}
+	}
+}
+
 // later lets time pass for the files that are to be tried again.
 func (h *house) later(by time.Duration) {
 	h.t.Helper()
@@ -193,6 +331,23 @@ func TestAFileThatNothingCanBeMadeOf(t *testing.T) {
 	}
 }
 
+// nothingStuck waits until all work has ended that was given up on a drive
+// that hung and has answered now. It goes on where it was, and asks touch for
+// more: until it has ended, touch must not be changed.
+func nothingStuck(t *testing.T) {
+	t.Helper()
+	for range 1000 {
+		stuckMu.Lock()
+		n := len(stuck)
+		stuckMu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("the drive answers, and something still waits for it")
+}
+
 // A drive that hangs in the middle of a file.
 func TestADriveThatHangsWhileFilesAreInspected(t *testing.T) {
 	h, ff := clips(t, 6)
@@ -216,9 +371,10 @@ func TestADriveThatHangsWhileFilesAreInspected(t *testing.T) {
 		t.Errorf("it took %v", took)
 	}
 	close(released)
+	nothingStuck(t)
 	inspectPatience = old // on a busy machine a file takes longer than that
+	touch = func(string) error { return nil }
 	for range 200 {
-		touch = func(string) error { return nil }
 		if h.inspect(ff, "v1"); h.pending() == "0 to do, 0 failed" {
 			break
 		}

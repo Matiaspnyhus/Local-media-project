@@ -3,6 +3,8 @@ package library
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -21,12 +23,25 @@ import (
 // only held against the file if the file can be opened at all and ffprobe
 // works. A drive that was unplugged for ten seconds while a new library was
 // being inspected used to leave a hundred good films marked as unreadable.
+//
+// A file that cannot be opened is tried again after a minute, as another
+// program may just be copying it here. But that can also stay so (the program
+// may not read it, the disk has a bad spot there), and then trying every
+// minute would never let the disk rest. So these waits grow as well, and when
+// it has not been opened a few times, the owner is told of it like of the
+// others.
 
 // ProbeResult summarises one round of inspecting files.
 type ProbeResult struct {
 	Inspected int
 	Failed    int // could be opened, and ffprobe could make nothing of them
-	PutOff    int // could not be opened; they are tried again soon
+	PutOff    int // could not be opened; they are tried again
+	// GivenUp is how many of those have just joined the files that the owner
+	// is told cannot be read.
+	GivenUp int
+	// Crashed names the files on which the program itself made a mistake, and
+	// says which: one in each line, for the log. They count as Failed.
+	Crashed string
 	// Broken is why ffprobe itself does not run, if it does not. The round
 	// ended there.
 	Broken error
@@ -40,12 +55,32 @@ const notInspected = `((f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f
 // unreadable says that nothing could be made of it as it is now.
 const unreadable = `(f.probed=2 AND f.missing=0 AND f.probed_size=f.size AND f.probed_mtime=f.mtime)`
 
+// openTries is how often a file is tried that cannot be opened before the
+// owner is told of it. (That is seven minutes, see openAgain.)
+const openTries = 4
+
+// shut says that it could not be opened so many times. (For a file that
+// was not inspected as it is now, tries counts just that. Its first part is
+// again that of the index.)
+const shut = `((f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime) AND f.missing=0 AND f.away=0 AND f.tries>=4)`
+
 // Pending counts the files that are still to be inspected, and those that
-// were and could not be read.
+// could not be read or opened.
 func Pending(q queryer) (pending, failed int, err error) {
 	err = q.QueryRow(`SELECT (SELECT count(*) FROM files f JOIN libraries l ON l.id=f.library_id WHERE `+notInspected+`),
-		(SELECT count(*) FROM files f WHERE `+unreadable+`)`).Scan(&pending, &failed)
+		(SELECT count(*) FROM files f WHERE `+unreadable+`)+(SELECT count(*) FROM files f WHERE `+shut+`)`).Scan(&pending, &failed)
 	return
+}
+
+// NextTry returns in how long the next file is due that could not be opened,
+// and 0 if there is none.
+func NextTry(q queryer) (time.Duration, error) {
+	var at sql.NullInt64
+	err := q.QueryRow(`SELECT min(f.retry_at) FROM files f WHERE (f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime) AND f.missing=0 AND f.away=0 AND f.retry_at>unixepoch()`).Scan(&at)
+	if err != nil || !at.Valid {
+		return 0, err
+	}
+	return max(time.Until(time.Unix(at.Int64, 0)), time.Second), nil
 }
 
 // BadFile is a file that nothing could be made of.
@@ -53,12 +88,18 @@ type BadFile struct {
 	Folder string `json:"folder"` // the library folder
 	Path   string `json:"path"`   // the file, from there
 	Again  int64  `json:"again"`  // when it is tried again (Unix seconds)
+	Why    string `json:"why"`    // what is the matter with it, to be shown as it is
 }
+
+const (
+	whyUnreadable = "Nothing could be made of this file. It may be damaged or incomplete, or not be a video at all."
+	whyShut       = "This file is there, but it cannot be opened. Another program may be using it, this program may not be allowed to read it, or the drive may have a fault."
+)
 
 // BadFiles lists them, at most as many as limit.
 func BadFiles(q queryer, limit int) ([]BadFile, error) {
-	rows, err := q.Query(`SELECT l.name, f.rel_path, f.retry_at FROM files f JOIN libraries l ON l.id=f.library_id
-		WHERE `+unreadable+` ORDER BY l.name COLLATE NOCASE, f.rel_path LIMIT ?`, limit)
+	rows, err := q.Query(`SELECT l.name, f.rel_path, f.retry_at, CASE WHEN `+unreadable+` THEN ? ELSE ? END FROM files f JOIN libraries l ON l.id=f.library_id
+		WHERE `+unreadable+` OR `+shut+` ORDER BY l.name COLLATE NOCASE, f.rel_path LIMIT ?`, whyUnreadable, whyShut, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +107,7 @@ func BadFiles(q queryer, limit int) ([]BadFile, error) {
 	out := []BadFile{}
 	for rows.Next() {
 		var u BadFile
-		if err := rows.Scan(&u.Folder, &u.Path, &u.Again); err != nil {
+		if err := rows.Scan(&u.Folder, &u.Path, &u.Again, &u.Why); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -96,12 +137,13 @@ type job struct {
 	at                 stamp
 	tries              int
 	print              bool // its fingerprint is missing or out of date
+	failed             bool // nothing could be made of it before, as it is now
 }
 
 func (j job) path() string { return filepath.Join(j.root, filepath.FromSlash(j.rel)) }
 
 func jobs(d *sql.DB, where string, args ...any) ([]job, error) {
-	rows, err := d.Query(`SELECT f.id, f.library_id, l.path, f.rel_path, f.size, f.mtime, f.tries, f.print_size<>f.size OR f.print_mtime<>f.mtime
+	rows, err := d.Query(`SELECT f.id, f.library_id, l.path, f.rel_path, f.size, f.mtime, f.tries, f.print_size<>f.size OR f.print_mtime<>f.mtime, `+unreadable+`
 		FROM files f JOIN libraries l ON l.id=f.library_id WHERE `+where, args...)
 	if err != nil {
 		return nil, err
@@ -110,7 +152,7 @@ func jobs(d *sql.DB, where string, args ...any) ([]job, error) {
 	var out []job
 	for rows.Next() {
 		var j job
-		if err := rows.Scan(&j.id, &j.lib, &j.root, &j.rel, &j.at.size, &j.at.mtime, &j.tries, &j.print); err != nil {
+		if err := rows.Scan(&j.id, &j.lib, &j.root, &j.rel, &j.at.size, &j.at.mtime, &j.tries, &j.print, &j.failed); err != nil {
 			return nil, err
 		}
 		out = append(out, j)
@@ -158,22 +200,24 @@ func Inspect(ctx context.Context, d *sql.DB, ffprobe, version string) (ProbeResu
 				return
 			}
 			res, err := patiently(ctx, j.root, inspectPatience, func(ctx context.Context, beat func()) (res done, _ error) {
-				res = done{job: j, err: errCrashed}
-				safely(func() struct{} {
-					if res.err = touch(j.path()); res.err == nil {
-						res.r, res.err = probe.Run(ctx, ffprobe, j.path())
+				res = done{job: j}
+				res.err = caught(func() (err error) {
+					// (Opened here first: otherwise ffprobe would be started
+					// for every file that cannot be.)
+					if err = opens(j.path()); err == nil {
+						res.r, err = probe.Run(ctx, ffprobe, j.path())
 					}
-					return struct{}{}
+					return err
 				})
 				beat()
 				if res.err == nil && !j.print {
 					return res, nil
 				}
 				res.print = printOne(j.path())
-				if res.err == nil || res.err == errCrashed {
+				if res.err == nil || errors.Is(res.err, errCrashed) {
 					return res, nil
 				}
-				if res.away = res.print.err != nil; res.away {
+				if res.away = res.print.err != nil && !errors.Is(res.print.err, errCrashed); res.away {
 					beat()
 					_, err := readFolder(j.root)
 					return res, err
@@ -205,10 +249,15 @@ func Inspect(ctx context.Context, d *sql.DB, ffprobe, version string) (ProbeResu
 		switch {
 		case r.away:
 			res.PutOff++
-			// Another program may have it open, to copy it here for one.
-			_, failure = d.Exec(`UPDATE files SET retry_at=? WHERE id=?`, time.Now().Add(time.Minute).Unix(), r.id)
+			if r.tries+1 == openTries && !r.failed {
+				res.GivenUp++
+			}
+			failure = storeShut(d, r.job, version)
 		case r.err != nil:
 			res.Failed++
+			if errors.Is(r.err, errCrashed) {
+				res.Crashed += r.rel + ": " + r.err.Error() + "\n"
+			}
 			failure = storeFailure(d, r.job, version)
 		default:
 			res.Inspected++
@@ -241,7 +290,39 @@ func tryAgain(tries int) time.Duration {
 	return 30 * 24 * time.Hour
 }
 
+// openAgain is the same for a file that could not be opened so many times:
+// 1, 2, 4 minutes and so on, up to half a day.
+func openAgain(tries int) time.Duration {
+	return min(time.Minute<<min(max(tries, 1)-1, 10), 12*time.Hour)
+}
+
+// opens reports whether a file can be opened now.
+func opens(p string) error {
+	if err := touch(p); err != nil {
+		return err
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// storeShut notes that a file could not be opened. If nothing could be made
+// of it before, that stays so, and it is one more try of those.
+func storeShut(d *sql.DB, j job, version string) error {
+	wait, by := openAgain(j.tries+1), ""
+	if j.failed {
+		wait, by = tryAgain(j.tries+1), version
+	}
+	_, err := d.Exec(`UPDATE files SET tries=?, retry_at=?, tried_by=? WHERE id=?`, j.tries+1, time.Now().Add(wait).Unix(), by, j.id)
+	return err
+}
+
 func storeFailure(d *sql.DB, j job, version string) error {
+	if !j.failed {
+		j.tries = 0 // those that could not even open it say nothing about what is in it
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return err

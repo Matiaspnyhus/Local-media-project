@@ -296,11 +296,17 @@ func (s *Server) inspect(ffprobe string) {
 	if res.Inspected+res.Failed > 0 {
 		s.log.Printf("inspected %d files, %d could not be read", res.Inspected, res.Failed)
 	}
-	if s.inspectorFails(res); res.PutOff > 0 {
-		k := s.keep
-		k.mu.Lock()
-		k.inspectAt = k.now().Add(time.Minute + time.Second)
-		k.mu.Unlock()
+	if res.GivenUp > 0 {
+		s.log.Printf("%d files cannot be opened; they are tried again less and less often", res.GivenUp)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(res.Crashed), "\n") {
+		if line != "" {
+			s.log.Printf("left out: %s", oneLine(line))
+		}
+	}
+	s.inspectorFails(res)
+	if next, err := library.NextTry(s.db); err == nil {
+		s.keep.inspectIn(next)
 	}
 }
 

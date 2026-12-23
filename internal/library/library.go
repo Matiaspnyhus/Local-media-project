@@ -5,6 +5,7 @@ package library
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -57,6 +58,43 @@ func safely[T any](work func() T) (result T) {
 		}
 	}()
 	return work()
+}
+
+// crash is a mistake of the program's own on one file. It says what went wrong
+// and where in the program, for the log: otherwise nobody would ever know.
+type crash struct{ what string }
+
+func (c crash) Error() string        { return errCrashed.Error() + " (" + c.what + ")" }
+func (c crash) Is(target error) bool { return target == errCrashed }
+
+// caught is safely for work that returns an error: that it crashed is one,
+// too.
+func caught(work func() error) (err error) {
+	defer func() {
+		if what := recover(); what != nil {
+			err = crash{fmt.Sprintf("%v, %s", what, crashedAt())}
+		}
+	}()
+	return work()
+}
+
+// crashedAt says where in the program a crash happened that is just being
+// caught.
+func crashedAt() string {
+	var calls [64]uintptr
+	frames := runtime.CallersFrames(calls[:runtime.Callers(2, calls[:])])
+	panicked := false
+	for {
+		f, more := frames.Next()
+		if strings.HasPrefix(f.Function, "runtime.") {
+			panicked = panicked || strings.Contains(f.Function, "panic")
+		} else if panicked {
+			return fmt.Sprintf("in %s, %s line %d", path.Base(f.Function), filepath.Base(f.File), f.Line)
+		}
+		if !more {
+			return "in an unknown place"
+		}
+	}
 }
 
 // isExtra skips trailers, samples and bonus material, which are not items
