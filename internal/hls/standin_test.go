@@ -347,18 +347,31 @@ func standInMute(ms float64) []byte {
 	return append(standInIndex(ms, false), standInData(ms)...)
 }
 
+// standInPart is only the first second of what the chunk that begins at ms
+// should hold, and what ffmpeg ends its output with: it sends that when it
+// has to end there.
+func standInPart(ms float64) []byte {
+	part := append(standInIndexOf(span{ms, ms + 1000}, &span{ms, ms + 32}), standInData(ms)...)
+	return append(part, box("mfra", make([]byte, 20))...)
+}
+
 // standInLate is a fragment with the picture from one moment to another, and
 // 32 milliseconds of sound that begin at a third.
 func standInLate(from, to, sound float64) []byte {
 	return append(standInIndexOf(span{from, to}, &span{sound, sound + 32}), standInData(from)...)
 }
 
-// standInIndex is a fragment's index, and standInData the data it is of.
+// standInIndex is a fragment's index, and standInData the data it is of. The
+// picture in it goes on up to the next cut.
 func standInIndex(ms float64, sound bool) []byte {
-	if !sound {
-		return standInIndexOf(span{ms, ms + 40}, nil)
+	picture := span{from: ms}
+	for second := int64(3); picture.to <= ms+1; second += 3 {
+		picture.to = float64(tickMs(divCeil(second*24000, 1001), 24000, 1001)) // as Lattice does it
 	}
-	return standInIndexOf(span{ms, ms + 40}, &span{ms, ms + 32})
+	if !sound {
+		return standInIndexOf(picture, nil)
+	}
+	return standInIndexOf(picture, &span{ms, ms + 32})
 }
 
 func standInIndexOf(picture span, sound *span) []byte {

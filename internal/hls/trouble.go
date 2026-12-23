@@ -26,6 +26,9 @@ func (t *Trouble) Unwrap() error { return t.Err }
 // chunk: it died, or was ended by something else on the PC.
 var errBrokeOff = errors.New("what the converter sent broke off in the middle of a chunk")
 
+// errUnread means that the converter could not read on in the film.
+var errUnread = errors.New("the film could not be read any further")
+
 // errOddOutput means that what the converter sent is not what it is told to
 // send.
 var errOddOutput = errors.New("the converter's output is not in the expected form")
@@ -38,6 +41,13 @@ type notWritten struct {
 
 func (e *notWritten) Error() string { return e.what + " could not be written: " + e.err.Error() }
 func (e *notWritten) Unwrap() error { return e.err }
+
+// wantsRoom reports whether a run was ended because a chunk could not be put
+// on the disk.
+func (t *Trouble) wantsRoom() bool {
+	var lost *notWritten
+	return errors.As(t.Err, &lost)
+}
 
 // unwritten makes a notWritten of what the system said.
 func unwritten(what string, err error) error { return &notWritten{what, reason(err)} }

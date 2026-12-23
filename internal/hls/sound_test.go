@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -705,6 +706,45 @@ func TestAConverterThatEndsTooSoonDoesNotCostTheSound(t *testing.T) {
 			try(spec, how, 1, "12+ 13+ 17+")
 		}
 		try(spec, "it sends nothing", 99, "12- 13- 17-")
+	}
+}
+
+// The disk fails for a moment just as the viewer jumps, and ffmpeg ends as
+// after a job done, having sent nothing or the picture alone. It also says
+// that it could not read on: that has nothing to do with the sound, and the
+// film goes on with it. If the disk fails again, the viewer is told so, and
+// is not given the picture without the sound.
+func TestADiskThatFailsAtAJumpCostsNoSound(t *testing.T) {
+	film := standInFilm(t, 20)
+	for _, spec := range []Spec{untouched(film), film} {
+		for how, atTheEnd := range dryEnds {
+			var tried takes
+			var bad atomic.Bool
+			m, _ := stage(t, func(a *actor) {
+				n := a.from(spec)
+				if n >= 12 && (tried.next("") == 1 || bad.Load()) {
+					a.say(unreadable)
+					atTheEnd(a, spec)
+				} else if a.mute() {
+					a.sounds(int(spec.Grid.Cuts[n]) + 17)
+					a.send(standInMuteHeader())
+					return
+				} else {
+					a.send(chunksFrom(spec, n)...)
+				}
+				a.quit(0)
+			})
+			m.Ahead, m.ConvertAhead = 1, 3 // the converter stays by the viewer, so that a jump is one
+			token := m.Open(spec)
+			if got := inOrder(t, m, token, spec, 0, 12, 13, 17); got != "0+ 12+ 13+ 17+" {
+				t.Errorf("the disk fails for a moment at a jump, and %s: %s", how, got)
+			}
+			bad.Store(true)
+			var told *Trouble
+			if b, err := m.Segment(patient(t), token, 14); !errors.As(err, &told) && !bytes.Equal(b, standInFragment(float64(spec.Grid.Cuts[14]))) {
+				t.Errorf("the disk fails for good, and %s: %d bytes, %v", how, len(b), err)
+			}
+		}
 	}
 }
 

@@ -479,6 +479,25 @@ func everyConvertedChunk(t *testing.T, ffmpeg, ffprobe string, spec Spec, facts 
 	if starts != 1 {
 		t.Errorf("%s: watching straight through started ffmpeg %d times", how, starts)
 	}
+	// Each chunk but the last goes on up to the next cut exactly. That is what
+	// says that it is whole, before anything comes after it.
+	children(header, func(typ string, moov []byte) {
+		if typ != "moov" {
+			return
+		}
+		video := findVideo(moov)
+		for k, b := range through[:len(through)-1] {
+			children(b, func(typ string, moof []byte) {
+				if typ != "moof" {
+					return
+				}
+				from, _, _ := fragmentStart(moof, video)
+				if to := from - float64(g.shift()) + fragmentLength(moof, video); math.Abs(to-float64(g.Cuts[k+1])) > latticeSlackMs {
+					t.Errorf("%s: the picture in chunk %d goes on up to %.1f ms, want %d", how, k, to, g.Cuts[k+1])
+				}
+			})
+		}
+	})
 
 	// The film as a whole. It decodes; it has a frame on every tick from
 	// the first frame to the last, however many the file itself holds; and
