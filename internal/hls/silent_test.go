@@ -84,13 +84,20 @@ func asking(t *testing.T, m *Manager, token string, n int) (got <-chan answer, g
 	return done, giveUp
 }
 
-// waiting fails the test if a request has been answered already.
-func waiting(t *testing.T, got <-chan answer, when string) {
+// waiting fails the test if a request has been answered already, or if the
+// converter it waits for is about to be ended or has been: nothing was to
+// happen yet. starts is how often one has been started so far.
+func waiting(t *testing.T, m *Manager, token string, starts int, got <-chan answer, when string) {
 	t.Helper()
 	select {
 	case a := <-got:
 		t.Fatalf("%s: answered already (%d bytes, %v)", when, len(a.b), a.err)
 	default:
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.sessions[token]; s.starts != starts || s.run == nil || !s.run.going() {
+		t.Fatalf("%s: the converter was ended (%d starts, want %d)", when, s.starts, starts)
 	}
 }
 
@@ -122,16 +129,13 @@ func TestAConverterThatFallsSilentIsStartedOnceMore(t *testing.T) {
 		}
 		got, giveUp := asking(t, m, token, 2)
 		pass(t, m, clock, 10*time.Second)
-		waiting(t, got, "after ten seconds")
+		waiting(t, m, token, 1, got, "after ten seconds")
 		giveUp()
 		<-got
 		looked(t, m)
 		got, _ = asking(t, m, token, 2)
 		pass(t, m, clock, 19*time.Second)
-		waiting(t, got, "after 29 seconds of silence")
-		if n := startsOf(m, token); n != 1 {
-			t.Errorf("after 29 seconds of silence the converter was started %d times, want once", n)
-		}
+		waiting(t, m, token, 1, got, "after 29 seconds of silence")
 		pass(t, m, clock, 2*time.Second)
 		if a := <-got; a.err != nil {
 			t.Errorf("the chunk the converter was silent about: %v", a.err)
@@ -191,9 +195,8 @@ func TestAViewerIsToldWhenNothingCame(t *testing.T) {
 	silent(2)
 	pass(t, m, clock, 14*time.Second)
 	for _, got := range []<-chan answer{header, chunk, next} {
-		waiting(t, got, "after 44 seconds, 14 of them for the second converter")
+		waiting(t, m, token, 2, got, "after 44 seconds, 14 of them for the second converter")
 	}
-	tried(2, "after 44 seconds")
 	pass(t, m, clock, 2*time.Second)
 	isTold(<-header, "who waited for the header")
 	isTold(<-chunk, "who waited for a chunk")
@@ -255,7 +258,7 @@ func TestWhatIsNotTakenForSilence(t *testing.T) {
 	}
 	comes := func(t *testing.T, m *Manager, a *actor, token string, got <-chan answer) {
 		t.Helper()
-		waiting(t, got, "before it was sent")
+		waiting(t, m, token, 1, got, "before it was sent")
 		a.send(standInFragment(3003))
 		if a := <-got; a.err != nil {
 			t.Errorf("when it comes at last: %v", a.err)
@@ -298,10 +301,7 @@ func TestWhatIsNotTakenForSilence(t *testing.T) {
 			}
 			pass(t, m, clock, 14*time.Second)
 		}
-		waiting(t, got, "after 56 seconds of work")
-		if n := startsOf(m, token); n != 1 {
-			t.Errorf("after 56 seconds of work the converter was started %d times, want once", n)
-		}
+		waiting(t, m, token, 1, got, "after 56 seconds of work")
 		// A minute's work with nothing to show for it is enough, though.
 		seen()
 		clock.goOn(4 * time.Second)
@@ -334,7 +334,7 @@ func TestWhatIsNotTakenForSilence(t *testing.T) {
 		}
 		got, _ := asking(t, m, token, 3)
 		pass(t, m, clock, 25*time.Second)
-		waiting(t, got, "25 seconds after it was let go on")
+		waiting(t, m, token, 1, got, "25 seconds after it was let go on")
 		a.send(standInFragment(9009))
 		if a := <-got; a.err != nil {
 			t.Error(a.err)

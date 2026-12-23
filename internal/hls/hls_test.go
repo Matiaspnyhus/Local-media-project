@@ -118,6 +118,17 @@ func source(t *testing.T, ffmpeg, name string) string {
 	case "hush":
 		recipes = [][]string{{"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=60", "-f", "lavfi", "-i", "sine=frequency=440:duration=50",
 			"-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-b:a", "96k", p}}
+	case "pause", "last-bit":
+		// The sound is missing from 10 seconds on, for 22 seconds or up to the
+		// last moment.
+		until := map[string]string{"pause": "32", "last-bit": "47.9"}[name]
+		recipes = [][]string{append(picture("48"), "-af", `aselect=not(between(t\,10\,`+until+`))`,
+			"-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-b:a", "96k", p)}
+	case "straggler":
+		// That last moment is given the time right after the 10 seconds, but
+		// stays where it is in the file.
+		recipes = [][]string{{"-i", source(t, ffmpeg, "last-bit"), "-c", "copy", "-bsf:a", `setts=ts=if(gt(PTS*TB\,20)\,PTS-37.9/TB\,PTS)`,
+			"-max_interleave_delta", "1", p}}
 	case "long":
 		recipes = [][]string{append(picture("120"),
 			"-c:v", "libx264", "-preset", "ultrafast", "-g", "24", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-b:a", "96k", p)}
@@ -729,8 +740,26 @@ func TestAFragmentIsFiledByWhenItsKeyFrameIsShown(t *testing.T) {
 	if !ok || ms != 4500 {
 		t.Errorf("a plain fragment: %.1f ms (%v), want 4500", ms, ok)
 	}
+	// How long a fragment is: the sum of what it says for each frame, or so
+	// many times what it says for all of them.
+	if ms := fragmentLength(moof, v); math.Abs(ms-83.25) > 0.01 {
+		t.Errorf("the fragment's two frames last %.2f ms together, want 83.25", ms)
+	}
+	even := bytes.Join([][]byte{
+		box("traf", box("tfhd", u32(0x02000b, 1, 0, 0, 1, 640, 5000)), box("trun", u32(0x000005, 3, 0, 0)), box("trun", u32(0, 2))),
+		box("traf", box("tfhd", u32(0x020008, 2, 1024)), box("trun", u32(0x000201, 90, 0, 300))),
+	}, nil)
+	if ms := fragmentLength(even, v); ms != 200 {
+		t.Errorf("a fragment of five frames of 40 ms is taken to last %.2f ms", ms)
+	}
+	if ms := fragmentLength(even, track{}); ms != 0 {
+		t.Errorf("a track that is not there lasts %.2f ms", ms)
+	}
 	// Cut-off or senseless boxes are read as "no information", never a crash.
 	for _, junk := range [][]byte{nil, {0}, u32(0x000800), u32(0x000800, 1), u32(0x000f05, 1, 0, 0)} {
+		if ms := fragmentLength(box("traf", box("tfhd", u32(0x000008, 1)), box("trun", junk)), v); ms != 0 {
+			t.Errorf("junk %x was read as %.2f ms", junk, ms)
+		}
 		if d := firstShownAfter(junk); d != 0 {
 			t.Errorf("junk %x was read as %d", junk, d)
 		}
