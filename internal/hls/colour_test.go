@@ -20,6 +20,7 @@ func TestWhatAFilmsColoursAreTakenToBe(t *testing.T) {
 		{"and with a line less", PictureFacts{Height: 719}, Colour{Matrix: "smpte170m", Primaries: "smpte170m"}},
 		{"an upright one goes by the lines it is stored with", PictureFacts{Width: 720, Height: 1280, Rotation: 0}, Colour{}},
 		{"a wide one cut down to 1280 by 534 counts as a small one, as it does in browsers", PictureFacts{Width: 1280, Height: 534}, Colour{Matrix: "smpte170m", Primaries: "smpte170m"}},
+		{"but not one stored with its bars, which are only not to be seen", PictureFacts{Width: 1280, Height: 534, CutLines: 186}, Colour{}},
 		{"a small one that says it is BT.709", PictureFacts{Height: 360, Matrix: "bt709"}, Colour{}},
 		{"a small one that says so of its primaries alone", PictureFacts{Height: 360, Primaries: "bt709"}, Colour{Matrix: "smpte170m"}},
 		{"a European DVD", PictureFacts{Height: 576, Range: "tv", Matrix: "bt470bg", Primaries: "bt470bg", Transfer: "bt470bg"}, Colour{Matrix: "bt470bg", Primaries: "bt470bg"}},

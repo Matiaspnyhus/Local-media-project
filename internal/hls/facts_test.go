@@ -217,7 +217,7 @@ func TestPictureFactsFromTheFirstFrame(t *testing.T) {
 // must go up with every change to what is found: this list is what goes with
 // the number below it, and a change to one is a change to both.
 func TestTheFactsGoUpInNumberWhenTheyChange(t *testing.T) {
-	const version, found = 1, "start last containerStart end codec pixels rateNum rateDen width height sarNum sarDen rotation fieldOrder range matrix primaries transfer dovi doviBase format keyGap soundLasts"
+	const version, found = 1, "start last containerStart end codec pixels rateNum rateDen width height sarNum sarDen rotation cutLines fieldOrder range matrix primaries transfer dovi doviBase format keyGap soundLasts"
 	var names []string
 	for of, n := reflect.TypeOf(PictureFacts{}), 0; n < of.NumField(); n++ {
 		name, _, _ := strings.Cut(of.Field(n).Tag.Get("json"), ",")
@@ -257,8 +257,8 @@ func TestPictureFactsFromOddAnswers(t *testing.T) {
 		`"crop_top":240,"crop_bottom":240`: {640, 480}, `"crop_left":4294967295`: {640, 480}, `"crop_top":-20,"crop_left":null,"crop_right":"wide"`: {640, 480},
 	} {
 		f, _, err := parsePicture([]byte(stream(`"start_time":"0","side_data_list":[{"rotation":90},{` + note + `}]`)))
-		if err != nil || f.Width != want[0] || f.Height != want[1] || f.Rotation != 90 {
-			t.Errorf("a picture with the note %s was read as %d by %d, turned by %d (%v), want %v", note, f.Width, f.Height, f.Rotation, err, want)
+		if err != nil || f.Width != want[0] || f.Height != want[1] || f.CutLines != 480-want[1] || f.Rotation != 90 {
+			t.Errorf("a picture with the note %s was read as %d by %d, with %d lines cut off, turned by %d (%v), want %v", note, f.Width, f.Height, f.CutLines, f.Rotation, err, want)
 		}
 	}
 	// No start given for the picture: the first frame stored says it.
