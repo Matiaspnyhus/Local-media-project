@@ -230,21 +230,21 @@ func TestSpeedOver(t *testing.T) {
 	var all []arrival
 	for n := range int64(1000) {
 		at := 500 + math.Ceil(float64(n)*rateDen/rateNum*1000/6/10)*10
-		all = append(all, arrival{n, at})
+		all = append(all, arrival{frame: n, atMs: at})
 	}
 	v := speedOver(all, 1500, 5500)
 	if v == nil || math.Abs(*v-6) > 0.05 {
 		t.Errorf("%v", v)
 	}
 	// The beginning of a run is slower and is not to be counted.
-	slow := []arrival{{0, 0}, {1, 900}}
+	slow := []arrival{{frame: 0}, {frame: 1, atMs: 900}}
 	for n, a := range all {
-		slow = append(slow, arrival{int64(n) + 2, a.atMs + 900})
+		slow = append(slow, arrival{frame: int64(n) + 2, atMs: a.atMs + 900})
 	}
 	if v := speedOver(slow, 2400, 6400); v == nil || math.Abs(*v-6) > 0.05 {
 		t.Errorf("%v with a slow beginning", v)
 	}
-	for name, few := range map[string][]arrival{"nothing": nil, "one line": all[300:301], "one batch": {{1, 2000}, {2, 2000}, {3, 2000}}, "too early": all[:50]} {
+	for name, few := range map[string][]arrival{"nothing": nil, "one line": all[300:301], "one batch": {{1, 2000, true}, {2, 2000, false}, {3, 2000, false}}, "too early": all[:50]} {
 		if v := speedOver(few, 1500, 5500); v != nil {
 			t.Errorf("%s: %v", name, *v)
 		}

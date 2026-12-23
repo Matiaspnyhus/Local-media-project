@@ -233,7 +233,7 @@ func TestTwin(t *testing.T) {
 				}
 				continue
 			}
-			g.checks(path, film, true, func(w string) { t.Errorf("against %s with %s stands: %s", path, film, w) })
+			g.checks(path, film, func(w string) { t.Errorf("against %s with %s stands: %s", path, film, w) })
 		}
 	}
 	for _, c := range r.Comparisons {
@@ -416,7 +416,7 @@ func TestTheRealConverter(t *testing.T) {
 			t.Log("HDR is not tried: this converter cannot make it normal the way the program does")
 			continue
 		}
-		g.checks(software, film, true, func(w string) { t.Errorf("against the processor with %s stands: %s", film, w) })
+		g.checks(software, film, func(w string) { t.Errorf("against the processor with %s stands: %s", film, w) })
 		if v := g.slowest(software, film); v == nil {
 			t.Errorf("the processor's speed with %s was not measured", film)
 		} else {

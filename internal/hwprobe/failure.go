@@ -29,6 +29,7 @@ const (
 	noDriver     = "no-driver"
 	noDevice     = "no-card"
 	didNotOpen   = "did-not-open"
+	diskFull     = "disk-full"
 	unknownClass = "unknown"
 )
 
@@ -61,6 +62,8 @@ var failures = []failure{
 		"Failed to find d3d11va adapter by vendor id"}},
 	{didNotOpen, []string{"Error creating a MFX session", "Error initializing a MFX session", "Error initializing an MFX session",
 		"Failed to create Direct3D device", "Failed to load D3D11 library", "CreateDXGIFactory returned error", "Device creation failed"}},
+	// Only the runs that make the test films write to the disk themselves.
+	{diskFull, []string{"No space left on device"}},
 }
 
 // classOf gives a run its class, from how it ended and what it said. A run that

@@ -106,6 +106,8 @@ type way struct {
 	fast     bool   // the lighter setting
 	inMemory bool   // nvidia-full with the picture brought down to memory at the end
 	bits     string // other words for how many bits the picture may take
+	// fullSpeed is not said to ffmpeg but to Windows (see proc).
+	fullSpeed bool
 }
 
 // farApart is a distance between key frames longer than any film: with it the
@@ -134,13 +136,23 @@ func encoder(path string, maxK int, w way) string {
 		}
 		return fmt.Sprintf("-c:v h264_nvenc -preset %s -tune hq -profile:v high -rc vbr %s -bf 0 -g %d -forced-idr 1 -rc-lookahead 0 -no-scenecut 1 -fps_mode vfr", preset, bits, keys)
 	case intel:
-		bits := fmt.Sprintf("-b:v %dk -maxrate %dk -bufsize %dk", maxK*3/5, maxK, 2*maxK)
-		if w.bits != "" {
-			bits += " " + w.bits
+		bits := w.bits
+		if bits == "" {
+			bits = target(maxK)
 		}
 		return fmt.Sprintf("-c:v h264_qsv -preset veryfast -profile:v high %s -bf 0 -g %d -forced_idr 1 -idr_interval 0 -adaptive_i 0 -adaptive_b 0 -look_ahead 0 -fps_mode vfr", bits, twoChunks)
 	}
-	return fmt.Sprintf("-c:v libx264 -preset veryfast -crf 22 -maxrate %dk -bufsize %dk -profile:v high -bf 0 -sc_threshold 0 -g %d -forced-idr 1 -fps_mode vfr", maxK, 2*maxK, twoChunks)
+	bits := w.bits
+	if bits == "" {
+		bits = fmt.Sprintf("-crf 22 -maxrate %dk -bufsize %dk", maxK, 2*maxK)
+	}
+	return fmt.Sprintf("-c:v libx264 -preset veryfast %s -profile:v high -bf 0 -sc_threshold 0 -g %d -forced-idr 1 -fps_mode vfr", bits, twoChunks)
+}
+
+// target has an encoder aim at a number of bits: three fifths of the most it may
+// take.
+func target(maxK int) string {
+	return fmt.Sprintf("-b:v %dk -maxrate %dk -bufsize %dk", maxK*3/5, maxK, 2*maxK)
 }
 
 // clock writes a time the way it is given to ffmpeg: seconds with three
@@ -311,8 +323,12 @@ func jumpWords(path string, f *film, w way) []string {
 func speedWords(path string, f *film, w way) []string {
 	return command(head(false), global(path), input(path), asTheyAre, "-stream_loop -1 -i", f.file,
 		"-filter_complex", "[0:v:0]"+picture(path, f, wholeFilm, w)+"[v]", "-map", "[v]",
-		encoder(path, f.maxK, w), "-force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1")
+		encoder(path, f.maxK, w), fmt.Sprintf("-force_key_frames expr:gte(t,n_forced*%d) -an -t 1800 -f framecrc pipe:1", keyEvery))
 }
+
+// keyEvery is how many seconds lie between the key frames of a speed run, which
+// is what a play has.
+const keyEvery = 3
 
 // The opening run: two seconds of a drawn picture through the encoder, with one
 // key frame asked for in the middle. It is the first thing any card is given.
@@ -367,12 +383,29 @@ func packetWords(file string) []string {
 	return command("-v error -select_streams v:0 -show_entries packet=pts_time,dts_time,size,flags -of csv=p=0", file)
 }
 
+// marksWords has ffprobe say what a converted film says of itself: the file, and
+// the picture data of its first frame.
+func marksWords(file string) []string {
+	const look = "pix_fmt,width,height,sample_aspect_ratio,color_range,color_space,color_transfer,color_primaries"
+	return command("-v error -select_streams v:0 -read_intervals %+#1 -show_entries stream=profile,level,has_b_frames,"+look+":frame="+look+" -of json", file)
+}
+
 // The comparisons. Each gives a line for every frame that says how far two
 // pictures are apart.
 
 // samePictureWords compares a converted film with the processor's.
 func samePictureWords(file, with string) []string {
 	return command(head(false), "-copyts -i", file, "-i", with, "-lavfi", "[0:v:0][1:v:0]psnr=stats_file=-", "-an -f null -")
+}
+
+// stillWords makes one small picture of a moment in two converted films, the
+// first on the left. at is on their own clock. What they say of their colours is
+// overruled: this is to show what was stored.
+func stillWords(file, with string, at int64) []string {
+	one := "trim=start=" + clock(at-20) + ":end=" + clock(at+20) + "," + inBT709 + ",scale=480:270:flags=area"
+	return command("-hide_banner -nostdin -loglevel error -copyts -i", file, "-i", with,
+		"-lavfi", "[0:v:0]"+one+"[a];[1:v:0]"+one+"[b];[a][b]hstack,scale=out_color_matrix=bt601:out_range=full,format=yuvj420p",
+		"-frames:v 1 -an -c:v mjpeg -q:v 5 -f image2pipe pipe:1")
 }
 
 // joinWords compares two seconds of both: the last one before the cut that the

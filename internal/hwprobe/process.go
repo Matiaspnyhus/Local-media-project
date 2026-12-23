@@ -20,19 +20,24 @@ const (
 	tooMuch      = "too much"    // it wrote far more than any run should
 	wasCancelled = "cancelled"   // the test was stopped
 	wasStuck     = "stuck"       // it was killed and did not end
-	notStarted   = "not started" // the system would not start it
+	notStarted   = "not started" // the system would not start it, or not in time
 	wentDown     = "went down"   // the program or the PC ended in the middle of it: only Recover writes this
 )
 
 const (
+	// startLimit is how long the system may take over starting a program. That is
+	// a matter of milliseconds, except when a virus scanner looks at the program
+	// first: then it can be most of a minute.
+	startLimit = 90 * time.Second
 	// stopLimit is how long a killed process gets to be gone. A driver that
 	// hangs can hold on to one for good, and then it is let go.
 	stopLimit = 5 * time.Second
 	// drainLimit is how long is waited for the rest of the words of a process
 	// that is gone.
 	drainLimit = 2 * time.Second
-	// maxOutput is more than any run here writes: the largest is about 15 MB.
-	maxOutput = 64 << 20
+	// maxOutput is more than any run here writes: the largest, a film without a
+	// ceiling, is some 40 MB.
+	maxOutput = 128 << 20
 	// keepBytes is how much of the beginning and of the end of what a process
 	// says is kept in memory.
 	keepBytes = 128 << 10
@@ -48,6 +53,9 @@ type proc struct {
 	// quiet is for work that is not measured. It may run below the normal
 	// priority, so that the PC stays pleasant to use meanwhile.
 	quiet bool
+	// fullSpeed asks Windows not to hold the program back to save power, which it
+	// may do with one that has no window.
+	fullSpeed bool
 	// out is handed what the process writes, piece by piece as it comes, with
 	// the time since the start. When it says true, that was enough: the process
 	// is ended, and it ended well. It is never called after process returned.
@@ -57,17 +65,24 @@ type proc struct {
 // outcome is what became of it.
 type outcome struct {
 	how   string
-	exit  *int // nil when it was not the process itself that chose to end
+	exit  *int          // nil when it was not the process itself that chose to end
+	start time.Duration // how long the system took over starting it
 	took  time.Duration
 	first time.Duration // when its first output came; below zero if none did
 	bytes int64
 	said  *keeper
+	// late says that it was not started because the system took longer over it
+	// than startLimit.
+	late bool
+	// heldBack says that Windows would not do what fullSpeed asks for.
+	heldBack bool
 }
 
-// process runs one program and always comes back: at the latest its time limit,
-// stopLimit and drainLimit after it was called, whatever the program does. That
-// is the one promise the whole test rests on, so nothing here waits for
-// anything without an end to the waiting.
+// process runs one program and always comes back: at the latest startLimit, its
+// time limit, stopLimit and drainLimit after it was called, whatever the program
+// or the system do, and much sooner when the test is stopped. That is the one
+// promise the whole test rests on, so nothing here waits for anything without an
+// end to the waiting.
 //
 // It does not use exec.CommandContext, whose Wait has no end when the process
 // has none. And it reads the process's output itself, from pipes of its own:
@@ -101,12 +116,44 @@ func (b *bench) process(ctx context.Context, dir string, p proc) (e outcome) {
 	cmd.Dir, cmd.Env = dir, environment()
 	cmd.Stdout, cmd.Stderr = outW, errW
 	hideWindow(cmd, p.quiet)
-	err = cmd.Start()
-	outW.Close()
-	errW.Close()
+
+	// Even the starting has a limit, and hears when the test is stopped. One that
+	// is given up may still succeed later. What it started is ended at once then.
+	started, left := make(chan error), make(chan struct{})
+	go func() {
+		err := b.start(cmd)
+		outW.Close()
+		errW.Close()
+		select {
+		case started <- err:
+		case <-left:
+			if err == nil {
+				b.kill(cmd.Process)
+				cmd.Wait()
+			}
+		}
+	}()
+	patience := time.NewTimer(b.startLimit)
+	defer patience.Stop()
+	select {
+	case err = <-started:
+	case <-patience.C:
+		close(left)
+		e.late = true
+		e.said.add([]byte("it was not started within " + b.startLimit.String()))
+		return e
+	case <-ctx.Done():
+		close(left)
+		e.how = wasCancelled
+		return e
+	}
+	e.start = time.Since(began)
 	if err != nil {
 		e.said.add([]byte(err.Error()))
 		return e
+	}
+	if p.fullSpeed {
+		e.heldBack = b.fullSpeed(cmd.Process) != nil
 	}
 
 	// Three helpers, each of which ends by itself once the process is gone, or
@@ -165,11 +212,13 @@ func (b *bench) process(ctx context.Context, dir string, p proc) (e outcome) {
 		}
 		return ""
 	}
-	// rest waits for the last words: until both pipes are at their end, or
-	// nothing has come for a while. (Something else can have hold of a pipe.)
+	// rest waits for the last words, until both pipes are at their end. That is a
+	// matter of moments when the process is gone, unless something else has hold
+	// of a pipe. So it does not wait longer than drainLimit, also when more words
+	// keep coming: they are those of the other one.
 	rest := func(reading bool) {
-		quiet := time.NewTimer(drainLimit)
-		defer quiet.Stop()
+		enough := time.NewTimer(drainLimit)
+		defer enough.Stop()
 		from, last := pieces, heard
 		if !reading {
 			from = nil
@@ -180,10 +229,9 @@ func (b *bench) process(ctx context.Context, dir string, p proc) (e outcome) {
 				if !ok || take(c) != "" {
 					from = nil
 				}
-				quiet.Reset(drainLimit)
 			case <-last:
 				last = nil
-			case <-quiet.C:
+			case <-enough.C:
 				return
 			}
 		}
@@ -294,8 +342,13 @@ func (k *keeper) lines() [][]byte {
 
 // watcher notices when the PC slept, or stood still for so long that the times
 // measured meanwhile mean nothing. It looks at the clock on the wall every
-// second. Whether Go's own timers go on while a PC sleeps could not be found
-// out, so nothing here relies on it either way.
+// second.
+//
+// (Go's own clock goes on while a Windows PC sleeps: it reads the time that
+// Windows calls the interrupt time, which counts the sleep as well. So a run that
+// had begun is over its limit when the PC wakes up. This was read in the source of
+// Go 1.26 and not seen. On Linux that clock stands still meanwhile. Nothing here
+// relies on it either way.)
 type watcher struct {
 	now  func() time.Time
 	mu   sync.Mutex

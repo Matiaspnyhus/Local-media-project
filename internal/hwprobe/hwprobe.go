@@ -53,8 +53,8 @@ import (
 // Options is what a test needs to be told.
 type Options struct {
 	FFmpeg, FFprobe string // the two programs, as the server found them
-	// WorkDir is for the test films: about 200 MB while the test runs. It is made
-	// if it is missing. Dir is for the reports, in the data folder.
+	// WorkDir is for the test films (see roomForFilms). It is made if it is
+	// missing. Dir is for the reports, in the data folder.
 	WorkDir string
 	Dir     string
 	App     string // the program's version, for the report
@@ -76,12 +76,24 @@ type Progress struct {
 	Step, Steps int
 }
 
-const usualBudget = 12 * time.Minute
+const (
+	usualBudget = 12 * time.Minute
+	// roomForFilms has to be free on the disk before a test begins. ROOMTEXT
+	roomForFilms = 500 << 20
+	// roomForReports is the same for the disk with the reports: four of them, and
+	// a fifth while it is being written.
+	roomForReports = 5 * maxReport
+)
 
 var (
-	// ErrNoConverter means that ffmpeg or ffprobe is missing, or does not even
-	// say its version. There is no report then.
+	// ErrNoConverter means that ffmpeg or ffprobe is missing, or that it ends
+	// without saying its version. There is no report then.
 	ErrNoConverter = errors.New("the converter does not start")
+	// ErrSilent means that one of them is there, but did not answer in time. A
+	// virus scanner that looks at it for the first time may be all that is wrong.
+	ErrSilent = errors.New("the converter does not answer")
+	// ErrNoRoom means that too little is free on a disk.
+	ErrNoRoom = errors.New("there is not enough room on the disk")
 	// ErrRunning means that a test is going on already: there is one card.
 	ErrRunning = errors.New("the test is already running")
 )
@@ -100,11 +112,14 @@ var running atomic.Bool
 
 // Run makes the whole test and returns its report, also when it was cut short.
 // It returns an error, and no report, only when there is nothing to report: the
-// converter does not start, a test is running already, a folder cannot be made,
-// or the first report cannot be written.
+// converter does not start or does not answer, a test is running already, a
+// folder cannot be made, there is too little room on the disk, or the first
+// report cannot be written.
 //
 // When ctx is cancelled the process that runs is killed, and Run comes back
-// within seconds. Nobody who wants to play a film has to wait for that.
+// within seconds. Nobody who wants to play a film has to wait for that. But a
+// program that is about to end has to: a test that ends together with the
+// program looks as if it had taken the program down (see Recover).
 func Run(ctx context.Context, o Options) (*Report, error) { return runTest(ctx, o, usual()) }
 
 func runTest(ctx context.Context, o Options, b *bench) (*Report, error) {
@@ -157,7 +172,16 @@ func runTest(ctx context.Context, o Options, b *bench) (*Report, error) {
 	t.r.PrivateWordsNotSearchable = t.clean.unsearchable
 	t.r.App = t.clean.name(o.App)
 
-	// Nothing is touched before it is certain that there is a converter.
+	// Nothing is touched before it is certain that there is room, and a converter.
+	for _, need := range []struct {
+		dir  string
+		room int64
+	}{{o.WorkDir, roomForFilms}, {o.Dir, roomForReports}} {
+		// (Where the system does not say how much is free, the test finds out.)
+		if free, err := b.freeRoom(need.dir); err == nil && free < need.room {
+			return nil, fmt.Errorf("%w: %d MB are free of the %d MB that are needed", ErrNoRoom, free>>20, need.room>>20)
+		}
+	}
 	var err error
 	if t.r.Converter.FFmpeg, err = t.version(o.FFmpeg); err != nil {
 		return nil, err
@@ -176,6 +200,9 @@ func runTest(ctx context.Context, o Options, b *bench) (*Report, error) {
 		t.r.SinceLastTestSec = max(0, int64(t.r.Started.Sub(ended).Seconds()))
 	}
 	if err := begin(o.Dir, t.r); err != nil {
+		if noRoom(err) {
+			err = errors.Join(ErrNoRoom, err)
+		}
 		return nil, fmt.Errorf("the report of the test of the graphics card: %w", err)
 	}
 
@@ -295,6 +322,8 @@ func (t *test) openCard(vendor string) {
 		c.why = notWritten
 	case e.Ended == wasCancelled:
 		c.why = stopped
+	case e.Ended == notStarted:
+		c.why = noStart
 	case e.Ended == wasStuck:
 		c.why = cardStuck
 	case e.Ended != endedOK:
@@ -324,6 +353,8 @@ func (t *test) finish() {
 	switch {
 	case t.unwritten:
 		t.r.State = stateUnwritten
+	case t.lost:
+		t.r.State = stateNoStart
 	case t.cut || skipped(stopped):
 		t.r.State = stateCancelled
 		switch cause := context.Cause(t.ctx); {
@@ -345,8 +376,10 @@ func (t *test) finish() {
 	}
 	t.drop(left...)
 	if t.save() != nil {
-		t.r.State = stateUnwritten // nobody will read it but the caller
+		t.r.State = stateUnwritten
 	}
+	// Whatever could not be saved, the disk now says that the test is over.
+	remove(t.o.Dir, []string{runningName})
 }
 
 // The converter about itself.
@@ -354,14 +387,23 @@ func (t *test) finish() {
 var plainName = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // version asks a program for its version. This is also how it is found out
-// whether there is a program at all.
+// whether there is a program at all. It may take long over the answer the first
+// time, while a virus scanner looks at it, and that is not the same as not being
+// there.
 func (t *test) version(exe string) (string, error) {
-	out, e := t.ask(exe, askVersion, t.b.limits.ask)
+	var out []byte
+	all, _ := t.start(proc{exe: exe, args: askVersion, whole: t.b.limits.version, out: func(_ time.Duration, b []byte) bool {
+		out = append(out, b...)
+		return false
+	}})
+	e := all[0]
 	first, _, _ := strings.Cut(string(out), "\n")
 	f := strings.Fields(first) // "ffmpeg version 8.1.3-Jellyfin Copyright (c) 2000-2026 ..."
 	switch {
 	case e.how == wasCancelled:
 		return "", nil // the report will say that nothing was done
+	case e.how == timeLimit, e.how == wasStuck, e.late:
+		return "", fmt.Errorf("%w: asked for its version it ended with %q", ErrSilent, e.how)
 	case e.how != endedOK, len(f) < 3, f[1] != "version":
 		return "", fmt.Errorf("%w: asked for its version it ended with %q", ErrNoConverter, e.how)
 	}

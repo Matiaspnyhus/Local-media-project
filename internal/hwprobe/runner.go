@@ -1,11 +1,13 @@
 package hwprobe
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,6 +24,7 @@ type bench struct {
 	films  func() map[string]*film
 	order  func(map[string]*film) []step // everything that is done after the first look
 	system string                        // as Go calls it; Intel's path is for "windows" only
+	start  func(*exec.Cmd) error
 	kill   func(*os.Process) error
 	now    func() time.Time
 	used   func(t *test) time.Duration // how much of the time for the whole test is gone
@@ -29,32 +32,40 @@ type bench struct {
 	power  func() *Power
 	names  func() []string
 	smi    func() string // where nvidia-smi is; "" for nowhere
+	// fullSpeed asks the system not to hold a process back, and freeRoom how much
+	// is free on the disk a folder is on.
+	fullSpeed func(*os.Process) error
+	freeRoom  func(dir string) (int64, error)
 
 	limits
-	stopLimit time.Duration
+	startLimit, stopLimit time.Duration
 
 	// A speed run is measured for window, or for longWindow, beginning settle
 	// after its first frame. ends is how long the beginning and the end of a long
 	// one are.
 	settle, window, longWindow, ends time.Duration
 	// pause lets the card come to rest between its opening and the first look at
-	// it with nvidia-smi.
-	pause time.Duration
+	// it with nvidia-smi. busyPause is how long is waited before a card is asked
+	// again that said it was busy, and patience how long a program that would not
+	// start is tried again.
+	pause, busyPause, patience time.Duration
 }
 
-// limits is the table of 3.6; the four films have their own.
+// limits is the table of 3.6; the five films have their own.
 type limits struct {
-	ask    time.Duration // the converter about itself
-	early  time.Duration // the first output of anything that opens a card
-	open   time.Duration
-	speed  time.Duration
-	long   time.Duration
-	list   time.Duration // ffprobe
-	like   time.Duration // a comparison
-	decode time.Duration
-	sample time.Duration
-	smi    time.Duration
-	pc     time.Duration // everything that is read from the PC itself
+	ask     time.Duration // the converter about itself
+	version time.Duration // the first thing it is asked, which may be the first time in days that it runs
+	early   time.Duration // the first output of anything that opens a card
+	open    time.Duration
+	speed   time.Duration
+	long    time.Duration
+	list    time.Duration // ffprobe
+	like    time.Duration // a comparison
+	still   time.Duration
+	decode  time.Duration
+	sample  time.Duration
+	smi     time.Duration
+	pc      time.Duration // everything that is read from the PC itself
 }
 
 func usual() *bench {
@@ -62,6 +73,7 @@ func usual() *bench {
 		films:  usualFilms,
 		order:  order,
 		system: runtime.GOOS,
+		start:  (*exec.Cmd).Start,
 		kill:   (*os.Process).Kill,
 		now:    time.Now,
 		used:   func(t *test) time.Duration { return t.watch.awake(t.r.Started) },
@@ -69,11 +81,13 @@ func usual() *bench {
 		power:  powerNow,
 		names:  names,
 		smi:    findNvidiaSmi,
-		limits: limits{ask: 10 * time.Second, early: 20 * time.Second, open: 30 * time.Second, speed: 25 * time.Second, long: 46 * time.Second,
-			list: 15 * time.Second, like: 45 * time.Second, decode: 20 * time.Second, sample: 15 * time.Second, smi: 5 * time.Second, pc: 10 * time.Second},
-		stopLimit: stopLimit,
-		settle:    time.Second, window: 4 * time.Second, longWindow: 25 * time.Second, ends: 4 * time.Second,
-		pause: 2 * time.Second,
+
+		fullSpeed: fullSpeed, freeRoom: freeRoom,
+		limits: limits{ask: 10 * time.Second, version: time.Minute, early: 20 * time.Second, open: 30 * time.Second, speed: 25 * time.Second, long: 46 * time.Second,
+			list: 15 * time.Second, like: 45 * time.Second, still: 20 * time.Second, decode: 20 * time.Second, sample: 15 * time.Second, smi: 5 * time.Second, pc: 10 * time.Second},
+		startLimit: startLimit, stopLimit: stopLimit,
+		settle: time.Second, window: 4 * time.Second, longWindow: 25 * time.Second, ends: 4 * time.Second,
+		pause: 2 * time.Second, busyPause: 5 * time.Second, patience: 10 * time.Second,
 	}
 }
 
@@ -104,8 +118,9 @@ type test struct {
 	step, steps int
 	// cut says that something was cancelled that had begun.
 	cut bool
-	// unwritten says that the marker could not be written, which ends the test.
-	unwritten bool
+	// unwritten says that something could not be put on the disk, and lost that
+	// the converter cannot be started any more. Either ends the test.
+	unwritten, lost bool
 }
 
 // card is what is known of a vendor's card.
@@ -124,28 +139,94 @@ type made struct {
 	right   bool // its key frames are where they should be
 }
 
-// The process, and what it has to do with the test.
+// The processes, and what they have to do with the test.
 
-func (t *test) process(p proc) outcome {
-	e := t.b.process(t.ctx, t.o.WorkDir, p)
-	t.cut = t.cut || e.how == wasCancelled
-	return e
+// start runs programs side by side. Every command of the test goes through here,
+// except when NVIDIA's own program looks at the card. So this is the place that
+// notices when the PC slept in the middle of something.
+func (t *test) start(procs ...proc) (ended []outcome, slept bool) {
+	before := t.watch.look()
+	ended = make([]outcome, len(procs))
+	var all sync.WaitGroup
+	for i, p := range procs {
+		all.Go(func() { ended[i] = t.b.process(t.ctx, t.o.WorkDir, p) })
+	}
+	all.Wait()
+	slept = t.watch.look() != before
+	t.r.Slept = t.r.Slept || slept
+	for _, e := range ended {
+		t.cut = t.cut || e.how == wasCancelled
+	}
+	return ended, slept
+}
+
+// startable is asked when the system did not start a program. It says whether
+// programs start again after a while, as when something had the file open for a
+// moment. If they do not, the converter was taken away or locked away (virus
+// scanners do that), or the work folder was, and the test is over: whatever
+// comes next would fail as well, and none of it would be about a card.
+func (t *test) startable(p proc, e outcome) bool {
+	if e.late {
+		t.lost = true // it had a minute and a half
+		return false
+	}
+	for began := time.Now(); t.ctx.Err() == nil; t.rest(t.b.patience / 10) {
+		if e := t.b.process(t.ctx, t.o.WorkDir, proc{exe: p.exe, args: askVersion, whole: t.b.limits.version}); e.how != notStarted {
+			return e.how != wasCancelled
+		}
+		if time.Since(began) > t.b.patience {
+			t.lost = true
+			break
+		}
+	}
+	return false
+}
+
+// process runs a program that opens no card. It does so a second time when the
+// first says nothing: when the PC slept in the middle of it, when it could not be
+// started at that moment, or when it ran behind everything else the PC was doing
+// and was not done in time. In the last case it gets its turn like any other
+// program, and twice the time. job describes the process, and is asked again.
+func (t *test) process(job func() proc) outcome {
+	for try := 1; ; try++ {
+		p := job()
+		if try > 1 && p.quiet {
+			p.quiet, p.whole = false, 2*p.whole
+		}
+		ended, slept := t.start(p)
+		e := ended[0]
+		var again bool
+		switch {
+		case e.how == notStarted:
+			again = t.startable(p, e)
+		case e.how == timeLimit:
+			again = slept || p.quiet
+		default:
+			again = slept && e.how != endedOK
+		}
+		if !again || try == 2 || t.halted() != "" {
+			return e
+		}
+	}
 }
 
 // ask runs a program that is only there to answer, and returns what it wrote.
-func (t *test) ask(exe string, args []string, limit time.Duration) ([]byte, outcome) {
-	var out []byte
-	e := t.process(proc{exe: exe, args: args, whole: limit, quiet: true, out: func(_ time.Duration, b []byte) bool {
-		out = append(out, b...)
-		return false
-	}})
+func (t *test) ask(exe string, args []string, limit time.Duration) (out []byte, e outcome) {
+	e = t.process(func() proc {
+		out = nil
+		return proc{exe: exe, args: args, whole: limit, quiet: true, out: func(_ time.Duration, b []byte) bool {
+			out = append(out, b...)
+			return false
+		}}
+	})
 	return out, e
 }
 
 // runs makes a run of the report, or several side by side, and enters them. It
 // is nil when the report could not be written first. start describes the
 // process of each. It is asked again when a run is repeated, which happens once,
-// when the PC slept in the middle of it.
+// when the PC slept in the middle of it or it could not be started at that
+// moment.
 //
 // Before a card is opened the report says so on the disk. If the card then
 // takes the PC down, that report is what is left.
@@ -166,24 +247,19 @@ func (t *test) runs(all []run, start func(i int) proc) []*Entry {
 				return nil
 			}
 		}
-		before := t.watch.look()
-		ended := make([]outcome, len(all))
-		var others sync.WaitGroup
-		for i := 1; i < len(all); i++ {
-			others.Go(func() { ended[i] = t.b.process(t.ctx, t.o.WorkDir, procs[i]) })
-		}
-		ended[0] = t.b.process(t.ctx, t.o.WorkDir, procs[0])
-		others.Wait()
-		slept := t.watch.look() != before
-
+		ended, slept := t.start(procs...)
+		again, stuck := slept, false
 		var entries []*Entry
 		for i, r := range all {
 			entries = append(entries, t.enter(r, procs[i].args, began, ended[i], slept))
+			stuck = stuck || ended[i].how == wasStuck
 		}
 		t.r.InFlight = nil
 		t.save()
-		stuck := slices.ContainsFunc(entries, func(e *Entry) bool { return e.Ended == wasStuck })
-		if !slept || stuck || try == 2 || t.halted() != "" {
+		if i := slices.IndexFunc(ended, func(e outcome) bool { return e.how == notStarted }); i >= 0 {
+			again = t.startable(procs[i], ended[i])
+		}
+		if !again || stuck || try == 2 || t.halted() != "" {
 			return entries
 		}
 	}
@@ -200,10 +276,9 @@ func (t *test) wordsOf(r run) []string {
 
 // enter puts a run into the report.
 func (t *test) enter(r run, args []string, began time.Time, e outcome, slept bool) *Entry {
-	t.cut = t.cut || e.how == wasCancelled
 	lines := e.said.lines()
-	n := &Entry{ID: r.id, Args: args, Started: began, TookMs: e.took.Milliseconds(), Ended: e.how, Exit: e.exit, Slept: slept,
-		Class: classOf(e.how, lines), Bytes: e.bytes}
+	n := &Entry{ID: r.id, Args: args, Started: began, StartMs: e.start.Milliseconds(), TookMs: e.took.Milliseconds(), Ended: e.how, Exit: e.exit,
+		Slept: slept, Class: classOf(e.how, lines), Bytes: e.bytes}
 	n.Said, n.Removed = t.clean.said(lines, e.how == endedOK)
 	if e.first >= 0 {
 		n.FirstOutputMs = ms(e.first)
@@ -244,6 +319,8 @@ func (t *test) halted() string {
 	switch {
 	case t.unwritten:
 		return notWritten
+	case t.lost:
+		return noStart
 	case t.ctx.Err() != nil:
 		return stopped
 	case t.b.used(t) >= t.budget:
@@ -360,17 +437,32 @@ func (t *test) settle(k task, entries []*Entry) {
 	}
 }
 
-// check opens a card again to see whether it still answers.
+// check opens a card again to see whether it still answers. "Busy" is an answer,
+// and may be over in a moment: something else, such as a game that starts, had all
+// of the card. So a busy card is asked once more after a few seconds.
 func (t *test) check(vendor string) {
 	c := t.cards[vendor]
-	r := openRun(vendor, "open-check", way{})
-	if c.checks++; c.checks > 1 {
-		r.id += "-" + strconv.Itoa(c.checks)
+	open := func() *Entry {
+		r := openRun(vendor, "open-check", way{})
+		if c.checks++; c.checks > 1 {
+			r.id += "-" + strconv.Itoa(c.checks)
+		}
+		return t.open(r)
 	}
-	switch e := t.open(r); {
-	case e == nil || e.Ended == endedOK || e.Ended == wasCancelled:
+	busy := func(e *Entry) bool { return e != nil && e.Ended == endedFailed && e.Class == busyCard }
+	e := open()
+	if busy(e) {
+		t.rest(t.b.busyPause)
+		if t.halted() == "" {
+			e = open()
+		}
+	}
+	switch {
+	case e == nil || e.Ended == endedOK || e.Ended == wasCancelled || e.Ended == notStarted:
 	case e.Ended == wasStuck:
 		c.why = cardStuck
+	case busy(e):
+		c.why = cardBusy
 	default:
 		c.why = cardGone
 	}
@@ -422,9 +514,14 @@ func (t *test) open(r run) *Entry {
 // checked without looking at the pictures.
 func (t *test) convert(r run) {
 	var in *arriving
+	limit := r.film.runLimit
+	if vendorOf(r.path) == "" {
+		// No card hangs here, and everything a card makes is held against this.
+		limit *= 2
+	}
 	all := t.runs([]run{r}, func(int) proc {
 		in = newArriving()
-		return proc{early: t.b.early, whole: r.film.runLimit, out: func(at time.Duration, b []byte) bool {
+		return proc{early: t.b.early, whole: limit, out: func(at time.Duration, b []byte) bool {
 			in.add(at, b)
 			return false
 		}}
@@ -461,6 +558,9 @@ func (t *test) convert(r run) {
 		return
 	}
 	m.packets = packets
+	if out, ended := t.ask(t.o.FFprobe, marksWords(fileOf(r.id)), t.b.list); ended.how == endedOK {
+		e.Marks = readMarks(out)
+	}
 	e.Frames = len(packets)
 	e.KeysMs, e.MissingMs, e.ExtraMs, e.LeadOK = keyFrameCheck(r.film, r.kind == kindJump, packets)
 	m.right = len(e.MissingMs) == 0 && len(e.ExtraMs) == 0 && (e.LeadOK == nil || *e.LeadOK)
@@ -489,12 +589,41 @@ func (t *test) likeProcessor(r run) {
 	if m == nil || with == nil {
 		return
 	}
-	skip, wanted := 0, len(with.packets)
+	skip, wanted, from := 0, len(with.packets), r.film.cuts[0]
 	if r.kind == kindJump {
 		skip = leadFrames(r.film, m.packets)
 		wanted -= leadFrames(r.film, with.packets)
+		from = r.film.cuts[r.film.jump]
 	}
-	t.compare(r.id+":picture", with.id, samePictureWords(fileOf(m.id), fileOf(with.id)), skip, wanted)
+	c := t.compare(r.id+":picture", with.id, samePictureWords(fileOf(m.id), fileOf(with.id)), skip, wanted)
+	if c != nil && c.Frames > 0 && !c.close() {
+		t.still(r, with, from+filmMs(int64(c.LowestFrame)), c.Lowest)
+	}
+}
+
+// maxStill is the most a still may take in the report: they are some 15 KB.
+const maxStill = 40 << 10
+
+// still keeps a small picture of where a card's film was furthest from the
+// processor's, both side by side. Numbers say that two pictures differ, and a
+// person has to see how. There is one for each path and film, of the run in which
+// it was worse.
+func (t *test) still(r run, with *made, ms int64, like float64) {
+	of := r.path + "/" + r.film.id
+	at := slices.IndexFunc(t.r.Stills, func(s Still) bool { return s.Of == of })
+	if at >= 0 && t.r.Stills[at].Like <= like {
+		return
+	}
+	picture, e := t.ask(t.o.FFmpeg, stillWords(fileOf(r.id), fileOf(with.id), ms+outputOffsetMs), t.b.limits.still)
+	if e.how != endedOK || !bytes.HasPrefix(picture, []byte("\xff\xd8")) || len(picture) > maxStill {
+		return
+	}
+	s := Still{Of: of, Run: r.id, AtMs: ms, Like: like, JPEG: picture}
+	if at >= 0 {
+		t.r.Stills[at] = s
+	} else {
+		t.r.Stills = append(t.r.Stills, s)
+	}
 }
 
 // join puts two runs of a path together at the cut the second one was made for,
@@ -535,11 +664,17 @@ func (t *test) likeSource(id string) {
 	t.compare(name, f.id, sourceWords(fileOf(id), f), 0, f.frames)
 }
 
-// compare holds two pictures against each other, frame by frame.
-func (t *test) compare(id, with string, words []string, skip, wanted int) {
-	all, e := t.likenesses(proc{exe: t.o.FFmpeg, args: words, whole: t.b.like, quiet: true})
+// compare holds two pictures against each other, frame by frame. It is nil when
+// the test was stopped meanwhile.
+func (t *test) compare(id, with string, words []string, skip, wanted int) *Comparison {
+	var all []likeness
+	e := t.process(func() proc {
+		p := proc{exe: t.o.FFmpeg, args: words, whole: t.b.like, quiet: true}
+		all, p.out = nil, likenesses(&all)
+		return p
+	})
 	if e.how == wasCancelled {
-		return
+		return nil
 	}
 	c := &Comparison{ID: id, With: with, Wanted: wanted, Ended: e.how, Class: classOf(e.how, e.said.lines())}
 	if e.how != endedOK {
@@ -549,20 +684,20 @@ func (t *test) compare(id, with string, words []string, skip, wanted int) {
 	c.Frames = len(all)
 	c.Average, c.Y, c.U, c.V, c.Lowest, c.LowestFrame = summary(all)
 	t.r.Comparisons = append(t.r.Comparisons, c)
+	return c
 }
 
-// likenesses runs a comparison and reads what it says of every frame.
-func (t *test) likenesses(p proc) (all []likeness, e outcome) {
+// likenesses reads what a comparison says of every frame.
+func likenesses(all *[]likeness) func(time.Duration, []byte) bool {
 	l := &liner{}
-	p.out = func(_ time.Duration, b []byte) bool {
+	return func(_ time.Duration, b []byte) bool {
 		l.add(b, func(line string) {
 			if x, ok := likenessLine(line); ok {
-				all = append(all, x)
+				*all = append(*all, x)
 			}
 		})
 		return false
 	}
-	return all, t.process(p)
 }
 
 func summary(all []likeness) (average, y, u, v, lowest float64, at int) {
@@ -593,11 +728,11 @@ func (t *test) speed(all ...run) {
 	entries := t.runs(all, func(i int) proc {
 		arrived[i] = nil
 		l := &liner{}
-		return proc{early: t.b.early, whole: limit, out: func(at time.Duration, b []byte) bool {
+		return proc{early: t.b.early, whole: limit, fullSpeed: all[i].way.fullSpeed, out: func(at time.Duration, b []byte) bool {
 			now := float64(at) / float64(time.Millisecond)
 			l.add(b, func(line string) {
-				if n, _, ok := frameLine(line); ok {
-					arrived[i] = append(arrived[i], arrival{n, now})
+				if n, key, ok := frameLine(line); ok {
+					arrived[i] = append(arrived[i], arrival{n, now, key})
 				}
 			})
 			if len(arrived[i]) == 0 {
@@ -620,6 +755,7 @@ func (t *test) speed(all ...run) {
 			continue
 		}
 		e.Frames = len(seen)
+		e.MissingMs, e.ExtraMs = speedKeys(seen)
 		first := int64(seen[0].atMs)
 		e.FirstFrameMs = &first
 		if e.Ended != endedOK {
@@ -651,15 +787,7 @@ func (t *test) decode(r run, vendor string) {
 	var all []likeness
 	entries := t.runs([]run{r}, func(int) proc {
 		all = nil
-		l := &liner{}
-		return proc{whole: t.b.limits.decode, out: func(_ time.Duration, b []byte) bool {
-			l.add(b, func(line string) {
-				if x, ok := likenessLine(line); ok {
-					all = append(all, x)
-				}
-			})
-			return false
-		}}
+		return proc{whole: t.b.limits.decode, out: likenesses(&all)}
 	})
 	if entries == nil || entries[0].Ended == wasCancelled {
 		return
@@ -715,11 +843,14 @@ func (t *test) makeSample(s sample) bool {
 // makeFile is nil when the test was stopped meanwhile.
 func (t *test) makeFile(id, file string, words []string, limit time.Duration) *Film {
 	t.files[file] = true
-	e := t.process(proc{exe: t.o.FFmpeg, args: words, whole: limit, quiet: true})
+	e := t.process(func() proc { return proc{exe: t.o.FFmpeg, args: words, whole: limit, quiet: true} })
 	if e.how == wasCancelled {
 		return nil
 	}
 	n := &Film{ID: id, TookMs: e.took.Milliseconds(), Class: classOf(e.how, e.said.lines())}
+	if n.Class == diskFull {
+		t.unwritten = true // there will be no room for the next file either
+	}
 	n.Said, n.Removed = t.clean.said(e.said.lines(), e.how == endedOK)
 	if st, err := os.Stat(filepath.Join(t.o.WorkDir, file)); err == nil && e.how == endedOK {
 		n.Bytes = st.Size()
@@ -730,9 +861,15 @@ func (t *test) makeFile(id, file string, words []string, limit time.Duration) *F
 	return n
 }
 
+// put writes a file into the work folder. When the disk is full the test is over:
+// nothing that comes later could be kept either.
 func (t *test) put(name string, b []byte) error {
 	t.files[name] = true
-	return os.WriteFile(filepath.Join(t.o.WorkDir, name), b, 0o600)
+	err := os.WriteFile(filepath.Join(t.o.WorkDir, name), b, 0o600)
+	if noRoom(err) {
+		t.unwritten = true
+	}
+	return err
 }
 
 // drop removes files that nothing needs any more.
