@@ -531,6 +531,14 @@ const shelfFacts = (it: Item) => {
     : facts(year, it.durationMs > 0 && formatLength(it.durationMs))
 }
 
+// inBrief is S2 E3 to the eye; whoever has the page read aloud hears it in full.
+const inBrief = (it: Item) => (
+  <>
+    <span aria-hidden="true">{`S${it.season}\u00a0E${it.episode}${it.episodeEnd ? `–${it.episodeEnd}` : ''}`}</span>
+    <span className="visually-hidden">Season {it.season}, {episodeNumber(it)}</span>
+  </>
+)
+
 type Words = (title: string) => ReactNode
 
 // underliner makes the words that were searched for stand out in a title.
@@ -694,7 +702,7 @@ const Film = memo(function Film({
         <span className={letter ? 'caption begins' : 'caption'}>
           {letter && <span className="letter" aria-hidden="true">{letter}</span>}
           {brief ? titled(it.showTitle || it.title, most) : titleOf(it, most)}
-          <span className="meta facts">{brief ? facts(`S${it.season} E${it.episode}${it.episodeEnd ? `–${it.episodeEnd}` : ''}`, shelfFacts(it)) : shelfFacts(it)}</span>
+          <span className="meta facts">{brief ? facts(inBrief(it), shelfFacts(it)) : shelfFacts(it)}</span>
           {needs(it)}
         </span>
       </button>

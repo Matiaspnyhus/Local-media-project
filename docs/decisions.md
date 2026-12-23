@@ -477,3 +477,30 @@ By the clock, with posters on six films in ten: 2.4 seconds to the first films i
 - The camera's pictures of the home page can differ from one run to the next: a film it opens for the pictures of the player is sometimes remembered as begun. And on a very busy machine its pictures of a film that is being converted can run out of time (30 seconds): in the last full runs, made two at once, 7 of 132 did, and all of them came out when taken again by themselves.
 
 **Not checked:** a real Chromium 87, Safari's engine, a real television and its remote control, a real phone, a screen reader.
+
+## 2026-12-23: The film shelf: what four independent reviewers found
+
+Four reviewers looked at the finished look, each from one side: the iPhone, the designer's eye, people who hear the page or use only the keyboard, and whether everything works. What they found was measured first, then repaired; what was left is listed below.
+
+**Decided**
+- *On a phone turned on its side, the title and the whole picture together are as tall as the window.* The picture used to be as tall as the window and to begin below the title, so its foot, where subtitles and the time line are, was out of sight (from 74 to 412 in a window 338 high). The browser test now holds this at three phone sizes and in a low window on a PC, with a short and a very long name.
+- *The height of a window on a phone is asked for with `@supports (height: 100svh)`.* `svh` is the height with the browser's own bars, and Chromium 87 and the first Safari 15 do not know it. The usual way, the same line twice with the newer value second, fails when the newer line also has `var()` or `env()` in it: such a line is never passed over when it is read, so an old browser ends up with neither. `e2e/look.mjs --old` cannot show this fault, because it takes out every line with `svh` in it.
+- *Films and Shows each keep a place of their own* (`pickTab` in `Library.tsx`). Far down in one list, the other begins just below the bar the first time, and goes on where it was left after that.
+- *The page keeps its place itself where the browser does not* (`redraw` in `memory.ts`). Safari does not hold the page still when something above what is seen comes or goes; until its version 27 the page moves by the difference itself.
+- *In a low window, on a television and on a larger phone on its side, an episode on the upper boards is two lines*: its show, then "S2 E3 · 44 min". Otherwise the films below would be out of sight on most laptops. A screen reader hears "Season 2, Episode 3" there too, and the mouse gets the episode's name.
+- *What a film is about is no longer written on the shelves.* The page before the film shelf had it under every film. Now it is seen when the mouse rests on a film, in the search, beside the first begun film on a PC, and on a show's own page. A phone has no mouse: until films have a page of their own, the search is the only place there to read what a film is about before starting it.
+- *Names on the shelves stop at a word*, after about 44 letters (28 on a television, 24 on its upper boards), and only a single word longer than that is cut inside. The whole name is always there for a screen reader, for the mouse, and for the keyboard, which shows it in full on the film it is on.
+- *A cover without a poster has a band along its top* with FILM or SHOW and the year, and there are 22 drawings now instead of 18. So most such films have another cover than yesterday. After the release the list should be left alone, as said above.
+- *Behind a cover the wall is painted in the order saturate, contrast, brightness.* The same three in another order leave faint stripes by day.
+- *The two pages the PC writes itself* (for a device that comes before the setup is finished, and for one that comes by a wrong name) have the wall's and the words' colours by day and in the evening. They get nothing of the web app, so the colours are repeated in `server.go`, and `web/colours_test.go` holds them against the list.
+- *Windows' contrast themes* get their own colour where colour alone said something: which list is open, how far a film was watched, which letter one is at.
+- *A message is put on the page anew when it is said twice* (`said.tsx`), in a box that is always there; otherwise a screen reader stays silent the second time.
+
+**Left alone**
+- *With the settings open on a phone, the phone's own way back leaves the page and does not close the settings.* Changing that means giving the settings an address of their own, which changes how the page goes back everywhere. The reviewer left the choice open.
+- *Two covers alike can still stand in one row*: in 10 of 100 rows of eight instead of 11, counted over 20,000 invented names. Ruling it out would mean that a film's cover depends on its neighbours, and changes when a film is added.
+- *The two sentences of the PC's own that end in "arrives in a later version"* (see above) still belong to the work on how Play decides.
+
+**How it was checked:** in the preinstalled Chromium only, in light and dark, at seven sizes of a phone on its side, five of a phone upright, several of a PC and three of a television, with no film, one, three, 21 with awkward names and 400 invented ones, with letters at double size, with Chromium's imitation of the contrast themes, and with its holding of the page switched off as in Safari. For Chromium 87 and Safari 15 every style and every browser function in the page's own code was gone through by hand. That found one more gap, now closed: the first Safari 15 does not know `overflow-wrap: anywhere`.
+
+**Not checked:** a real iPhone or Safari's engine, VoiceOver or any other real screen reader, a real Chromium 87, a real television, and the contrast themes on Windows itself.

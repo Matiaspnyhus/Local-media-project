@@ -88,10 +88,9 @@ h1 { font-size: 1.9rem; }
 h2 { font-size: 1.4rem; }
 h3 { font-size: 1.15rem; }
 h1:focus, h2:focus { outline: none; }
-p { margin: .5rem 0; }
-/* no single word on a last line; older browsers pass over this */
+/* (no single word on a last line; older browsers pass over that) */
+p { margin: .5rem 0; text-wrap: pretty; }
 .bare h2, .bare p, .say-more { text-wrap: balance; }
-.lede, .needed, .foot p { text-wrap: pretty; }
 .dim { color: var(--dim); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .loading { color: var(--dim); text-align: center; padding: 20vh 0; animation: late .3s .4s both; }
@@ -406,6 +405,7 @@ button:active:not(:disabled):not([aria-disabled=true]), .button:active { backgro
 .entrance .name { margin-bottom: 1.5rem; font-size: 1.15rem; color: var(--dim); }
 .entrance .name .mark { width: 1.9rem; height: 1.9rem; }
 .entrance h1 { font-size: 1.75rem; }
+.entrance .say { margin-bottom: 0; } /* the button brings its own */
 .lede { color: var(--dim); margin: .5rem 0 1.25rem; }
 .step { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .step h2 { font-size: 1.25rem; }
@@ -419,6 +419,7 @@ button:active:not(:disabled):not([aria-disabled=true]), .button:active { backgro
 .folders:focus { outline: none; }
 .folders { max-height: 15rem; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; background: var(--well); }
 .folders button { width: 100%; justify-content: flex-start; gap: min(.7rem, 3vw); padding-left: min(1.1rem, 4.5vw); padding-right: min(1.1rem, 4.5vw); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; font-weight: 400; text-align: left; overflow-wrap: break-word; overflow-wrap: anywhere; }
+.folders button:last-child { border-bottom: 0; }
 .folders button:not(.up)::after { content: ''; flex: none; margin-left: auto; width: .5rem; height: .5rem; border: solid var(--dim); border-width: 2px 2px 0 0; transform: rotate(45deg); }
 .folders button:focus-visible { outline-offset: -3px; }
 .folders svg { width: 1.25rem; flex: none; fill: var(--board); }
