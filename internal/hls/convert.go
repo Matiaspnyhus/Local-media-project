@@ -39,6 +39,13 @@ type Convert struct {
 	// W and H are the size of the converted picture in pixels, both even
 	// (see PictureFacts.Size).
 	W, H int
+	// Deinterlace says that frames made up of two half-pictures, as TV has
+	// them, are made into whole ones first.
+	Deinterlace bool
+	// Colour is what the film's colours are, and Tone how they are made into
+	// normal ones where the film is HDR (see PictureFacts.Colour).
+	Colour Colour
+	Tone   Tone
 	// Preset is how much work the encoder puts into each frame, and
 	// MaxRateK the most the picture may take, in thousands of bits a second.
 	Preset   Preset
@@ -97,6 +104,9 @@ func (c *Convert) fits(g Grid) error {
 		return fmt.Errorf("the converter's lead-in is given as %d ms", c.LeadMs)
 	case len(c.Targets) != len(g.Cuts) || c.step() <= 0:
 		return fmt.Errorf("the converted picture has %d cuts in a list of %d", len(c.Targets), len(g.Cuts))
+	}
+	if err := c.colourFits(); err != nil {
+		return err
 	}
 	// The first chunk begins with the first frame, on the tick nearest to
 	// the anchor, and each later one on the first tick at or after the
@@ -171,20 +181,31 @@ func convertArgs(spec Spec, startSeg, readRate, burst int) []string {
 		}
 		from = clock(g.Cuts[startSeg] - max(100, 3000*c.Den/c.Num))
 	}
-	a = append(a, "-readrate", strconv.Itoa(readRate), "-readrate_initial_burst", strconv.Itoa(burst), "-i", spec.Path, "-map", "0:v:0")
+	a = append(a, "-readrate", strconv.Itoa(readRate), "-readrate_initial_burst", strconv.Itoa(burst), "-i", spec.Path)
 
-	// The picture, step by step. First every frame is put on a tick, counted
-	// from the same moment in every run: a frame the film lacks is filled
-	// with the one before it, and a run that starts in the middle is filled
-	// from the film's start with its first frame, which the next step drops.
-	chain := []string{fmt.Sprintf("fps=%d/%d:start_time=%s", c.Num, c.Den, clock(c.AnchorMs))}
+	// The picture, step by step. First, frames made up of two half-pictures
+	// become whole ones, while every line is still where the film has it:
+	// one frame for each, at the same time. Frames that are not marked as
+	// such pass untouched.
+	var chain []string
+	if c.Deinterlace {
+		chain = append(chain, "bwdif=mode=send_frame:parity=auto:deint=interlaced")
+	}
+	// Then every frame is put on a tick, counted from the same moment in
+	// every run: a frame the film lacks is filled with the one before it, and
+	// a run that starts in the middle is filled from the film's start with
+	// its first frame, which the next step drops.
+	chain = append(chain, fmt.Sprintf("fps=%d/%d:start_time=%s", c.Num, c.Den, clock(c.AnchorMs)))
 	if jump {
 		chain = append(chain, "trim=start="+from)
 	}
-	// Then it is brought to its size, with square pixels, in the one colour
-	// format every device plays.
-	chain = append(chain, fmt.Sprintf("scale=%d:%d:flags=bicubic", c.W, c.H), "setsar=1", "format=yuv420p")
-	a = append(a, "-vf", strings.Join(chain, ","))
+	chain = append(chain, c.sizeAndColour()...)
+	// The steps are given with a name at either end, though there is only one
+	// row of them. Given the short way ("-vf"), ffmpeg takes the converted
+	// picture for the film's own track made over, and older versions then
+	// copy the notes about HDR that are written on the film's file into the
+	// new header, past everything done here.
+	a = append(a, "-filter_complex", "[0:v:0]"+strings.Join(chain, ",")+"[v]", "-map", "[v]")
 
 	// The encoder: a quality to aim for and a ceiling on the bit rate. No
 	// frames that are stored out of order ("-bf 0"), so that every run
