@@ -44,10 +44,12 @@ func TestTheProgramClosesWhateverWaitsForASilentDisk(t *testing.T) {
 		}},
 		{"a look at a film by an ffprobe that does not end when it is told to", func(ctx context.Context, e *env, path string) func() bool {
 			// It has started another program, which goes on and holds on to
-			// its output.
-			begun, over := path+".begun", path+".over"
-			t.Cleanup(func() { os.WriteFile(over, nil, 0o600) })
-			e.s.ffprobe = script(t, `( echo begun > '`+begun+`'; while [ ! -e '`+over+`' ]; do sleep 0.1; done ) &
+			// its output. That one ends when its note is gone, with the
+			// folder of this test at the latest.
+			begun := path + ".begun"
+			t.Cleanup(func() { os.Remove(begun) })
+			e.s.ffprobe = script(t, `echo begun > '`+begun+`'
+( while [ -e '`+begun+`' ]; do sleep 0.1; done ) &
 wait`)
 			go e.s.pictureFacts(ctx, fileNow{id: film, path: path, size: size, mtime: date})
 			return func() bool { return there(begun) }
