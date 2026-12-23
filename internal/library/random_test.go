@@ -355,6 +355,9 @@ func randomLife(t *testing.T, seed uint64) {
 					// Only one end of a move will be seen. In the place of the
 					// other one there may be what looks like a better copy.
 					watched[f.content] = true
+					if g, ok := files[f.seen]; ok {
+						files[f.seen] = file{g.content, false, g.seen, g.was}
+					}
 				}
 			}
 			did("%s cannot be read", bad)
