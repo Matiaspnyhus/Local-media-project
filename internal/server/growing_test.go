@@ -401,6 +401,31 @@ func TestAFilmTriedWhileItWasBeingCopiedIsSearchedWhenItIsThere(t *testing.T) {
 		g.played("once more", exactChunk, n)
 	}
 
+	// The search made during the copying may still be going on when the film
+	// is there: a disk that is being written to is slow to read from. It is
+	// stopped, and what it finds in the end is not kept.
+	g.s.db.Exec(`DELETE FROM cuts`)
+	takes(t, &cutWait, 100*time.Millisecond)
+	noting := g.s.ffprobe
+	g.note("hold")
+	g.upTo(60)
+	n++
+	g.played("with a search that takes its time", plainChunk, n)
+	until(t, "the programme to be read", func() bool { return g.reads() == n })
+	cutWait = time.Minute
+	g.s.ffprobe = probe.Find() // the first one waits all the same
+	g.upTo(100)
+	g.dated(time.Now().AddDate(-3, 0, 0))
+	g.played("when it is there, with the first search still going on", exactChunk, n)
+	g.unnote("hold")
+	until(t, "every search to end", func() bool {
+		g.s.helpers.cutMu.Lock()
+		defer g.s.helpers.cutMu.Unlock()
+		return len(g.s.helpers.cutRuns) == 0
+	})
+	g.s.ffprobe = noting
+	g.played("when the first search has ended too", exactChunk, n)
+
 	// Windows may leave the date of a file as it was for as long as it is
 	// being written. That it grew then says that it is not finished.
 	g.s.db.Exec(`DELETE FROM cuts`)
@@ -418,6 +443,46 @@ func TestAFilmTriedWhileItWasBeingCopiedIsSearchedWhenItIsThere(t *testing.T) {
 	g.dated(begun.Add(5 * time.Minute))
 	n++
 	g.played("five minutes after the last of it was written", exactChunk, n)
+}
+
+// Of the searches for one film, those that were asked for while it was being
+// copied give way to the one for the film that is there: the one that is going
+// on, and one that waits for its turn. (That one would otherwise search the
+// film last, and what it found would be kept.)
+func TestSearchesForAFilmThatWasBeingCopiedGiveWay(t *testing.T) {
+	h, now := newHelpers(), time.Now()
+	search := func(size int64, date, asked time.Time) *cutSearch {
+		run := &cutSearch{asked: asked, film: cutFilm{Head: "a film", Size: size, mtime: date.Unix()}, done: make(chan struct{})}
+		run.ctx, run.stop = context.WithCancel(context.Background())
+		return run
+	}
+	first, second := search(600, now, now), search(700, now, now.Add(time.Second))
+	there := search(1000, now.AddDate(-3, 0, 0), now.Add(2*time.Second))
+	if !h.aloneAt("film", first) {
+		t.Fatal("the first search has to wait, and there is no other")
+	}
+	turn := make(chan bool, 1)
+	go func() { turn <- h.aloneAt("film", second) }()
+	select {
+	case <-turn:
+		t.Fatal("a second search does not wait for the first, with the film still being copied")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if !h.aloneAt("film", there) || first.ctx.Err() == nil {
+		t.Errorf("the search for the film that is there has to wait for one from when it was being copied (stopped: %v)", first.ctx.Err())
+	}
+	close(first.done)
+	select {
+	case goesOn := <-turn:
+		if goesOn {
+			t.Error("the search that waited goes on, for a file that is no more")
+		}
+	case <-time.After(cutWait / 2):
+		t.Error("the search that waited waits on, for its turn at a file that is no more")
+	}
+	if there.ctx.Err() != nil || h.cutting["film"] != there {
+		t.Error("the search for the film that is there was stopped, or has lost its place")
+	}
 }
 
 // Another film of the same name, a little larger, is not the first one
