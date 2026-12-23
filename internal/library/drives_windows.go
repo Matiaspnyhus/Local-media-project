@@ -8,10 +8,11 @@ import (
 
 // connectedDrives lists the drives with a letter and a serial number. (From
 // Microsoft's documentation of GetLogicalDrives, GetDriveType and
-// GetVolumeInformation. It could be compiled here, but not run.) Only disks
-// and what is plugged in like one are asked: a shared folder of another
-// computer has its letter from the owner, and may take long to answer; a
-// disc in a DVD drive would start to turn.
+// GetVolumeInformation. It could be compiled here, but not run: there is a
+// test for it that only the checks on Windows run.) Only disks and what is
+// plugged in like one are asked: a shared folder of another computer has
+// its letter from the owner, and may take long to answer; a disc in a DVD
+// drive would start to turn.
 func connectedDrives() ([]drive, error) {
 	letters, err := windows.GetLogicalDrives()
 	if err != nil {

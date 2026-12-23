@@ -73,7 +73,14 @@ func (e *env) must(what string, w interface{ Result() *http.Response }) {
 
 func rename(t *testing.T, from, to string) {
 	t.Helper()
-	if err := os.Rename(from, to); err != nil {
+	err := os.Rename(from, to)
+	for i := 0; i < 200 && err != nil; i++ {
+		// Windows does not rename a folder while somebody is reading it, and
+		// in some of the tests the program may be.
+		time.Sleep(20 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 }
