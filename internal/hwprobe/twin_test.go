@@ -296,8 +296,9 @@ func TestMistakesAreNoticed(t *testing.T) {
 		{"the picture is one frame late", nvidiaEncode, "sdr", []string{notPicture, notJoin}, nil},
 		{"two colours changed over", nvidiaFull, "sdr", []string{notPicture, notJoin}, nil},
 		{"far too many bits", nvidiaEncode, "sdr", []string{notRate}, nil},
-		// (For this one the speed is measured. It says nothing about any other.)
-		{"far too slow", nvidiaFull, "sdr", []string{notSpeed}, nil},
+		// The speed is measured for this one alone.
+		{"far too slow", nvidiaFull, "sdr", []string{notSpeed}, []string{notFaster}},
+		// (Its join is only just good enough.)
 		{"wide colours left as they are", nvidiaFull, "hdr", []string{notSure}, []string{notJoin}},
 		{"HDR not made normal", nvidiaFull, "hdr", []string{notPicture, notJoin}, nil},
 	}
@@ -311,9 +312,11 @@ func TestMistakesAreNoticed(t *testing.T) {
 		if words := g.broken(m.film); len(words) > 0 {
 			t.Errorf("%s: the processor's own film has something against it: %q", m.name, words)
 		}
-		words := slices.DeleteFunc(unmeasured(g.against(m.path, m.film)), func(w string) bool { return w == notMade })
-		if slices.Contains(m.want, notSpeed) {
-			words = slices.DeleteFunc(g.against(m.path, m.film), func(w string) bool { return w != notSpeed })
+		words := g.against(m.path, m.film)
+		if !slices.Contains(m.want, notSpeed) {
+			// Without a look at its speed a path counts as not tried to the end.
+			// Whether the rest was made is asked below.
+			words = slices.DeleteFunc(words, func(w string) bool { return w == notMade })
 		}
 		for _, w := range m.want {
 			if !slices.Contains(words, w) {
@@ -326,9 +329,21 @@ func TestMistakesAreNoticed(t *testing.T) {
 			}
 		}
 		var figures []string
+		base := m.path + "/" + m.film + "/"
+		whole, jump := g.runs[base+"whole"], g.runs[base+"jump"]
+		if !well(whole) || !well(jump) {
+			t.Errorf("%s: its two runs were not made, or not well", m.name)
+			return
+		}
+		if keysRight(whole) && keysRight(jump) && g.like[base+"jump:join"] == nil {
+			t.Errorf("%s: its two runs were not put together", m.name)
+		}
 		for _, kind := range []string{"whole", "jump"} {
-			id := m.path + "/" + m.film + "/" + kind
+			id := base + kind
 			e := g.runs[id]
+			if g.like[id+":picture"] == nil {
+				t.Errorf("%s: the pictures of %s were not compared", m.name, kind)
+			}
 			figures = append(figures, fmt.Sprintf("%s: key frames %v, missing %v, extra %v, %d kbit", kind, e.KeysMs, e.MissingMs, e.ExtraMs, e.AverageKbit))
 			for _, with := range []string{"picture", "join"} {
 				if x := g.like[id+":"+with]; x != nil {
