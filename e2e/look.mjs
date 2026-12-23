@@ -10,6 +10,7 @@
 //   --size <a,b>     only these sizes: pc, phone, tv
 //   --scheme <s>     light (the default) or dark: what the device asks for
 //   --agent <name>   what the browser calls itself, such as SMART-TV
+//   --browser <b>    chromium (the default) or webkit, which is Safari's engine
 //   --bin <file>     another build of the program (./localmedia, or LOCALMEDIA_BIN)
 //   --list           say which screens there are, and stop
 //
@@ -139,7 +140,7 @@ const cards = ['playback-card', 'settings', 'updates']
 
 const { values: opt } = parseArgs({ options: {
   port: { type: 'string', default: '18600' }, out: { type: 'string' }, only: { type: 'string' }, size: { type: 'string' },
-  scheme: { type: 'string', default: 'light' }, agent: { type: 'string' },
+  scheme: { type: 'string', default: 'light' }, agent: { type: 'string' }, browser: { type: 'string', default: 'chromium' },
   bin: { type: 'string', default: process.env.LOCALMEDIA_BIN || join(here, '..', process.platform === 'win32' ? 'localmedia.exe' : 'localmedia') },
   list: { type: 'boolean' },
 } })
@@ -158,6 +159,7 @@ function stop(why) {
 }
 const wantedScreens = chosen(opt.only, screens, 'screen')
 const wantedSizes = chosen(opt.size, sizes, 'size')
+if (!['chromium', 'webkit'].includes(opt.browser)) stop('--browser must be chromium or webkit.')
 const port = Number(opt.port)
 if (!Number.isInteger(port) || port < 1024 || port > 65535) stop('--port must be a number from 1024 to 65535.')
 const bin = resolve(opt.bin)
@@ -204,17 +206,21 @@ async function watch(p, title) {
 // one exact second.
 async function playing(p, title, at, subtitles = false) {
   await watch(p, title)
-  const plays = () => p.waitForFunction(() => {
+  // Chromium is started with leave to play by itself. Safari's engine has
+  // no such switch: it lets a film start without a press only in silence.
+  const plays = () => p.waitForFunction((silent) => {
     const v = document.querySelector('video')
     if (!v || v.readyState < 1) return false
+    if (silent) v.muted = true
     if (v.paused) v.play().catch(() => {})
     return v.readyState >= 3 && !v.seeking && v.currentTime > 0
-  }, null, { timeout: 30000, polling: 200 })
+  }, opt.browser === 'webkit', { timeout: 30000, polling: 200 })
   await plays()
   if (subtitles) await p.locator('[data-testid=pick-subtitles]').selectOption({ index: 1 })
   await p.evaluate((t) => {
     const v = document.querySelector('video')
     v.pause()
+    v.muted = false
     v.currentTime = t
   }, at)
   await p.waitForFunction((t) => {
@@ -406,7 +412,7 @@ const failures = []
 let taken = 0
 let browser
 try {
-  browser = await playwright.chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+  browser = await playwright[opt.browser].launch(opt.browser === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {})
   mkdirSync(emptyFolder, { recursive: true })
   const states = ['new', 'empty', 'full'].filter((s) => wantedScreens.some((n) => screens[n].state === s))
   let library

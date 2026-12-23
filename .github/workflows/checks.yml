@@ -79,6 +79,67 @@ jobs:
       - name: Measure
         run: bash packaging/speed-probe.sh "$RUNNER_TEMP/ffmpeg/ffmpeg" "$RUNNER_TEMP/probe" 20
 
+  # Photographs every screen in Safari's engine, the closest there is to the
+  # owner's iPhone, and runs the browser test there without waiting for the
+  # other systems. Only on request: put [safari] in a commit message. It
+  # decides nothing: a version is published by the jobs below.
+  #
+  # The pictures are kept with the run, and small copies are also printed in
+  # the log (between "PICTURE name" and "END"; packaging/pictures-from-log.sh
+  # takes them out again), because some places that work on the project can
+  # read a log but not fetch what a run has kept. The films are made up.
+  safari:
+    if: contains(github.event.head_commit.message, '[safari]')
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: |
+          (cd web && npm ci --no-audit --no-fund && npm run build)
+          CGO_ENABLED=0 go build -trimpath -o localmedia ./cmd/localmedia
+          (cd e2e && npm ci --no-audit --no-fund && npx playwright install webkit)
+      - name: Fetch the pinned converter for macOS
+        run: |
+          set -euo pipefail
+          . packaging/ffmpeg.env
+          curl -sSL --retry 3 -o ffmpeg-mac.tar.xz "$FFMPEG_MACARM64_URL"
+          echo "$FFMPEG_MACARM64_SHA256  ffmpeg-mac.tar.xz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xJf ffmpeg-mac.tar.xz -C "$RUNNER_TEMP/ffmpeg"
+          echo "LOCALMEDIA_FFMPEG=$RUNNER_TEMP/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
+          echo "LOCALMEDIA_FFPROBE=$RUNNER_TEMP/ffmpeg/ffprobe" >> "$GITHUB_ENV"
+      - name: End-to-end test in Safari's engine
+        run: E2E_BROWSER=webkit node e2e/run.mjs
+      - name: Photograph every screen in Safari's engine
+        if: ${{ !cancelled() }}
+        run: |
+          code=0
+          node e2e/look.mjs --browser webkit --size phone,pc --out look/light || code=1
+          node e2e/look.mjs --browser webkit --size phone --scheme dark --out look/dark || code=1
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: look-in-safaris-engine
+          path: look/
+          retention-days: 14
+      - name: Small copies of the pictures
+        if: ${{ !cancelled() }}
+        run: |
+          for f in look/*/*.png; do
+            "$LOCALMEDIA_FFMPEG" -hide_banner -loglevel error -y -i "$f" -vf "scale=trunc(iw*$(case $f in *phone*) echo 0.5;; *) echo 0.6;; esac)/2)*2:-2" -q:v 6 small.jpg < /dev/null || continue
+            echo "PICTURE $f"
+            base64 -b 2000 -i small.jpg
+            echo "END"
+          done
+
   linux:
     needs: plan
     runs-on: ubuntu-latest
