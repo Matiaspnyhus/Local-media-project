@@ -109,57 +109,6 @@ func (e *eventLog) all() []clientEvent {
 	return append([]clientEvent{}, e.events...)
 }
 
-// loginLimiter slows down password guessing. After 5 wrong tries from one
-// address within 10 minutes, further tries are refused until they age out.
-type loginLimiter struct {
-	mu       sync.Mutex
-	failures map[string][]time.Time
-	now      func() time.Time
-}
-
-const (
-	loginWindow   = 10 * time.Minute
-	loginMaxFails = 5
-)
-
-func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{failures: map[string][]time.Time{}, now: time.Now}
-}
-
-func (l *loginLimiter) recent(ip string) []time.Time {
-	cut := l.now().Add(-loginWindow)
-	kept := l.failures[ip][:0]
-	for _, t := range l.failures[ip] {
-		if t.After(cut) {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) == 0 {
-		delete(l.failures, ip)
-	} else {
-		l.failures[ip] = kept
-	}
-	return kept
-}
-
-func (l *loginLimiter) blocked(ip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.recent(ip)) >= loginMaxFails
-}
-
-func (l *loginLimiter) fail(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.failures[ip] = append(l.recent(ip), l.now())
-}
-
-func (l *loginLimiter) reset(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.failures, ip)
-}
-
 var mediaTypes = map[string]string{
 	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
 	".mkv": "video/x-matroska", ".avi": "video/x-msvideo", ".ts": "video/mp2t", ".m2ts": "video/mp2t",
