@@ -246,6 +246,99 @@ func TestAProgramIsOneLineInTheList(t *testing.T) {
 	e.want("the other phone", 200, e.do("GET", "/api/movies", remote, phones[1], nil))
 }
 
+// A program that signs in anew every time it runs never uses its old
+// sign-ins again, so they run out one after the other. The name that its
+// person gave it has to outlast them.
+func TestAProgramKeepsTheNameItWasGiven(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	owner := e.signIn(laptop)
+	const program = "Relay/1.0"
+	kid := e.add(owner, "kid", "the kid's password")
+	pass := func(days int) { // so many days go by, in which the owner's laptop is used and nothing else
+		t.Helper()
+		e.usesWritten()
+		if _, err := e.s.db.Exec(`UPDATE sessions SET created_at=created_at-?1, last_seen_at=last_seen_at-?1 WHERE device_name<>?2`, int64(time.Duration(days)*aDay/time.Second), laptop); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func() signInView {
+		t.Helper()
+		for _, v := range e.devices(owner) {
+			if v.Kind == "A program (Relay)" {
+				return v
+			}
+		}
+		t.Fatal("the program is not in the list")
+		return signInView{}
+	}
+	name := func(to string) {
+		t.Helper()
+		e.want("naming it", 200, e.do("PUT", "/api/sign-ins/"+line().ID+"/name", remote, owner, map[string]string{"name": to}))
+	}
+	e.signIn(program)
+	e.signIn(iPhone)
+	name("Courier")
+	for _, agent := range []string{program, program, "Relay/1.1", "Relay/2.0"} { // updated now and then
+		pass(100)
+		e.signIn(agent)
+		if v := line(); v.Name != "Courier" {
+			t.Fatalf("100 days later, signed in anew as %s: %+v, want the name it was given", agent, v)
+		}
+	}
+	// Also when none of its sign-ins stands any more.
+	e.want("signing it out", 200, e.do("DELETE", "/api/sign-ins/"+line().ID, remote, owner, nil))
+	e.signIn(program)
+	if v := line(); v.Name != "Courier" || v.SignIns != 1 {
+		t.Errorf("signed in again after being signed out: %+v", v)
+	}
+	pass(400)
+	e.signIn(program)
+	if v := line(); v.Name != "Courier" || v.SignIns != 1 {
+		t.Errorf("signed in again after more than a year: %+v", v)
+	}
+
+	// Another name, or none, stays as well, whatever the sign-ins that have
+	// ended were called. The last one made may be among those.
+	newest := e.signIn(program)
+	name("Messenger")
+	e.want("the program signing itself out", 200, e.do("POST", "/api/logout", remote, newest, nil))
+	name("Post")
+	e.signIn(program)
+	if v := line(); v.Name != "Post" {
+		t.Errorf("given another name, then signed in anew: %+v", v)
+	}
+	name("")
+	e.signIn(program)
+	if v := line(); v.Name != v.Kind {
+		t.Errorf("its name taken away, then signed in anew: %+v", v)
+	}
+	name("Courier")
+
+	// It is this person's program that has the name: not another program,
+	// not the same one signed in by somebody else, and no browser, since two
+	// that look the same are two devices.
+	e.signIn("Other/1.0")
+	e.want("naming the phone", 200, e.do("PUT", "/api/sign-ins/"+e.deviceOf(e.signIn(iPhone)).ID+"/name", remote, owner, map[string]string{"name": "Kitchen phone"}))
+	second := e.signIn(iPhone)
+	if v := e.deviceOf(second); v.Name != "iPhone, Safari" {
+		t.Errorf("another phone that looks the same: %+v", v)
+	}
+	names := map[string]int{}
+	for _, v := range e.devices(owner) {
+		names[v.Name]++
+	}
+	if names["Courier"] != 1 || names["A program (Other)"] != 1 || names["Kitchen phone"] != 1 {
+		t.Errorf("the owner's list: %v", names)
+	}
+	e.signInAs("kid", "the kid's password", program)
+	for _, p := range e.everybody(owner) {
+		if p.ID == kid && (len(p.SignIns) != 1 || p.SignIns[0].Name != "A program (Relay)") {
+			t.Errorf("the same program signed in by the kid: %+v", p.SignIns)
+		}
+	}
+}
+
 func TestTheOwnerSeesAndEndsEverybodysSignIns(t *testing.T) {
 	e := newEnv(t)
 	owner := e.setup()
