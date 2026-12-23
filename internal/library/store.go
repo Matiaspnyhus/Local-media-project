@@ -143,6 +143,7 @@ func (l *look) settlePaths() {
 		}
 		if renewed && !e.fresh {
 			s.other = e.at.size != s.at.size || s.fingerprint() != "" && s.fingerprint() != e.print
+			s.old = printed{print: e.print, at: e.at}
 			// Often only its date is another.
 			renewed = s.other || s.fingerprint() == ""
 		}
@@ -431,7 +432,8 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 		if err := keepMarks(s.tx, s.folder.Path, o.rel, `f.id=?`, o.id); err != nil {
 			return err
 		}
-		twin := s.twin(o)
+		was := printed{print: o.print, at: o.at}
+		elsewhere := s.twin(o) != nil || slices.ContainsFunc(s.others(o.item, o), func(e *entry) bool { return e.is(was) })
 		switch {
 		case o.item == e.item:
 			// It was another copy of the same film.
@@ -441,9 +443,19 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 			if err := s.carry(o.item, e.item); err != nil {
 				return err
 			}
-		case twin != nil:
+		case elsewhere:
 			// It has not been replaced by this one: the same film is still
 			// there, somewhere else. Which of them is which, the names say.
+			// (So it must not go on by the name that is this one's now.)
+			if err := s.forgetFile(o); err != nil {
+				return err
+			}
+			if len(s.files[o.item]) > 0 {
+				if err := s.fitName(o.item); err != nil {
+					return err
+				}
+			}
+			return s.placeBack(t, sp)
 		case renumbered(e) && len(s.others(o.item, o)) == 0:
 			// Episodes have been renumbered after one of them was deleted.
 			// This one is known for what it is. What was watched of the one
@@ -459,6 +471,12 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 			return err
 		}
 	}
+	return s.placeBack(t, sp)
+}
+
+// placeBack is the rest of it, once the place is free.
+func (s *storing) placeBack(t *tree, sp *spot) error {
+	e := sp.from
 	if e.back {
 		// The film had been gone for a while. If in the meantime it is there
 		// a second time, as an item of its own, this is one more copy of it.
@@ -531,6 +549,15 @@ func (s *storing) call(t *tree, e *entry, name info) error {
 // same reports whether two files are known to have the same content.
 func (e *entry) same(o *entry) bool {
 	return e.print != "" && e.print == o.print && e.at.size == o.at.size
+}
+
+// is reports whether a file is what was somewhere else before. If that had
+// no fingerprint yet, the same size and date have to do.
+func (e *entry) is(was printed) bool {
+	if was.print == "" {
+		return was.at.size >= smallest && e.at == was.at
+	}
+	return e.print == was.print && e.at.size == was.at.size
 }
 
 // twins are the other files with the same content that are there too, as
@@ -656,7 +683,20 @@ func (s *storing) insert(e *entry, item string) error {
 func (s *storing) placeChanged(t *tree, sp *spot) error {
 	e := sp.entry
 	s.touched[e.item] = true
-	if twin := s.twin(e); twin != nil && twin.item != e.item && s.joins(e, twin) && len(s.files[e.item]) == 1 {
+	twin := s.twin(e)
+	if twin == nil || twin.item == e.item || !s.joins(e, twin) {
+		twin = nil
+	}
+	if twin != nil && sp.other && slices.ContainsFunc(s.others(e.item, e), func(o *entry) bool { return o.is(sp.old) }) {
+		// Two films have changed names, and the last look could see only one
+		// end of that. What was here is somewhere else now, and still the
+		// film of this item. What is here now is the other one.
+		if err := s.joinName(twin.item, sp.name); err != nil {
+			return err
+		}
+		return s.give(e, twin.item)
+	}
+	if twin != nil && len(s.files[e.item]) == 1 {
 		// It turns out to be a copy of a film that is there: the last look
 		// came while it was being copied, and took it for a new film.
 		var used bool

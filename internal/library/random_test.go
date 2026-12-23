@@ -301,14 +301,13 @@ func randomLife(t *testing.T, seed uint64) {
 			h.move(q, p)
 			h.move("x", q)
 			files[p], files[q] = renamed(files[q], p), renamed(files[p], q)
-			between := strings.HasPrefix(p, "Films/") != strings.HasPrefix(q, "Films/")
 			for _, x := range []string{p, q} {
 				// If not all of this is seen in one look (one of them may be
 				// moved on, or be in another library folder, or not have
 				// been known before), what is in the place of a film is
 				// taken for a better copy of it.
 				watched[files[x].content] = true
-				if files[x].seen == "" || between {
+				if files[x].seen == "" {
 					files[x] = file{files[x].content, false, files[x].seen, ""}
 				}
 			}
@@ -355,9 +354,6 @@ func randomLife(t *testing.T, seed uint64) {
 					// Only one end of a move will be seen. In the place of the
 					// other one there may be what looks like a better copy.
 					watched[f.content] = true
-					if g, ok := files[f.seen]; ok {
-						files[f.seen] = file{g.content, false, g.seen, g.was}
-					}
 				}
 			}
 			did("%s cannot be read", bad)

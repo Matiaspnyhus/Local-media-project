@@ -307,6 +307,17 @@ func (h *house) folder(name string) Folder {
 
 func (h *house) missing() int { return count(h.t, h.d, `SELECT count(*) FROM files WHERE missing=1`) }
 
+// unread makes a folder one that cannot be read, until it is called with "".
+func (h *house) unread(folder string) {
+	bad := h.path(folder)
+	touch = func(p string) error {
+		if folder != "" && (p == bad || strings.HasPrefix(p, bad+string(filepath.Separator))) {
+			return errors.New("the drive reports a fault")
+		}
+		return nil
+	}
+}
+
 // faulty lets a test decide what the drives do for as long as it runs.
 func faulty(t *testing.T, does func(path string) error) {
 	t.Helper()
