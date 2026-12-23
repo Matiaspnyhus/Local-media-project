@@ -32,7 +32,7 @@ This section is for a new chat that picks the project up. Everything it needs is
 **Done**
 
 - M0 to M3 are built. Two versions are published: v0.3.0 and v0.3.1. The newest is always at https://github.com/Matiaspnyhus/Local-media-project/releases/latest. The owner has checked M0 only; whether v0.3.1 is installed on the PC is not known (a test build from November never updates itself, so v0.3.1 has to be installed by hand once).
-- The jump that sometimes took 15 seconds is repaired (23 December).
+- The jump that sometimes took 15 seconds is repaired (23 December), and GitHub's Mac has confirmed it in Safari's engine: about half a second there.
 
 **Being built since 23 December: a round over the whole program**
 
@@ -49,6 +49,7 @@ The owner asked for a better design, chose the look called "film shelf" (look B 
 | The household | `prog/household` | forgotten passwords, devices, more than one person, a first day on Windows |
 | The graphics card | `prog/hw` | the test that only reports |
 | Phone to TV | in this branch | the design is settled (`docs/design/casting.md`); nothing of it is built, and nobody begins before the owner says to go on |
+| Phone and TV apps (M5) | in this branch | the design is settled (`docs/design/M5.md`); nothing of it is built. It begins with a small button, *Keep on this phone*, and then asks the owner whether an app is wanted as well |
 
 After those come the page's half of the repairs and what an ordinary evening needs (the next episode by itself, a page for a film, marks, what is new). The next version is planned as v0.4.0. **The owner was promised that no new version is published without being asked first.**
 

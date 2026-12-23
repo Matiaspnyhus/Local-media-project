@@ -80,7 +80,7 @@ Until a real TV has played a film to its end, the box and the card in Settings s
 
 ## 4. The ways to a TV, built and not built
 
-**What M5 brings.** On an Apple TV, or a TV or box with Google inside, an app on the TV itself is the better everyday way: the TV's remote in the hand, and no phone needed. M5 starts with Streamyfin and has Moonfin second. From the phone, Streamyfin's AirPlay sends only the sound (reported, December 2026) and its makers still call its Google Cast button experimental; Moonfin's AirPlay carries the picture (read). This design is for what they leave open: nothing to install and no second sign-in, any phone and the PC's browser, a film that goes on without the phone with its place kept, and TVs without an app of M5's, such as LG and Samsung sets.
+**What M5 brings.** On an Apple TV, or a TV or box with Google inside, an app on the TV itself is the better everyday way: the TV's remote in the hand, and no phone needed. M5 begins with a button on our own page that keeps a film on the phone; if that is not enough, Streamyfin and Moonfin are tried in one evening, and one of them stays (`docs/design/M5.md`). From the phone, Streamyfin's AirPlay sends only the sound (reported, December 2026) and its makers still call its Google Cast button experimental. In Moonfin, the AirPlay sign inside its player carries the picture (read); its own TV button would hand the TV the person's key, so it gets nothing from us. This design is for what they leave open: nothing to install and no second sign-in, any phone and the PC's browser, a film that goes on without the phone with its place kept, and TVs without an app of M5's, such as LG and Samsung sets.
 
 | Way | Reaches | Built | Why |
 |---|---|---|---|
@@ -559,7 +559,7 @@ Read and checked on 23 December 2026 unless another date stands there.
 - `PLAN.md`, the list of devices: the laptop's screen steered by the phone; Chromecast by slices 3 and 4; LG and Samsung sets get *AirPlay, or Google Cast on newer ones* next to TV mode.
 - `PLAN.md`, *What we are not building*: DLNA stays, now also for handing over one film. A player of our own on Cast TVs stays past 1.0.
 - `docs/design/M4.md`, decision 14, put text subtitles for AirPlay off; slice 5 takes them up.
-- `docs/design/M5.md` gives Moonfin the main list "if the casting design's first slice is there". The list now comes with slice 3; whoever needs it first builds it (12.4).
+- The function `openPlay` is shared with `docs/design/M5.md`: whoever comes first builds it. (M5 no longer needs the main list; 12.4.)
 - The lists in section 14 become `docs/checklists/TV.md` when slice 3 is built.
 
 ## 19. What was changed after two critics, and what was refused

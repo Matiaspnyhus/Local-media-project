@@ -393,3 +393,13 @@ Several pieces of this round change the database and the answers the page gets. 
 Four faults planted on purpose were all noticed (a field renamed, a length sent as text, a step of the database that loses marks, sign-ins that run out). `GET /api/folders` is left out of the list: no published page asks for it.
 
 **When a version is published:** run `left-by.py` in that folder with the published program (its first lines say how) and add the version to the list in the test.
+
+## 2026-12-23: Two designs settled, nothing of them built: apps from the App Store, and phone to TV
+
+Both were written from fresh studies, read by two critics each (one against the sources, one as a household would) and then revised. They are `docs/design/M5.md` and `docs/design/casting.md`; the last section of each says what was changed and what was refused.
+
+**Apps from the App Store (M5).** What an app gives that our page does not is one thing: a film kept on the phone for a journey. So M5 begins with a small button on our own page, *Keep on this phone*, which hands a film to Safari's own download or to the free player VLC, and then with a question to the owner: is that enough? Only if it is not, a second way into the program is built for such apps, on a port of its own that is shut until the owner opens it, and in two halves with the phone tried in between. Streamyfin and Moonfin are tried in the same evening and one of them stays. Infuse is no longer planned. Before the second way in is begun, the owner has to agree to two exceptions from the plan's rules (section 17 there).
+
+**Phone to TV.** An iPhone's own AirPlay comes with the player. For Google Cast the PC itself starts the film on the TV and the phone becomes the remote control. Nothing can be proven without a TV, so its slices wait for one, except the remote control for the laptop's own screen.
+
+What was recorded and tried for them (a real server's answers, the apps' operations, a model of our own side) is kept in this branch's history, in the parent called "notes" of the commits that keep unfinished work safe: `docs/design/round-december/next/`.
