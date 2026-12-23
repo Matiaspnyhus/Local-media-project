@@ -110,6 +110,10 @@ type Manager struct {
 	// waits for what it is to send. Then it is ended and started once more,
 	// and if that is silent too, whoever waits is told (see watcher.silence).
 	Silence time.Duration
+	// Memory is how much of the PC's memory, in bytes, a converter may fill
+	// with a film whose picture it passes on, from one piece it sends to the
+	// next (see watcher.memory and Manager.unheard).
+	Memory int64
 	// ReadRate is how many times faster than playback a film is read ahead
 	// of its viewer, and Burst how many seconds of it are read at full speed
 	// first. This package sees to it, not ffmpeg, and what the viewer is
@@ -172,14 +176,17 @@ type session struct {
 	starts  int
 	halting chan struct{} // not nil while a stop is in progress; closed when it is done
 	gone    bool          // closed for good
-	// quietFrom is the earliest chunk at which ffmpeg, started with the
-	// sound, found no sound left in the film (0 if that has not happened).
-	// Runs started there or later carry the picture alone. header is the
-	// header of the first run that carried the sound. It is the one a player
-	// is given, whatever is running: a player goes by the header it has, and
-	// that of a run without the sound says that the film has none.
-	quietFrom int
-	header    []byte
+	// lulls holds the stretches of the film that are known to have no sound.
+	// Runs started there carry the picture alone. mute says that every run
+	// does: no sound was asked for, or none could be found. patient says that
+	// the film has sound which is slow to come. All of this is in sound.go.
+	lulls         []lull
+	mute, patient bool
+	// header is the header of the first run that carried the sound. It is
+	// the one a player is given, whatever is running: a player goes by the
+	// header it has, and that of a run without the sound says that the film
+	// has none.
+	header []byte
 	// edit is what the first run's header gave as the tick of the picture's
 	// clock that is shown first; edited says that there has been a first
 	// run. Later runs are made to agree with it: see slice.
@@ -187,8 +194,10 @@ type session struct {
 	edited bool
 	// pace is how fast the picture is being converted (see Manager.Pace).
 	pace pacer
-	// said holds what the log has been told about this film (see news).
-	said map[string]bool
+	// said holds what the log has been told about this film, and notes what
+	// it is still to be told (see note).
+	said  map[string]bool
+	notes []string
 }
 
 // An ask is one request for as long as it is being waited with. Its player
@@ -236,7 +245,11 @@ type run struct {
 	next    int           // chunks low..next-1 are complete
 	last    int           // the chunk its viewer was last given; first-1 if none yet
 	swept   bool          // its chunks are no longer on the disk, though nothing here removed them
+	sound   bool          // this run carries the film's sound
 	quiet   bool          // the film has sound but this run leaves it out
+	guess   bool          // because there was none before this place when last anybody listened
+	until   int           // the chunk another run takes over at, because there is sound in it; 0 if none is known of
+	opened  bool          // the first fragment has come
 	ended   bool          // ffmpeg reached the end of the film
 	stop    chan struct{} // closed to make the reader give up
 	stopped sync.Once
@@ -247,6 +260,16 @@ type run struct {
 	trailer bool                    // ffmpeg has written what it ends every output with; only its reader looks at this
 	looks   int                     // how often it has been looked after: see watch
 	made    atomic.Int64            // up to where in the film, in milliseconds, ffmpeg says it has converted the picture
+	stuck   atomic.Bool             // ffmpeg says that it throws away what it has made, for want of the sound that goes with it
+	// listens is set while a quiet run listens for the sound (see
+	// listening), and heard is when, in milliseconds of the film, there first
+	// was some after from, where its first chunk begins; 0 if there was none.
+	// tick is how long the ticks are that it counts in, as a fraction of a
+	// second.
+	listens bool
+	heard   atomic.Int64
+	from    int64
+	tick    [2]int64
 	// silent says that the run was ended because it sent nothing while
 	// somebody waited, and told is when. The next one started for the same
 	// place is the one more try there is, which second says.
@@ -342,7 +365,7 @@ func New(ffmpeg, root string) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{ffmpeg: ffmpeg, root: root, IdleStop: 75 * time.Second, Forget: 12 * time.Hour,
-		Ahead: 50, Behind: 20, ConvertAhead: 120, ConvertBehind: 60, ReadRate: 8, Burst: 60, Silence: 30 * time.Second,
+		Ahead: 50, Behind: 20, ConvertAhead: 120, ConvertBehind: 60, ReadRate: 8, Burst: 60, Silence: 30 * time.Second, Memory: 1 << 30,
 		Log: func(string, ...any) {}, sessions: map[string]*session{}, live: map[*run]struct{}{}, stop: make(chan struct{}), clock: time.Now, lookEvery: 100 * time.Millisecond, grace: usualGrace}
 	m.done.Add(1)
 	go m.janitor()
@@ -436,7 +459,7 @@ func (m *Manager) Open(spec Spec) string {
 		// Too late: the token is as good as any other unknown one.
 		return token
 	}
-	s := &session{spec: spec, dir: filepath.Join(m.root, token), asks: map[*ask]struct{}{}}
+	s := &session{spec: spec, dir: filepath.Join(m.root, token), asks: map[*ask]struct{}{}, mute: spec.AudioTrack < 0}
 	m.touch(s)
 	m.sessions[token] = s
 	return token
@@ -546,12 +569,8 @@ func (m *Manager) Playlist(token string) ([]byte, error) {
 		return nil, ErrNoSession
 	}
 	g := s.spec.Grid
-	longest := 0.0
-	for k := range g.Cuts {
-		longest = max(longest, g.seconds(k))
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n", int(longest+0.999))
+	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n", int(g.longest()+0.999))
 	if g.LeadMs > 0 {
 		// The film proper begins after the frames it keeps from before its
 		// start: a player is asked to begin there and not to show them.
@@ -609,7 +628,13 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 	if s == nil {
 		return nil, ErrNoSession
 	}
-	a := &ask{ctx: ctx, n: n}
+	return m.answer(s, &ask{ctx: ctx, n: n})
+}
+
+// answer waits with a request until there is an answer to it. The caller
+// holds the lock; it is let go of meanwhile.
+func (m *Manager) answer(s *session, a *ask) ([]byte, error) {
+	ctx, n := a.ctx, a.n
 	s.asks[a] = struct{}{}
 	defer delete(s.asks, a)
 	last := m.clock()
@@ -667,6 +692,16 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 			})
 			continue
 		}
+		if n >= 0 && s.header == nil && !s.mute && s.lull(m.leads(s, n)) != nil {
+			// There is no sound here, so the run that makes this chunk will
+			// leave it out, and has no header that would do for the film. That
+			// comes first, then, from a run that carries the sound: a player
+			// needs it before it can make anything of the chunk.
+			if _, err := m.answer(s, &ask{ctx: ctx, n: -1}); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		at, err := m.next(s, a)
 		if err == nil && at >= 0 {
 			err = m.launch(s, a, at)
@@ -675,11 +710,11 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 			err = s.spec.tooSlow(patience)
 		}
 		if err != nil {
-			if s.news(err) {
-				m.unlocked(func() { m.Log("%s", err) })
-			}
+			s.news(err)
+			m.flush(s)
 			return nil, err
 		}
+		m.flush(s)
 		r := s.run
 		m.unlocked(func() {
 			select {
@@ -692,10 +727,16 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 	}
 }
 
-// unlocked lets go of the lock while f is at work.
+// unlocked lets go of the lock while f is at work, and locked takes it.
 func (m *Manager) unlocked(f func()) {
 	m.mu.Unlock()
 	defer m.mu.Lock()
+	f()
+}
+
+func (m *Manager) locked(f func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	f()
 }
 
@@ -762,34 +803,15 @@ func (m *Manager) next(s *session, a *ask) (at int, err error) {
 	r := s.run
 	going := r != nil && r.going() && !r.swept
 	from := m.leads(s, a.n)
-	// ffmpeg sends nothing until it has the first piece of every track.
-	// Started with the sound at a point where the sound track has already
-	// ended (in many films it stops a little before the picture does), it
-	// reads to the end of the film and has sent nothing: it ends having made
-	// no chunk, or says it cannot write the header.
-	dry := r != nil && !going && !r.quiet && s.spec.AudioTrack >= 0 && r.first > 0 && r.next == r.first &&
-		a.n >= r.first && a.n < r.first+m.reach(s) &&
-		(r.ended || strings.Contains(r.stderr.String(), "Cannot write moov atom before"))
 	switch {
-	case dry:
-		// Start again here with the picture alone, which is what a viewer
-		// who plays through to this point gets too, and remember it for the
-		// next jump.
-		if s.quietFrom == 0 || r.first < s.quietFrom {
-			s.quietFrom = r.first
-		}
-		return a.n, nil
 	case a.n < 0 && going && !r.quiet:
 		return -1, nil // every run with the sound in it begins with the header
 	case a.n < 0:
 		// Nothing is running that begins with it. The run that makes the
 		// chunk somebody waits for will, and only if nobody waits for any
 		// is one started for the header alone.
-		at = m.wanted(s, 0)
-		if r != nil && r.silent {
-			at = m.wanted(s, r.first)
-		}
-	case going && a.n >= r.low && from < r.next+m.reach(s):
+		at = m.opening(s)
+	case going && a.n >= r.low && from < r.next+m.reach(s) && (r.until == 0 || from < r.until):
 		return -1, nil // it is being made, or soon will be
 	case r != nil && !going && r.ended && a.n >= r.next:
 		// The run finished and this chunk never appeared: the film is
@@ -919,16 +941,19 @@ func reporting(a []string, spec Spec) []string {
 }
 
 // report takes in a line of ffmpeg's error output if it is a report it was
-// asked for.
+// asked for, or one that ffmpeg would otherwise make thousands of times.
 func (r *run) report(line string) bool {
-	at, ok := strings.CutPrefix(line, "made:")
-	if !ok {
-		return false
+	if at, ok := strings.CutPrefix(line, "made:"); ok {
+		if s, err := strconv.ParseFloat(at, 64); err == nil {
+			r.made.Store(int64(s * 1000))
+		}
+		return true
 	}
-	if s, err := strconv.ParseFloat(at, 64); err == nil {
-		r.made.Store(int64(s * 1000))
+	if strings.Contains(line, "Too many packets buffered for output stream 0:0") {
+		r.stuck.Store(true)
+		return true
 	}
-	return true
+	return r.listens && r.hear(line)
 }
 
 // launch starts a fresh run at startSeg for a request. The caller holds the
@@ -950,18 +975,29 @@ func (m *Manager) launch(s *session, a *ask, startSeg int) error {
 		return err // given up meanwhile: the next request starts what it needs
 	}
 	s.gen++
-	spec := s.spec
-	quiet := spec.AudioTrack >= 0 && s.quietFrom > 0 && startSeg >= s.quietFrom
-	if quiet {
-		spec.AudioTrack = -1 // no sound is left from here on: see wait
-	}
-	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: m.clock(), first: startSeg, low: startSeg, next: startSeg, last: startSeg - 1, quiet: quiet,
-		second: second, stop: make(chan struct{}), exited: make(chan struct{})}
+	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: m.clock(), first: startSeg, low: startSeg, next: startSeg, last: startSeg - 1,
+		from: s.spec.Grid.Cuts[startSeg], second: second, stop: make(chan struct{}), exited: make(chan struct{})}
 	r.stderr = &tail{report: r.report}
+	spec := s.spec
+	switch l := s.lull(startSeg); {
+	case s.mute:
+		spec.AudioTrack = -1
+	case l == nil || a.n < 0:
+		r.sound = true // (the header has to say that there is some: see opening)
+	default:
+		spec.AudioTrack, r.quiet, r.guess = -1, true, startSeg >= l.to
+		if r.listens = l.open; !l.open {
+			r.until = l.to
+		}
+	}
+	told := reporting(args(spec, startSeg), spec)
+	if r.listens {
+		told = listening(told, s.spec.AudioTrack)
+	}
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
 		return s.spec.notStarted(unwritten("its folder", err))
 	}
-	cmd := exec.Command(m.ffmpeg, reporting(args(spec, startSeg), spec)...)
+	cmd := exec.Command(m.ffmpeg, told...)
 	cmd.Stderr = r.stderr
 	p, err := start(cmd, m.grace, func() {
 		m.mu.Lock()
@@ -991,9 +1027,15 @@ func (m *Manager) pump(s *session, r *run) {
 	}
 	r.close()
 	state := r.left()
-	var news error
 	m.mu.Lock()
-	r.ended = err == nil && (state != nil && state.Success() || r.trailer && r.lingers.Load())
+	defer m.mu.Unlock()
+	ended := err == nil && (state != nil && state.Success() || r.trailer && r.lingers.Load())
+	if r.sound && !r.opened && (ended || strings.Contains(r.stderr.String(), "Cannot write moov atom before")) {
+		// It has read to the end of the film, and no sound came.
+		m.dry(s, r, len(s.spec.Grid.Cuts), false)
+	} else if r.ended = ended; ended && r.listens && r.heard.Load() == 0 {
+		s.hush(lull{r.first, len(s.spec.Grid.Cuts), false}) // so has this one
+	}
 	if r.wanted() && !r.ended { // (one that was told to end has nothing to explain)
 		ended := ""
 		if err == nil || errors.Is(err, errBrokeOff) {
@@ -1003,16 +1045,9 @@ func (m *Manager) pump(s *session, r *run) {
 			}
 		}
 		r.why = s.spec.trouble(err, ended, s.spec.said(r.stderr))
-		if s.news(r.why) {
-			news = r.why
-		}
+		s.news(r.why)
 	}
-	m.mu.Unlock()
-	if news != nil {
-		m.Log("%s", news)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.flush(s)
 	close(r.exited)
 	m.settle(r)
 	if r.leftOver {
@@ -1052,15 +1087,22 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	grid := s.spec.Grid
 	converted := s.spec.Convert != nil
 	var header []byte
-	var video videoTrack
+	var video, audio track
 	var move int64 // added to the time each fragment's picture is stamped with: see below
 	var f *os.File
 	cur, skip := -1, false
 	half := false // an index has come, and its data has not
 	name := func() string { return "chunk " + strconv.Itoa(cur) }
+	over := func(seg int) (yes bool) {
+		m.locked(func() { yes = m.back(s, r, seg) })
+		return yes
+	}
 	finish := func() error {
 		if f == nil {
 			return nil
+		}
+		if r.quiet && over(cur) {
+			return errStopped
 		}
 		err := f.Close()
 		f = nil
@@ -1086,6 +1128,9 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			}
 			s.pace.made(time.Duration(film)*time.Millisecond, m.clock())
 		}
+		if r.listens && r.heard.Load() == 0 {
+			s.hush(lull{r.first, cur + 1, true})
+		}
 		m.mu.Unlock()
 		return nil
 	}
@@ -1096,6 +1141,13 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	}()
 	for {
 		typ, raw, payload, err := boxHeader(br)
+		if err == errOddOutput && typ == "moof" && r.sound && !r.opened {
+			// The index is so long that ffmpeg could not write how long it
+			// is: it is of all the picture up to where the sound is back, or up
+			// to the end of the film. Which of the two it is, it does not say.
+			m.locked(func() { m.dry(s, r, r.first+1, true) })
+			return errStopped
+		}
 		if err == io.EOF && !half {
 			if f != nil && !r.complete() {
 				return errBrokeOff
@@ -1115,11 +1167,11 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				return broken(err)
 			}
 			if typ == "moov" {
-				video = findVideo(body)
+				video, audio = findVideo(body), findTrack(body, "soun")
 				// A player keeps the header it was given first and reads
 				// every later chunk by it. One number in the header can
 				// differ from run to run: the tick of the picture's clock
-				// that is shown first (see videoTrack.edit), which depends on
+				// that is shown first (see track.edit), which depends on
 				// the frame a run happens to begin with. So every run is made
 				// to agree with the session's first: its header is given the
 				// first run's number, and the time each of its fragments is
@@ -1137,9 +1189,9 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				}
 			}
 			header = append(append(header, raw...), body...)
-			if typ == "moov" {
+			if typ == "moov" && !r.sound && !r.quiet {
 				m.mu.Lock()
-				if !r.quiet && s.header == nil {
+				if s.header == nil {
 					s.header = header
 				}
 				m.mu.Unlock()
@@ -1153,6 +1205,26 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			if _, err := io.ReadFull(br, body); err != nil {
 				return broken(err)
 			}
+			var sound span // of the first fragment, if the run carries the sound
+			opens := r.sound && !r.opened
+			if opens {
+				// ffmpeg has waited with this one until it had some of the
+				// sound. If there is none in it, it has read to the end of the
+				// film, and there was none to be had.
+				at, _, ok := fragmentStart(body, audio)
+				if !ok {
+					m.locked(func() { m.dry(s, r, len(grid.Cuts), false) })
+					return errStopped
+				}
+				at -= float64(grid.shift())
+				sound = span{at, at + fragmentLength(body, audio)}
+				r.opened = true
+				m.locked(func() {
+					if s.header == nil {
+						s.header = header
+					}
+				})
+			}
 			seg := max(cur, r.first)
 			if converted {
 				ms, stamp, ok := fragmentStart(body, video)
@@ -1162,9 +1234,13 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				if move != 0 {
 					setNumber(stamp, number(stamp)+move)
 				}
+				ms -= float64(grid.shift())
 				var lead bool
-				if seg, lead, err = latticeChunk(grid, r.first, cur, ms-float64(grid.shift())); err != nil {
+				if seg, lead, err = latticeChunk(grid, r.first, cur, ms); err != nil {
 					return err
+				}
+				if opens && m.heldUp(s, r, span{ms, ms + fragmentLength(body, video)}, sound, lead) {
+					return errStopped
 				}
 				if lead {
 					skip = true // the lead-in before the chunk that was asked for
@@ -1173,9 +1249,13 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				skip = false
 			} else {
 				if ms, stamp, ok := fragmentStart(body, video); ok {
-					seg = grid.index(ms - float64(grid.shift()))
+					ms -= float64(grid.shift())
+					seg = grid.index(ms)
 					if move != 0 {
 						setNumber(stamp, number(stamp)+move)
+					}
+					if opens && m.heldUp(s, r, span{ms, ms + fragmentLength(body, video)}, sound, seg < r.first) {
+						return errStopped
 					}
 				}
 				if cur < 0 && seg < r.first {
@@ -1197,6 +1277,9 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			if seg != cur {
 				if err := finish(); err != nil {
 					return err
+				}
+				if r.quiet && over(seg) {
+					return errStopped
 				}
 				if m.inChunk != nil {
 					m.inChunk(r, seg)

@@ -5,8 +5,10 @@ import (
 )
 
 // Every converter is looked after for as long as it is there. It is ended
-// here when it has fallen silent while somebody waits for it, and its output
-// is closed here when that does not end with it.
+// here when it has fallen silent while somebody waits for it, when it waits
+// for sound that does not come (see Manager.unheard), and before it fills
+// the PC's memory. And its output is closed here when that does not end with
+// it.
 
 // napping is how much time has to pass between two looks for this program
 // itself to have been stopped meanwhile: the PC was asleep, or had no time
@@ -28,7 +30,10 @@ type watcher struct {
 	got, alive time.Time
 	was        usage
 	read, made int64
-	asked      time.Time // when the system was last asked what it uses
+	// least is the memory it took up when it had last sent something, and 0
+	// if it has not sent anything yet.
+	least int64
+	asked time.Time // when the system was last asked what it uses
 }
 
 func (m *Manager) watch(s *session, r *run) {
@@ -41,7 +46,7 @@ func (m *Manager) watch(s *session, r *run) {
 			return
 		case <-tick.C:
 			w.ending()
-			w.silence()
+			w.look()
 			w.took = r.took.Load()
 		}
 	}
@@ -60,6 +65,74 @@ func (w *watcher) ending() {
 	case time.Since(w.over) >= w.r.grace.parting:
 		w.r.close()
 	}
+}
+
+// look finds out what a converter has done since the last look, and ends it
+// if it has to be ended.
+func (w *watcher) look() {
+	m, s, r := w.m, w.s, w.r
+	if !r.going() || r.isGone() {
+		return
+	}
+	var now usage
+	known, waits := false, r.waits.Load()
+	if waits && time.Since(w.asked) >= usageEvery {
+		var err error
+		if now, err = used(r.cmd.Process.Pid); err != nil {
+			now = w.was
+			now.processor += time.Second // nobody can say that it is not at work
+		}
+		known, w.asked = true, time.Now()
+	}
+	took, made := r.took.Load(), r.made.Load()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	defer m.flush(s)
+	at := m.clock()
+	if took != w.took || made != w.made || r.held || w.at.IsZero() || at.Sub(w.at) > napping {
+		w.got, w.alive = at, at
+	}
+	w.at, w.made = at, made
+	if known {
+		if now.read-w.read >= 1<<10 { // (a program's threads may read a few bytes from each other)
+			w.got, w.alive, w.read = at, at, now.read
+		}
+		if now.processor-w.was.processor >= 100*time.Millisecond || max(now.memory-w.was.memory, w.was.memory-now.memory) >= 8<<20 {
+			w.alive = at
+		}
+		if w.alive.Equal(at) {
+			w.was = now
+		}
+		if took != w.took {
+			w.least = now.memory
+		}
+	}
+	if known || !waits {
+		r.looks++
+	}
+	if r.listens && r.next == r.first && m.back(s, r, r.first) {
+		return // there is sound here: the picture is not to be sent without it
+	}
+	m.unheard(s, r, now.memory, made, at.Sub(r.began))
+	w.memory(now.memory)
+	w.silence()
+}
+
+// memory ends a converter that takes up more and more of the PC's memory
+// and sends nothing. ffmpeg keeps what it passes on until a piece of it is
+// whole, which it is at the picture's next key frame. In a film that has
+// next to none, everything that is left would be one piece. (In a picture
+// that is converted they are where they were asked for. What ffmpeg needs to
+// convert a large picture is a lot, but it does not grow.)
+func (w *watcher) memory(now int64) {
+	r := w.r
+	if w.s.spec.Convert != nil || now-w.least <= w.m.Memory || !r.going() {
+		return
+	}
+	r.why = w.s.spec.tooMuch(now)
+	r.kill()
+	w.s.news(r.why)
 }
 
 // silence ends a converter that sends nothing while somebody waits for what
@@ -81,43 +154,7 @@ func (w *watcher) ending() {
 //     it is not its fault that nothing comes.
 func (w *watcher) silence() {
 	m, s, r := w.m, w.s, w.r
-	if !r.going() || r.isGone() {
-		return
-	}
-	var now usage
-	known, waits := false, r.waits.Load()
-	if waits && time.Since(w.asked) >= usageEvery {
-		var err error
-		if now, err = used(r.cmd.Process.Pid); err != nil {
-			now = w.was
-			now.processor += time.Second // nobody can say that it is not at work
-		}
-		known, w.asked = true, time.Now()
-	}
-	took, made := r.took.Load(), r.made.Load()
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	at := m.clock()
-	if took != w.took || made != w.made || r.held || w.at.IsZero() || at.Sub(w.at) > napping {
-		w.got, w.alive = at, at
-	}
-	w.at, w.made = at, made
-	if known {
-		if now.read-w.read >= 1<<10 { // (a program's threads may read a few bytes from each other)
-			w.got, w.alive, w.read = at, at, now.read
-		}
-		if now.processor-w.was.processor >= 100*time.Millisecond || max(now.memory-w.was.memory, w.was.memory-now.memory) >= 8<<20 {
-			w.alive = at
-		}
-		if w.alive.Equal(at) {
-			w.was = now
-		}
-	}
-	if known || !waits {
-		r.looks++
-	}
-	if !m.awaited(s, r) {
+	if !r.going() || !m.awaited(s, r) {
 		return
 	}
 	most := m.Silence
@@ -125,19 +162,16 @@ func (w *watcher) silence() {
 		most /= 2
 	}
 	switch {
-	case at.Sub(w.alive) >= most:
+	case w.at.Sub(w.alive) >= most:
 		r.why = s.spec.nothingCame(most, r.second)
-	case at.Sub(w.got) >= 2*most:
+	case w.at.Sub(w.got) >= 2*most:
 		r.why = s.spec.nothingCameOfIt(2*most, r.second)
 	default:
 		return
 	}
-	r.silent, r.told = true, at
+	r.silent, r.told = true, w.at
 	r.kill()
-	if s.news(r.why) {
-		why := r.why
-		m.unlocked(func() { m.Log("%s", why) })
-	}
+	s.news(r.why)
 }
 
 // awaited reports whether somebody is waiting for what a run is to send.

@@ -345,16 +345,30 @@ func standInMute(ms float64) []byte {
 	return append(standInIndex(ms, false), standInData(ms)...)
 }
 
+// standInLate is a fragment with the picture from one moment to another, and
+// 32 milliseconds of sound that begin at a third.
+func standInLate(from, to, sound float64) []byte {
+	return append(standInIndexOf(span{from, to}, &span{sound, sound + 32}), standInData(from)...)
+}
+
 // standInIndex is a fragment's index, and standInData the data it is of.
 func standInIndex(ms float64, sound bool) []byte {
-	ticks := uint32(math.Round((ms + clockShiftMs) * standInScale / 1000))
-	of := func(id, at uint32) []byte {
-		return box("traf", box("tfhd", u32(0x020000, id)), box("tfdt", u32(0x01000000, 0, at)), box("trun", u32(0x000201, 1, 0, 300)))
-	}
 	if !sound {
-		return box("moof", box("mfhd", u32(0, 1)), of(1, ticks))
+		return standInIndexOf(span{ms, ms + 40}, nil)
 	}
-	return box("moof", box("mfhd", u32(0, 1)), of(1, ticks), of(2, ticks*2))
+	return standInIndexOf(span{ms, ms + 40}, &span{ms, ms + 32})
+}
+
+func standInIndexOf(picture span, sound *span) []byte {
+	of := func(id, scale uint32, s span) []byte {
+		ticks := func(ms float64) uint32 { return uint32(math.Round(ms * float64(scale) / 1000)) }
+		at := ticks(s.from + clockShiftMs)
+		return box("traf", box("tfhd", u32(0x020008, id, ticks(s.to+clockShiftMs)-at)), box("tfdt", u32(0x01000000, 0, at)), box("trun", u32(0x000201, 1, 0, 300)))
+	}
+	if sound == nil {
+		return box("moof", box("mfhd", u32(0, 1)), of(1, standInScale, picture))
+	}
+	return box("moof", box("mfhd", u32(0, 1)), of(1, standInScale, picture), of(2, 48000, *sound))
 }
 
 func standInData(ms float64) []byte {
@@ -395,7 +409,10 @@ func (a *actor) from(spec Spec) int {
 }
 
 // mute says whether a stand-in was started for the picture alone.
-func (a *actor) mute() bool { return !strings.Contains(strings.Join(a.Args, " "), " 0:a:") }
+func (a *actor) mute() bool {
+	sends, _, _ := strings.Cut(strings.Join(a.Args, " "), " pipe:1") // after that it may be told to listen for the sound
+	return !strings.Contains(sends, " 0:a:")
+}
 
 // The stand-in of a test that is cut off, by a time limit or by whoever
 // runs it, goes with it: it does not stay behind on the machine for good.
@@ -405,7 +422,7 @@ func TestAStandInDoesNotOutliveTheTestProgram(t *testing.T) {
 	const cutOff = "LM_HLS_CUT_OFF"
 	if os.Getenv(cutOff) != "" {
 		// Inside: a stand-in stays, waiting for its end; and so does this.
-		m, _ := standIn(t, true, standInHeader())
+		m, _ := standIn(t, true, standInHeader(), standInFragment(0))
 		m.Init(context.Background(), m.Open(standInSpec(t)))
 		select {}
 	}
@@ -448,7 +465,7 @@ func TestASessionKeepsItsOwnCopyOfHowToConvert(t *testing.T) {
 	told := make(chan []string, 1)
 	m, _ := stage(t, func(a *actor) {
 		told <- a.Args
-		a.send(standInHeader())
+		a.send(standInHeader(), standInFragment(0))
 	})
 	spec := standInSpec(t)
 	token := m.Open(spec)

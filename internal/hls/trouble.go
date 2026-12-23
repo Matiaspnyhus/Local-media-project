@@ -144,6 +144,15 @@ func (spec Spec) tooSlow(waited time.Duration) *Trouble {
 	}
 }
 
+// tooMuch is the Trouble when the converter has filled as much of the PC's
+// memory as it may, and sent nothing.
+func (spec Spec) tooMuch(memory int64) *Trouble {
+	return &Trouble{
+		Say: "The PC cannot go on with " + spec.title() + " from this point: it would have to hold too much of it in its memory at once. Skip ahead a little, or press play again.",
+		Err: fmt.Errorf("%s took up %d MB of memory and sent nothing", spec.converter(false), memory>>20),
+	}
+}
+
 // lost is the Trouble when the chunks are gone from the disk as soon as
 // they are made.
 func (spec Spec) lost() *Trouble {
@@ -157,21 +166,40 @@ func (spec Spec) lost() *Trouble {
 // by where it is in memory, which differs from run to run.
 var inMemory = regexp.MustCompile(`0x[0-9a-f]+`)
 
-// news reports whether an error is a trouble this session has not had
-// before, so that the log says it once however often it happens: a player
-// that gets no answer asks again, and again. The caller holds the lock.
-func (s *session) news(err error) bool {
+// news has the log told of an error, if it is a trouble. The caller holds
+// the lock.
+func (s *session) news(err error) {
 	var t *Trouble
-	if !errors.As(err, &t) {
-		return false
+	if errors.As(err, &t) {
+		s.note(inMemory.ReplaceAllString(t.Error(), ""), t.Error())
 	}
-	text := inMemory.ReplaceAllString(t.Error(), "")
-	if s.said[text] {
-		return false
+}
+
+// note keeps a line for the log, unless there has been the same about this
+// film before: a player that gets no answer asks again, and again. what says
+// which lines are the same. The caller holds the lock, and sees to it that
+// the line is written (see flush).
+func (s *session) note(what, line string) {
+	if s.said[what] {
+		return
 	}
 	if s.said == nil {
 		s.said = map[string]bool{}
 	}
-	s.said[text] = true
-	return true
+	s.said[what] = true
+	s.notes = append(s.notes, line)
+}
+
+// flush writes what a session has for the log. The caller holds the lock;
+// it is let go of meanwhile, if there is anything to write.
+func (m *Manager) flush(s *session) {
+	for len(s.notes) > 0 {
+		notes := s.notes
+		s.notes = nil
+		m.unlocked(func() {
+			for _, line := range notes {
+				m.Log("%s", line)
+			}
+		})
+	}
 }

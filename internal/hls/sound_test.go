@@ -1,0 +1,572 @@
+package hls
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Stretches of a film that have no sound.
+
+// hushed directs the stand-in for a film whose sound ends before chunk
+// from. Started there or later with the sound, ffmpeg reads to the end of
+// the film, and what it then sends depends on the sound; see dryEnds.
+func hushed(spec Spec, from int, atTheEnd func(a *actor, spec Spec)) func(a *actor) {
+	return func(a *actor) {
+		n := a.from(spec)
+		switch {
+		case a.mute():
+			a.send(standInMuteHeader())
+			for k := n; k < len(spec.Grid.Cuts); k++ {
+				a.send(standInMute(float64(spec.Grid.Cuts[k])))
+			}
+		case n < from:
+			a.send(chunksFrom(spec, n)...)
+		default:
+			atTheEnd(a, spec)
+		}
+		a.quit(0)
+	}
+}
+
+// dryEnds is what ffmpeg has been seen to do when it was started with the
+// sound where there is none any more, once it has read to the end.
+var dryEnds = map[string]func(a *actor, spec Spec){
+	"it sends nothing": func(*actor, Spec) {},
+	// With sound it converts: all the rest as one fragment, and a header.
+	"it sends the picture in one piece": func(a *actor, spec Spec) {
+		a.send(standInHeader(), standInMute(float64(spec.Grid.Cuts[a.from(spec)])-100))
+	},
+	// With AC-3 sound it passes on: the beginning of a header.
+	"it cannot write the header": func(a *actor, _ Spec) {
+		a.say("[mp4 @ 0x5581] Cannot write moov atom before AC3 packets. Set the delay_moov flag to fix this.\n")
+		a.send(box("ftyp", []byte("isom"), u32(512), []byte("isomiso6mp41")), u32(0), []byte("moov"))
+	},
+}
+
+// straggler is one thing more that it does, if whoever wrote the film kept
+// the last bit of its sound back until all of the picture was written: all
+// the rest as one fragment, and with it that bit of sound, of long before.
+func straggler(a *actor, spec Spec) {
+	a.send(standInHeader(), standInLate(float64(spec.Grid.Cuts[a.from(spec)])-100, float64(spec.Grid.EndMs), 16000))
+}
+
+// Somebody opens a film at a place where its sound has already ended: the
+// player asks for the header and for one chunk, or two, at the same moment.
+// All of it is given: the chunks, with the picture alone, and the header of
+// the film as it is, with the sound in it, for when the viewer goes back.
+func TestAFilmOpenedWhereItsSoundHasEnded(t *testing.T) {
+	film := standInSpec(t)
+	ends := maps.Clone(dryEnds)
+	ends["there is a bit of sound from before"] = straggler
+	for how, atTheEnd := range ends {
+		for _, spec := range []Spec{untouched(film), film} {
+			for _, order := range [][]int{{-1, 7, 8}, {8, 7, -1}, {7, -1}, {-1, 7}} {
+				m, logged := stage(t, hushed(spec, 6, atTheEnd))
+				token := m.Open(spec)
+				got := map[int]<-chan answer{}
+				for _, n := range order {
+					got[n], _ = asking(t, m, token, n)
+				}
+				for _, n := range order {
+					a := <-got[n]
+					switch {
+					case a.err != nil:
+						t.Errorf("%s; asked for %v at once: %d: %v", how, order, n, a.err)
+					case n < 0 && !bytes.Equal(a.b, standInHeader()):
+						t.Errorf("%s; asked for %v at once: the header is not the one with the sound in it", how, order)
+					case n >= 0 && !bytes.Equal(a.b, standInMute(float64(spec.Grid.Cuts[n]))):
+						t.Errorf("%s; asked for %v at once: chunk %d is not that chunk without the sound", how, order, n)
+					}
+				}
+				if text := logged(); text != "" {
+					t.Errorf("%s; logged: %s", how, text)
+				}
+			}
+		}
+	}
+}
+
+// listens says whether a stand-in was told to say when there is sound.
+func (a *actor) listens() bool {
+	return a.after("-f") == "mp4" && strings.HasSuffix(strings.Join(a.Args, " "), "-f framecrc pipe:2")
+}
+
+// sounds has a stand-in say, as ffmpeg does, that there is sound at these
+// milliseconds of the film.
+func (a *actor) sounds(ms ...int) {
+	text := "#software: Lavf60.16.100\n#tb 0: 1/1000\n#media_type 0: audio\n"
+	for _, at := range ms {
+		text += fmt.Sprintf("0, %10d, %10d, %8d, %8d, 0x532bc638\n", at, at, 32, 418)
+	}
+	a.say(text)
+}
+
+// inOrder asks for these chunks one after the other, as somebody who
+// watches does, and says which of them came with sound: "3+ 4- 5-".
+func inOrder(t *testing.T, m *Manager, token string, spec Spec, ns ...int) string {
+	t.Helper()
+	var got []string
+	for _, n := range ns {
+		b, err := m.Segment(patient(t), token, n)
+		at := float64(spec.Grid.Cuts[n])
+		switch {
+		case err != nil:
+			got = append(got, fmt.Sprintf("%d: %v", n, err))
+		case bytes.Equal(b, standInFragment(at)):
+			got = append(got, fmt.Sprintf("%d+", n))
+		case bytes.Equal(b, standInMute(at)):
+			got = append(got, fmt.Sprintf("%d-", n))
+		default:
+			got = append(got, fmt.Sprintf("%d: not that chunk", n))
+		}
+	}
+	return strings.Join(got, " ")
+}
+
+// The sound of a film pauses, and a viewer jumps into the pause. ffmpeg
+// waits for the sound to come back, and then sends the picture up to there
+// in one piece. That piece is of no use: what belongs to the chunk that was
+// asked for cannot be cut out of it. The viewer gets the picture of the
+// pause chunk by chunk, and the sound is back with the chunk after the one
+// it begins in, without anybody having to jump.
+func TestAJumpIntoAPauseOfTheSound(t *testing.T) {
+	film := standInSpec(t)
+	for _, spec := range []Spec{untouched(film), film} {
+		cuts := spec.Grid.Cuts
+		m, logged := stage(t, func(a *actor) {
+			n := a.from(spec)
+			switch {
+			case a.mute():
+				a.send(standInMuteHeader())
+			case n >= 3 && n < 7:
+				// The sound is back at 19 seconds, in chunk 6.
+				a.send(standInHeader(), standInLate(float64(cuts[n])-100, float64(cuts[7]), 19000))
+				n = 7
+			default:
+				a.send(standInHeader())
+			}
+			for k := n; k < len(cuts); k++ {
+				if a.mute() || k >= 3 && k < 7 {
+					a.send(standInMute(float64(cuts[k])))
+				} else {
+					a.send(standInFragment(float64(cuts[k])))
+				}
+			}
+			a.quit(0)
+		})
+		m.Ahead, m.ConvertAhead = 1, 3 // the converter stays by the viewer, so that a jump is one
+		token := m.Open(spec)
+		if got := inOrder(t, m, token, spec, 3, 4, 5, 6, 7, 8); got != "3- 4- 5- 6- 7+ 8+" {
+			t.Errorf("after a jump into the pause: %s", got)
+		}
+		if n := startsOf(m, token); n != 3 {
+			t.Errorf("the converter was started %d times, want 3: with the sound, without, and with it again", n)
+		}
+		if got := inOrder(t, m, token, spec, 0, 1); got != "0+ 1+" {
+			t.Errorf("back at the start: %s", got)
+		}
+		// The pause is known now.
+		before := startsOf(m, token)
+		if got := inOrder(t, m, token, spec, 5, 6, 7); got != "5- 6- 7+" || startsOf(m, token) != before+2 {
+			t.Errorf("a second jump into the pause: %s, with %d starts, want 2", got, startsOf(m, token)-before)
+		}
+		if header, err := m.Init(patient(t), token); err != nil || !bytes.Equal(header, standInHeader()) {
+			t.Errorf("the header is not the one with the sound in it (%v)", err)
+		}
+		if text := logged(); text != "" {
+			t.Errorf("logged: %s", text)
+		}
+	}
+}
+
+// ffmpeg, started where there is no sound for a long while, keeps all it
+// reads in memory until there is some. It is not left to fill the PC's
+// memory with a film: long before that the picture is sent without the
+// sound, by a converter that also listens. When there is sound again, it is
+// back too. The header that was asked for at the same moment comes as well.
+func TestAConverterThatWaitsForSoundDoesNotFillTheMemory(t *testing.T) {
+	const mb = 1 << 20
+	spec := untouched(standInFilm(t, 20))
+	cuts := spec.Grid.Cuts
+	grew, heard := make(chan *actor, 9), make(chan struct{})
+	m, logged := stage(t, func(a *actor) {
+		n := a.from(spec)
+		switch {
+		case a.listens() && n == 12:
+			a.send(standInMuteHeader(), standInMute(float64(cuts[12])), standInMute(float64(cuts[13])))
+			a.sounds(36000, 42500, 42532)
+			<-heard
+			for k := 14; k < len(cuts); k++ {
+				a.send(standInMute(float64(cuts[k])))
+			}
+		case a.mute():
+			t.Errorf("a converter was started at chunk %d without the sound, and does not listen for it", n)
+		case n == 12:
+			a.do(toGrow, []byte{50})
+			a.do(toGrow, []byte{50})
+			grew <- a
+		default:
+			a.send(chunksFrom(spec, n)...)
+		}
+	})
+	m.Memory = 80 * mb
+	token := m.Open(spec)
+	chunk, _ := asking(t, m, token, 12)
+	header, _ := asking(t, m, token, -1)
+	if a := <-chunk; a.err != nil || !bytes.Equal(a.b, standInMute(float64(cuts[12]))) {
+		t.Fatalf("the chunk that was asked for: %d bytes, %v", len(a.b), a.err)
+	}
+	if a := <-header; a.err != nil || !bytes.Equal(a.b, standInHeader()) {
+		t.Errorf("the header that was asked for with it: %d bytes, %v", len(a.b), a.err)
+	}
+	select {
+	case <-(<-grew).gone:
+	case <-time.After(30 * time.Second):
+		t.Error("the converter that takes up more and more memory is still there")
+	}
+	if text := logged(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "no sound came of film.mkv from 0:00:36 on") {
+		t.Errorf("logged: %q", text)
+	}
+	running(t, m, token, "it has heard the sound", func(s *session, r *run) bool { return r.heard.Load() == 42500 })
+	close(heard)
+	if got := inOrder(t, m, token, spec, 13, 14, 15, 16); got != "13- 14- 15+ 16+" {
+		t.Errorf("going on from there, with sound from 42.5 seconds on, in chunk 14: %s", got)
+	}
+}
+
+// With a picture that is converted it is not memory that runs out, but
+// time: all of it would be converted before any is sent. ffmpeg says how
+// far it is, and more than a second past the chunk that was asked for is too
+// far: the first of it would have been sent when that chunk began.
+func TestAConvertedPictureIsNotKeptWaitingForSound(t *testing.T) {
+	spec := standInFilm(t, 20)
+	cuts := spec.Grid.Cuts
+	far := make(chan *actor, 9)
+	m, logged := stage(t, func(a *actor) {
+		n := a.from(spec)
+		switch {
+		case a.mute():
+			a.send(standInMuteHeader())
+			for k := n; k < len(cuts); k++ {
+				a.send(standInMute(float64(cuts[k])))
+			}
+			a.quit(0)
+		case n >= 12:
+			a.say("made:40.007\n") // the chunk ends at 39.039
+			far <- a
+		default:
+			a.send(chunksFrom(spec, n)...)
+		}
+	})
+	m.ConvertAhead = 3
+	clock := byHand(m)
+	token := m.Open(spec)
+	got, _ := asking(t, m, token, 12)
+	a := <-far
+	running(t, m, token, "it has said how far it is", func(s *session, r *run) bool { return r.made.Load() == 40007 })
+	pass(t, m, clock, time.Second)
+	waiting(t, got, "not a second past the chunk yet")
+	a.say("made:40.049\n")
+	if a := <-got; a.err != nil || !bytes.Equal(a.b, standInMute(float64(cuts[12]))) {
+		t.Fatalf("the chunk that was asked for: %d bytes, %v", len(a.b), a.err)
+	}
+	if n := startsOf(m, token); n != 3 {
+		t.Errorf("the converter was started %d times, want 3: with the sound, for the header, and without the sound", n)
+	}
+	if text := logged(); strings.Count(text, "\n") != 1 {
+		t.Errorf("logged: %q", text)
+	}
+	if got := inOrder(t, m, token, spec, 13, 14, 15, 16, 17, 18, 19); got != "13- 14- 15- 16- 17- 18- 19-" {
+		t.Errorf("going on from there: %s", got)
+	}
+	// It has listened to the end, and there was no more sound: that is known
+	// now, for the whole rest of the film.
+	before := startsOf(m, token)
+	if got := inOrder(t, m, token, spec, 2, 16); got != "2+ 16-" || startsOf(m, token) != before+2 {
+		t.Errorf("back, and there again: %s, with %d starts, want 2", got, startsOf(m, token)-before)
+	}
+}
+
+// 6.1.1 keeps so much of the picture and no more. Then it throws away the
+// rest, and says so for each frame. That is not waited with, nor is it for
+// the log.
+func TestAConverterThatThrowsThePictureAway(t *testing.T) {
+	spec := untouched(standInSpec(t))
+	m, logged := stage(t, func(a *actor) {
+		switch n := a.from(spec); {
+		case a.mute():
+			a.send(standInMuteHeader(), standInMute(float64(spec.Grid.Cuts[n])), standInMute(float64(spec.Grid.Cuts[n+1])))
+		case n >= 6:
+			a.say(strings.Repeat("[vost#0:0/copy @ 0x5581] Too many packets buffered for output stream 0:0.\n[vost#0:0/copy @ 0x5581] Error submitting a packet to the muxer\n", 100))
+		default:
+			a.send(chunksFrom(spec, n)...)
+		}
+	})
+	m.Ahead = 1 // the converter stays by the viewer, so that a jump is one
+	token := m.Open(spec)
+	if got := inOrder(t, m, token, spec, 0, 7); got != "0+ 7-" {
+		t.Errorf("a jump to where there is no sound: %s", got)
+	}
+	if text := logged(); strings.Count(text, "\n") != 1 || strings.Contains(text, "Too many") {
+		t.Errorf("logged: %q", text)
+	}
+}
+
+// Nobody saw the silence end, so it is taken to go on: a viewer who jumps
+// further into it does not wait again for sound that does not come. And if
+// there is sound at that place, it is heard before anything is given out, and
+// the viewer gets it.
+func TestAJumpFurtherIntoASilence(t *testing.T) {
+	spec := standInFilm(t, 20)
+	cuts := spec.Grid.Cuts
+	m, logged := stage(t, func(a *actor) {
+		n := a.from(spec)
+		switch {
+		case a.mute():
+			if n >= 16 && a.listens() {
+				a.sounds(int(cuts[n]) + 20)
+				return
+			}
+			a.send(standInMuteHeader())
+			for k := n; k < len(cuts); k++ {
+				a.send(standInMute(float64(cuts[k])))
+			}
+		case n >= 4 && n < 16:
+			a.say(fmt.Sprintf("made:%.3f\n", float64(cuts[n]+15000)/1000))
+			return
+		default:
+			a.send(chunksFrom(spec, n)...)
+		}
+		a.quit(0)
+	})
+	m.ConvertAhead = 3 // the converter stays by the viewer, so that a jump is one
+	token := m.Open(spec)
+	starts := 0
+	for _, jump := range []struct {
+		to     int
+		got    string
+		starts int
+	}{
+		{0, "0+", 1},
+		{5, "5-", 2},   // with the sound, and without
+		{12, "12-", 1}, // without
+		{17, "17+", 2}, // without, and with
+		{19, "19+", 0},
+		{8, "8-", 2}, // that there is sound at 17 says nothing about 8
+	} {
+		if got := inOrder(t, m, token, spec, jump.to); got != jump.got {
+			t.Errorf("a jump to chunk %d: %s, want %s", jump.to, got, jump.got)
+		}
+		if n := startsOf(m, token) - starts; n != jump.starts {
+			t.Errorf("a jump to chunk %d: the converter was started %d times, want %d", jump.to, n, jump.starts)
+		}
+		starts = startsOf(m, token)
+	}
+	m.mu.Lock()
+	patient := m.sessions[token].patient
+	m.mu.Unlock()
+	if patient {
+		t.Error("the sound of this film is taken to be slow to come")
+	}
+	if text := logged(); strings.Count(text, "\n") != 1 {
+		t.Errorf("logged: %q", text)
+	}
+}
+
+// The sound is there after all, only far behind its picture in the file.
+// The converter that listens finds out, and from then on the ones that
+// carry the sound are given the time they need.
+func TestSoundThatIsStoredFarBehindItsPicture(t *testing.T) {
+	spec := standInFilm(t, 20)
+	cuts := spec.Grid.Cuts
+	carrier := make(chan *actor, 9)
+	m, _ := stage(t, func(a *actor) {
+		n := a.from(spec)
+		switch {
+		case a.listens():
+			a.sounds(int(cuts[n])-15, int(cuts[n])+17)
+		case n >= 12:
+			a.say(fmt.Sprintf("made:%.3f\n", float64(cuts[n]+15000)/1000))
+			carrier <- a
+		default:
+			a.send(chunksFrom(spec, n)...)
+		}
+	})
+	clock := byHand(m)
+	token := m.Open(spec)
+	got, _ := asking(t, m, token, 12)
+	first, second := <-carrier, <-carrier
+	if from := second.from(spec); first == second || from != 12 || second.mute() {
+		t.Errorf("a converter was started at chunk %d after the sound was heard (without the sound: %v), want 12", from, second.mute())
+	}
+	pass(t, m, clock, 10*time.Second)
+	waiting(t, got, "the converter with the sound is only 15 seconds ahead")
+	second.send(chunksFrom(spec, 12)...)
+	if a := <-got; a.err != nil || !bytes.Equal(a.b, standInFragment(float64(cuts[12]))) {
+		t.Fatalf("the chunk that was asked for: %d bytes, %v", len(a.b), a.err)
+	}
+	if got := inOrder(t, m, token, spec, 13, 14, 15); got != "13+ 14+ 15+" {
+		t.Errorf("going on from there: %s", got)
+	}
+}
+
+// A chunk that is whole when the sound of its place has just been heard is
+// not given out without it. (Here nobody but the one who cuts the chunks
+// looks: the other is on its rounds once an hour.)
+func TestNoChunkIsGivenWithoutTheSoundThatIsThere(t *testing.T) {
+	film := standInFilm(t, 20)
+	for _, spec := range []Spec{untouched(film), film} {
+		cuts := spec.Grid.Cuts
+		listener := make(chan *actor, 9)
+		var carried takes
+		m, _ := stage(t, func(a *actor) {
+			n := a.from(spec)
+			switch {
+			case a.listens():
+				a.sounds(int(cuts[n]) + 17)
+				listener <- a
+			case n == 12 && carried.next("") == 1:
+				straggler(a, spec)
+			default:
+				a.send(chunksFrom(spec, n)...)
+			}
+		})
+		m.lookEvery = time.Hour
+		token := m.Open(spec)
+		got, _ := asking(t, m, token, 12)
+		a := <-listener
+		running(t, m, token, "it has heard the sound", func(s *session, r *run) bool { return r.heard.Load() == cuts[12]+17 })
+		a.send(standInMuteHeader(), standInMute(float64(cuts[12])), standInMute(float64(cuts[13])))
+		if a := <-got; a.err != nil || !bytes.Equal(a.b, standInFragment(float64(cuts[12]))) {
+			t.Errorf("the chunk that was asked for: %d bytes, %v; as it is without the sound: %v", len(a.b), a.err, bytes.Equal(a.b, standInMute(float64(cuts[12]))))
+		}
+	}
+}
+
+// Sound that is said to be in the film, and is found nowhere, or cannot be
+// made anything of: the film is played without it, and the log says so.
+// Nobody waits for it again and again.
+func TestAFilmWhoseSoundIsFoundNowhere(t *testing.T) {
+	film := standInSpec(t)
+	for how, atTheEnd := range dryEnds {
+		for _, spec := range []Spec{untouched(film), film} {
+			m, logged := stage(t, hushed(spec, 0, atTheEnd))
+			token := m.Open(spec)
+			chunk, _ := asking(t, m, token, 6)
+			header, _ := asking(t, m, token, -1)
+			if a := <-chunk; a.err != nil || !bytes.Equal(a.b, standInMute(float64(spec.Grid.Cuts[6]))) {
+				t.Errorf("%s: the chunk that was asked for: %d bytes, %v", how, len(a.b), a.err)
+			}
+			if a := <-header; a.err != nil || !bytes.Equal(a.b, standInMuteHeader()) {
+				t.Errorf("%s: the header is not that of a film without sound: %d bytes, %v", how, len(a.b), a.err)
+			}
+			if n := startsOf(m, token); n > 4 {
+				t.Errorf("%s: the converter was started %d times", how, n)
+			}
+			before := startsOf(m, token)
+			if got := inOrder(t, m, token, spec, 0, 1, 2); got != "0- 1- 2-" || startsOf(m, token) != before+1 {
+				t.Errorf("%s: at the start of the film: %s, with %d more starts", how, got, startsOf(m, token)-before)
+			}
+			if text := logged(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "no sound was found in film.mkv") {
+				t.Errorf("%s: logged: %q", how, text)
+			}
+		}
+	}
+}
+
+// A film whose picture has next to no key frames is one piece, and ffmpeg
+// keeps a piece in memory until it is whole. It is ended before it fills
+// the PC's memory, and whoever waits is told.
+func TestAFilmThatWouldFillTheMemoryIsGivenUp(t *testing.T) {
+	const mb = 1 << 20
+	spec := untouched(standInSpec(t))
+	spec.AudioTrack = -1
+	came := make(chan *actor, 9)
+	m, logged := stage(t, func(a *actor) {
+		a.send(standInMuteHeader(), standInMute(3003))
+		came <- a
+	})
+	m.Memory = 80 * mb
+	byHand(m)
+	token := m.Open(spec)
+	got, _ := asking(t, m, token, 1)
+	a := <-came
+	running(t, m, token, "what it sent has been taken", func(s *session, r *run) bool { return s.header != nil })
+	looked(t, m)
+	a.do(toGrow, []byte{50})
+	looked(t, m)
+	waiting(t, got, "it may take up 80 MB, and has taken 50")
+	a.do(toGrow, []byte{50})
+	var told *Trouble
+	if a := <-got; !errors.As(a.err, &told) || !strings.Contains(told.Say, `"film"`) || !strings.Contains(told.Say, "in its memory") {
+		t.Errorf("who waits is told %v (%+v)", a.err, told)
+	}
+	if text := logged(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "MB of memory") {
+		t.Errorf("logged: %q", text)
+	}
+	if !eventually(func() bool { return m.Running() == 0 }) {
+		t.Error("the converter is still there")
+	}
+}
+
+// The same with a real converter, and two films of 48 seconds. In one the
+// sound pauses, from 10 seconds to 32. In the other it ends at 10 seconds, but
+// for its last bit, which is stored at the end of the file. The viewer opens
+// each at 24 seconds: the player asks for the header and two chunks at once.
+func TestAFilmOpenedWhereItsSoundIsMissing(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	for _, film := range []string{"pause", "straggler"} {
+		src := source(t, ffmpeg, film)
+		plain := Spec{Path: src, Grid: grid(t, ffprobe, src, 48000), VideoCodec: "h264", AudioTrack: 0}
+		converted, _ := convertSpec(t, ffprobe, src)
+		for _, spec := range []Spec{plain, converted} {
+			for _, sound := range []string{"ac3", ""} {
+				if (sound == "") == (spec.Convert == nil) == (film == "pause") {
+					continue // two of the four will do: with each film the other two
+				}
+				spec.AudioCopy, spec.AudioCodec = sound != "", sound
+				what := fmt.Sprintf("%s, picture converted %v, sound %q", film, spec.Convert != nil, sound)
+				m := manager(t, ffmpeg)
+				token := m.Open(spec)
+				at := spec.Grid.index(24000)
+				first, _ := asking(t, m, token, at)
+				second, _ := asking(t, m, token, at+1)
+				header, _ := asking(t, m, token, -1)
+				h, chunks := <-header, []answer{<-first, <-second}
+				if h.err != nil {
+					t.Fatalf("%s: the header: %v", what, h.err)
+				}
+				back := spec.Grid.index(32000) + 1 // the first chunk with sound again
+				for n := at + 2; n <= back; n++ {
+					b, err := m.Segment(patient(t), token, n)
+					chunks = append(chunks, answer{b, err})
+				}
+				all := [][]byte{h.b}
+				for i, a := range chunks {
+					n := at + i
+					if a.err != nil {
+						t.Fatalf("%s: chunk %d: %v", what, n, a.err)
+					}
+					all = append(all, a.b)
+					got := inspect(t, ffprobe, joined(t, h.b, a.b))
+					frames := fmt.Sprint(int(math.Round(spec.Grid.seconds(n) * 24)))
+					starts := float64(spec.Grid.Cuts[n])/1000 + shift
+					if got["video"].Packets != frames || math.Abs(f(got["video"].StartTime)-starts) > 0.002 {
+						t.Errorf("%s: chunk %d has %s frames from %s s, want %s from %.3f", what, n, got["video"].Packets, got["video"].StartTime, frames, starts)
+					}
+					if with := f(got["audio"].Packets) > 60; got["audio"].Type != "audio" || with != (n == back && film == "pause") {
+						t.Errorf("%s: chunk %d has %s pieces of sound", what, n, got["audio"].Packets)
+					}
+				}
+				decodes(t, ffmpeg, joined(t, all...))
+				m.Close()
+			}
+		}
+	}
+}
