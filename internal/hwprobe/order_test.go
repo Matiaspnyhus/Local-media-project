@@ -15,6 +15,21 @@ import (
 	"time"
 )
 
+// leaveOut makes a shorter test of it. One that is whole starts more than two
+// hundred programs, and there are many tests here.
+func leaveOut(stages ...string) func(*Options, *bench) {
+	return func(_ *Options, b *bench) {
+		whole := b.order
+		b.order = func(films map[string]*film) []step {
+			return slices.DeleteFunc(whole(films), func(s step) bool { return slices.Contains(stages, s.stage) })
+		}
+	}
+}
+
+// decides leaves out everything that comes after the runs that decide about
+// NVIDIA's card.
+var decides = leaveOut(stageNvidiaCloser, stageIntel, stageOthers, stageWarm)
+
 // tested makes a test on a PC with the pretended converter, which behaves as s
 // says. change may alter anything about it. It returns the report and every
 // command that was given, in order, each with the run that the report on the
@@ -52,7 +67,13 @@ func tested(t *testing.T, ctx context.Context, s standIn, change func(*Options, 
 	for _, n := range r.NotTried {
 		have[n.ID]++
 	}
-	for _, k := range slices.Concat(openings()[:1], openings()[5:6], everyRun(b.films())[len(openings()):]) {
+	planned := slices.Concat(openings()[:1], openings()[5:6])
+	for _, s := range b.order(b.films()) {
+		for _, k := range s.tasks {
+			planned = append(planned, k.runs...)
+		}
+	}
+	for _, k := range planned {
 		if have[k.id] != 1 {
 			t.Errorf("%s is %d times in the report", k.id, have[k.id])
 		}
