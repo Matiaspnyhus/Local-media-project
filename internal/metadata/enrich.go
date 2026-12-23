@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// asAsked is a film or show that is still what was asked about: its id, and
+// the title, year, source and poster it had then.
+const asAsked = `id = ? AND title = ? AND year = ? AND name_source = ? AND poster = ? AND lookup_state = 0`
+
 // Summary says what one round of lookups did.
 type Summary struct {
 	Found    int
@@ -23,6 +27,11 @@ type Summary struct {
 // It stops at the first sign that the key is bad or TMDB is unreachable,
 // leaving the rest for next time; a film that is simply not found is
 // remembered as such and not asked about again.
+//
+// With many films a round takes minutes, and correcting a wrong name is
+// just what somebody does who sees them appear. So an answer is only stored
+// if the film is still called what was asked about. If not, it is asked
+// about in the next round, by its new name.
 func Enrich(ctx context.Context, d *sql.DB, c *Client, artworkDir string) (Summary, error) {
 	var sum Summary
 	if err := os.MkdirAll(artworkDir, 0o700); err != nil {
@@ -85,10 +94,13 @@ func Enrich(ctx context.Context, d *sql.DB, c *Client, artworkDir string) (Summa
 		}
 		now := time.Now().Unix()
 		if !found {
-			if _, err := d.Exec(`UPDATE items SET lookup_state = 2, lookup_at = ? WHERE id = ?`, now, t.id); err != nil {
+			res, err := d.Exec(`UPDATE items SET lookup_state = 2, lookup_at = ? WHERE `+asAsked, now, t.id, t.title, t.year, t.source, t.poster)
+			if err != nil {
 				return sum, err
 			}
-			sum.NotFound++
+			if n, _ := res.RowsAffected(); n > 0 {
+				sum.NotFound++
+			}
 			continue
 		}
 		poster := t.poster
@@ -110,15 +122,22 @@ func Enrich(ctx context.Context, d *sql.DB, c *Client, artworkDir string) (Summa
 		if err != nil {
 			return sum, err
 		}
+		var res sql.Result
 		if t.source == "nfo" {
 			// The owner's own info file wins: keep its title, year and
 			// description, and take only what it lacks.
-			_, err = tx.Exec(`UPDATE items SET overview = CASE WHEN overview = '' THEN ? ELSE overview END, year = CASE WHEN year = 0 THEN ? ELSE year END,
-				tmdb_id = ?, poster = ?, lookup_state = 1, lookup_at = ? WHERE id = ?`, hit.Overview, year, hit.ID, poster, now, t.id)
+			res, err = tx.Exec(`UPDATE items SET overview = CASE WHEN overview = '' THEN ? ELSE overview END, year = CASE WHEN year = 0 THEN ? ELSE year END,
+				tmdb_id = ?, poster = ?, lookup_state = 1, lookup_at = ? WHERE `+asAsked, hit.Overview, year, hit.ID, poster, now, t.id, t.title, t.year, t.source, t.poster)
 			hit.Title = t.title
 		} else {
-			_, err = tx.Exec(`UPDATE items SET title = ?, sort_title = ?, year = ?, overview = ?, tmdb_id = ?, poster = ?, name_source = 'tmdb', lookup_state = 1, lookup_at = ? WHERE id = ?`,
-				hit.Title, sortTitle(hit.Title), year, hit.Overview, hit.ID, poster, now, t.id)
+			res, err = tx.Exec(`UPDATE items SET title = ?, sort_title = ?, year = ?, overview = ?, tmdb_id = ?, poster = ?, name_source = 'tmdb', lookup_state = 1, lookup_at = ? WHERE `+asAsked,
+				hit.Title, sortTitle(hit.Title), year, hit.Overview, hit.ID, poster, now, t.id, t.title, t.year, t.source, t.poster)
+		}
+		if err == nil {
+			if n, _ := res.RowsAffected(); n == 0 {
+				tx.Rollback()
+				continue
+			}
 		}
 		if err == nil {
 			_, err = tx.Exec(`DELETE FROM item_fts WHERE item_id = ?`, t.id)
