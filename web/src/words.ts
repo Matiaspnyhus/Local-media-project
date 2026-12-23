@@ -36,4 +36,22 @@ export const hasOwnTitle = (it: Item) => !/^Episodes? \d/.test(it.title)
 export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 // facts puts together a line of small facts, leaving out what is not known.
-export const facts = (...parts: (string | number | false | undefined | null)[]) => parts.filter(Boolean).join(' · ')
+// Where the line is too long for its place it breaks after a dot, never
+// inside a fact: \u00a0 is a space that holds its two neighbours together.
+export const facts = (...parts: (string | number | false | undefined | null)[]) =>
+  parts
+    .filter(Boolean)
+    .map((p) => String(p).replace(/ /g, '\u00a0'))
+    .join('\u00a0· ')
+
+// timeLeft is how much of a started film is still to come, or nothing when
+// its length is not known.
+export const timeLeft = (it: Item) => (it.durationMs > it.positionMs ? `${formatLength(it.durationMs - it.positionMs)} left` : '')
+
+// shorten finds where a long title can stop: after a whole word, never in
+// the middle of one. A title that fits comes back whole, with nothing left.
+export function shorten(title: string, most: number): [string, string] {
+  if (title.length <= most) return [title, '']
+  const at = title.lastIndexOf(' ', most)
+  return at > 0 ? [title.slice(0, at), title.slice(at)] : [title, '']
+}
