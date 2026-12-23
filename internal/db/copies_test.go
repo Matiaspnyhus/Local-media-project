@@ -464,3 +464,16 @@ func TestDatabaseAnEarlierVersionPutElsewhereIsFound(t *testing.T) {
 	}
 	e.Close()
 }
+
+// The numbers are SQLite's. (4874 is what it says on a disk that is full to
+// the last byte: see TestADiskWithNoRoomAtAll.)
+func TestCauses(t *testing.T) {
+	for code, want := range map[int]string{
+		13: Full, 4874: Full, 11: Damaged, 267: Damaged, 26: Damaged, 8: ReadOnly, 14: ReadOnly, 5: Busy, 261: Busy, 6: Busy,
+		10: Failing, 266: Failing, 778: Failing, 4618: Failing, 1: Other, 19: Other,
+	} {
+		if got := causeOf(code); got != want {
+			t.Errorf("%d is %q, want %q", code, got, want)
+		}
+	}
+}
