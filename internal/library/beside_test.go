@@ -2,6 +2,7 @@ package library
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -49,7 +50,11 @@ func TestOneUnluckyNameDoesNotStopALook(t *testing.T) {
 	media := t.TempDir()
 	write(t, filepath.Join(media, "İyi Yolculuk (2001).mp4"), "a film")
 	write(t, filepath.Join(media, "Iyi Yolculuk (2001).srt"), "its subtitles")
-	write(t, filepath.Join(media, "Caf\xe9 101.mp4"), "a clip")
+	films := 3
+	// (A Mac's disk takes no name that is not proper text.)
+	if err := os.WriteFile(filepath.Join(media, "Caf\xe9 101.mp4"), []byte("a clip"), 0o600); err != nil {
+		films--
+	}
 	write(t, filepath.Join(media, "Unlucky (2003).mkv"), "a film with a name that upsets the program")
 	write(t, filepath.Join(media, "Quiet Orchard (2004).mkv"), "another film")
 	recognise := parseName
@@ -63,8 +68,8 @@ func TestOneUnluckyNameDoesNotStopALook(t *testing.T) {
 	d := open(t)
 	lib, _ := Add(d, media)
 	res, err := Scan(d, lib)
-	if err != nil || res.Added != 3 || res.Total != 3 {
-		t.Fatalf("%+v %v, want the three other films", res, err)
+	if err != nil || res.Added != films || res.Total != films {
+		t.Fatalf("%+v %v, want the %d other films", res, err, films)
 	}
 	if len(res.LeftOut) != 1 || res.LeftOut[0] != "Unlucky (2003).mkv" {
 		t.Errorf("left out %q, want the one film by its name", res.LeftOut)

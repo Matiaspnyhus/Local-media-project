@@ -8,7 +8,7 @@
 // Needs the program built at ./localmedia (or LOCALMEDIA_BIN).
 import { spawn, spawnSync } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
-import { mkdtempSync, cpSync, rmSync, existsSync, mkdirSync, copyFileSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, cpSync, rmSync, existsSync, mkdirSync, copyFileSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir, networkInterfaces } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -175,7 +175,9 @@ async function record(page) {
 
 assert.ok(existsSync(bin), `program not found at ${bin}; build it first`)
 const data = mkdtempSync(join(tmpdir(), 'lm-data-'))
-const media = mkdtempSync(join(tmpdir(), 'lm-media-'))
+// (Where it really is, as the program stores it: a Mac's folder for temporary
+// files is reached through a link.)
+const media = realpathSync(mkdtempSync(join(tmpdir(), 'lm-media-')))
 cpSync(join(here, 'fixtures'), media, { recursive: true })
 // A small show, made from the same clip, laid out the way shows usually are.
 const season = join(media, 'TV', 'Good Show', 'Season 01')

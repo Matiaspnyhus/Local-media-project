@@ -346,7 +346,7 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 				}
 			case "changing":
 				out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height,interlaced_frame,color_space", "-of", "csv=p=0", src).Output()
-				kinds := slices.Compact(strings.Fields(strings.ReplaceAll(string(out), ",\n", "\n")))
+				kinds := slices.Compact(strings.Fields(strings.NewReplacer("\r", "", ",\n", "\n", ",\r\n", "\n").Replace(string(out))))
 				if want := "[320,180,1,bt470bg 240,180,0,bt709 320,180,1,bt470bg]"; err != nil || fmt.Sprint(kinds) != want {
 					t.Errorf("the recording should change its frames and change them back, %s, and is %v (%v)", want, kinds, err)
 				}

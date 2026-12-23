@@ -189,6 +189,7 @@ func shown(t *testing.T, ffmpeg, ffprobe string, spec Spec, n int) (colours []rg
 	p := convertedOnce(t, ffmpeg, spec)
 	said, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
 		"stream=codec_name,width,height,sample_aspect_ratio,pix_fmt,color_range,color_space,color_transfer,color_primaries,field_order", "-of", "default=noprint_wrappers=1", p).Output()
+	said = []byte(strings.ReplaceAll(string(said), "\r\n", "\n")) // as Windows' ffprobe ends its lines
 	w, h := spec.Convert.W, spec.Convert.H
 	for _, want := range []string{"codec_name=h264", fmt.Sprintf("width=%d", w), fmt.Sprintf("height=%d", h), "sample_aspect_ratio=1:1", "pix_fmt=yuv420p",
 		"color_range=tv", "color_space=bt709", "color_transfer=bt709", "color_primaries=bt709", "field_order=progressive"} {
