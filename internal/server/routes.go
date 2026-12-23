@@ -2,7 +2,6 @@ package server
 
 import (
 	"archive/zip"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -187,7 +186,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var id, hash string
 	err := s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, strings.TrimSpace(in.Name)).Scan(&id, &hash)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !notThere(err) {
 		s.cannotSignIn(w, err)
 		return
 	}
