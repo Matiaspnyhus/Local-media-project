@@ -695,13 +695,14 @@ type Listing struct {
 
 // ListDirs lists the sub-folders of dir for the folder picker. An empty
 // path lists the starting points: drives on Windows, home and / elsewhere.
+// Nothing but a folder of this PC is ever opened (see folders.go).
 func ListDirs(dir string) (Listing, error) {
 	if dir == "" {
 		return Listing{Dirs: roots()}, nil
 	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return Listing{}, err
+	abs, here := folderHere(dir)
+	if !here || !staysHere(abs) {
+		return Listing{}, errElsewhere
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
@@ -717,7 +718,7 @@ func ListDirs(dir string) (Listing, error) {
 			continue
 		}
 		isDir := e.IsDir()
-		if !isDir && e.Type()&fs.ModeSymlink != 0 {
+		if !isDir && e.Type()&fs.ModeSymlink != 0 && staysHere(filepath.Join(abs, name)) {
 			if st, err := os.Stat(filepath.Join(abs, name)); err == nil && st.IsDir() {
 				isDir = true
 			}
