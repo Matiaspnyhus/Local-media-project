@@ -219,6 +219,9 @@ func (a *actor) after(arg string) string {
 	return ""
 }
 
+// up holds the process numbers of the stand-ins that have started and said so.
+var up sync.Map
+
 // stage has the manager's ffmpeg played by stand-ins: play is called with
 // each one that is started, on a goroutine of its own, and says what it
 // does. When play returns, the stand-in stays as it is, sending nothing,
@@ -237,6 +240,7 @@ func stage(t *testing.T, play func(a *actor)) (*Manager, func() string) {
 		if err != nil || json.Unmarshal(line, &a.standInHello) != nil {
 			return // a stand-in's own offspring, which is not directed
 		}
+		up.Store(a.Pid, true)
 		go a.heard(in)
 		play(a)
 	}))

@@ -47,17 +47,34 @@ var carried = []string{
 	// and the key that links to films are signed with.
 	`DELETE FROM settings`,
 	`INSERT INTO settings({settings}) SELECT {settings} FROM since.settings`,
-	// The folders. (Each has its own id for a path for a moment, so that two
-	// that have changed places are not in each other's way.)
-	`DELETE FROM libraries WHERE id NOT IN (SELECT id FROM since.libraries)`,
+	// The folders. One that was taken out and added again has another id
+	// since then, and is known by its path. (Each has its own id for a path
+	// for a moment, so that two that have changed places are not in each
+	// other's way.)
+	`CREATE TEMP TABLE same_folder AS
+	  SELECT o.id AS was, n.id AS now FROM libraries o JOIN since.libraries n ON n.id=o.id
+	  UNION ALL
+	  SELECT o.id, n.id FROM libraries o JOIN since.libraries n ON n.path=o.path
+	    WHERE o.id NOT IN (SELECT id FROM since.libraries) AND n.id NOT IN (SELECT id FROM libraries)`,
+	`DELETE FROM libraries WHERE id NOT IN (SELECT was FROM temp.same_folder)`,
 	`DELETE FROM item_fts WHERE item_id NOT IN (SELECT id FROM items)`,
-	`UPDATE libraries SET path = id`,
-	`UPDATE libraries SET ({libraries}) = (SELECT {libraries} FROM since.libraries n WHERE n.id = libraries.id)`,
-	`INSERT INTO libraries({libraries}) SELECT {libraries} FROM since.libraries WHERE id NOT IN (SELECT id FROM libraries)`,
+	`UPDATE libraries SET path = id WHERE id IN (SELECT id FROM since.libraries)`,
+	`UPDATE libraries SET ({libraries}) = (SELECT {libraries} FROM since.libraries n WHERE n.id = libraries.id) WHERE id IN (SELECT id FROM since.libraries)`,
+	`INSERT INTO libraries({libraries}) SELECT {libraries} FROM since.libraries WHERE id NOT IN (SELECT now FROM temp.same_folder)`,
 	// What has been watched and chosen, for every film the copy knows. What
 	// the copy says of a film that has left the library since stays.
 	`DELETE FROM progress WHERE item_id IN (SELECT id FROM since.items)`,
 	`INSERT INTO progress({progress}) SELECT {progress} FROM since.progress WHERE item_id IN (SELECT id FROM items)`,
+	// A film may have another id since then as well. It is known by where its
+	// file is.
+	`CREATE TEMP TABLE same_film AS
+	  SELECT DISTINCT nv.item_id AS now, ov.item_id AS was FROM temp.same_folder s
+	  JOIN since.files n ON n.library_id=s.now JOIN since.versions nv ON nv.id=n.version_id
+	  JOIN files o ON o.library_id=s.was AND o.rel_path=n.rel_path JOIN versions ov ON ov.id=o.version_id
+	  WHERE nv.item_id NOT IN (SELECT id FROM items)`,
+	`CREATE TEMP TABLE place AS SELECT {progress} FROM since.progress WHERE item_id IN (SELECT now FROM temp.same_film)`,
+	`UPDATE temp.place SET item_id = (SELECT was FROM temp.same_film WHERE now = place.item_id)`,
+	`INSERT OR REPLACE INTO progress({progress}) SELECT {progress} FROM temp.place`,
 	`DELETE FROM prefs`,
 	`INSERT INTO prefs({prefs}) SELECT {prefs} FROM since.prefs`,
 	`DELETE FROM track_memory WHERE scope_id IN (SELECT id FROM since.items)`,
@@ -81,6 +98,12 @@ func GoBack(dataDir, copied string) (kept string, err error) {
 	path := filepath.Join(dataDir, FileName)
 	if _, err := os.Stat(copied); err != nil {
 		return "", fmt.Errorf("the copy of the accounts and of what has been watched that was made before the update is not there any more, and the earlier version cannot read the newer one: %w", err)
+	}
+	// The versions with the layouts up to 6 keep their database somewhere else
+	// if there is a # in the path (see fetchStrayed). There is one from before
+	// the update there, and they would go on with that.
+	if at := strings.IndexAny(filepath.ToSlash(path), "#?"); at >= 0 && one(copied, `PRAGMA user_version`) <= 6 {
+		return "", fmt.Errorf("the earlier version cannot find its accounts in a folder with a %c in its name or in that of a folder around it, and Local Media keeps its own files in one", filepath.ToSlash(path)[at])
 	}
 	// The copy comes first: it takes the most room, so that a full disk is
 	// found out before anything else is touched.

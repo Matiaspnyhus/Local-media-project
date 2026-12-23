@@ -166,7 +166,7 @@ func TestMarksFindTheirFilmsAgain(t *testing.T) {
 	h.watch(bo, "High Water", 500_000, lately)
 	h.watch(ane, "Blue Harbour", 400_000, lately)
 	var id string
-	h.d.QueryRow(`SELECT id FROM libraries WHERE path=?`, other).Scan(&id)
+	h.d.QueryRow(`SELECT id FROM libraries WHERE name='other'`).Scan(&id) // (not by its path: a folder for temporary files can have two)
 	if err := library.Remove(h.d, id); err != nil {
 		t.Fatal(err)
 	}

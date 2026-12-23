@@ -449,7 +449,7 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 		f.Write([]byte(clean.text(string(s.log.tail(512 << 10)))))
 	}
 	if f, err := zw.Create("README.txt"); err == nil {
-		f.Write([]byte("Local Media support bundle.\r\n\r\nContains: program version, counts of files by type, the names of films that failed to play or\r\nwere not found online, what each signed-in browser said it can play (devices.json), and recent\r\nlog lines.\r\nTaken out of all of it: network addresses, whatever could be a secret, and the names of the\r\npeople who sign in (a film with such a name in its title has [name] there).\r\nContains no video, no passwords and no list of your whole library.\r\n\r\nAttach this file to the chat. Do not post it on GitHub.\r\n"))
+		f.Write([]byte("Local Media support bundle.\r\n\r\nContains: program version, counts of files by type, the names of films that failed to play or\r\nwere not found online, what each signed-in browser said it can play (devices.json), and recent\r\nlog lines.\r\nTaken out of all of it: network addresses, whatever could be a secret, and the names of the\r\npeople who sign in, wherever they can be told from the words around them (a film with such a\r\nname in its title has [name] there). Have a look through it before you send it.\r\nContains no video, no passwords and no list of your whole library.\r\n\r\nAttach this file to the chat. Do not post it on GitHub.\r\n"))
 	}
 }
 
