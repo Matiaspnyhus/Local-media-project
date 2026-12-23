@@ -1,0 +1,663 @@
+/*
+  A shelf of films in somebody's living room.
+
+  The page is a painted wall: chalky sage by day, deep pine in the evening
+  (it follows the system's light or dark setting). Covers stand on flat
+  oak boards that run from edge to edge, and what they are called is
+  written below the board, the way a shelf is labelled. While a film is open the
+  room goes dark, whatever the setting.
+
+  Three colours have one meaning each:
+    --accent   the main thing to do, and how far a film was watched
+    --ring     where the keyboard is, and nothing else
+    --board    shelves
+  Names of films and headings are set in Caladea (fonts/, SIL Open Font
+  License), everything else in the device's own typeface.
+
+  Must work in Chromium 87 and Safari 15: no :has(), nesting, container
+  queries or color-mix().
+*/
+@font-face { font-family: Caladea; src: url(./fonts/Caladea-Bold.ttf) format('truetype'); font-weight: 700; font-display: swap; }
+
+:root {
+  color-scheme: light;
+  --wall: #e8ebdf;
+  --glow: #f3f5ec;
+  --card: #f7f8f1;
+  --well: #ffffff;
+  --text: #1d2822;
+  --dim: #505e55;
+  --line: #ccd2c0;
+  --edge: #7b877c;
+  --accent: #862d52;
+  --on-accent: #fff5f2;
+  --accent-deep: #6d2041;
+  --accent-soft: #f0dfe2;
+  --track: #b9c1ae;
+  --ring: #101714;
+  --board-top: #dcb27c;
+  --board: #bf8d53;
+  --warn: #8a5300;
+  --warn-soft: #f6ebcd;
+  --bad: #a02720;
+  --bad-soft: #f7e0da;
+  --hover: #dde2d1;
+  --cover-shadow: rgba(48, 44, 24, .28);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5' fill='none' stroke='%23505e55' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --glass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='5.5' fill='none' stroke='%23505e55' stroke-width='2'/%3E%3Cpath d='M12.8 12.8L17.5 17.5' stroke='%23505e55' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  --serif: Caladea, Cambria, Georgia, serif;
+  --side: min(1rem, 6vw);
+  /* Nothing; but very much where the reader's letters are so large that
+     the screen is less than 17 of them wide (large text on a phone). With
+     this a size can change there, which a media query cannot ask. */
+  --large: max(0px, calc((17rem - 100vw) * 999));
+  --board-height: .5rem;
+  --plank: linear-gradient(var(--board-top) .12rem, var(--board) .12rem);
+}
+/* In the evening. The page's program sets one of these classes as soon as
+   it runs (main.tsx); until then the wall alone follows the device, so
+   that no bright page flashes up in a dark room. */
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --wall: #18211d; --glow: #26332b; } }
+.evening, .tv, .cinema {
+  color-scheme: dark;
+  --wall: #18211d;
+  --glow: #26332b;
+  --card: #212c27;
+  --well: #121915;
+  --text: #f1eee2;
+  --dim: #b0baae;
+  --line: #35433b;
+  --edge: #788a7e;
+  --accent: #f0a9b8;
+  --on-accent: #33101f;
+  --accent-deep: #f7c6d0;
+  --accent-soft: #3a2a30;
+  --track: #4d5c53;
+  --ring: #fffbe9;
+  --board-top: #a97a49;
+  --board: #7d5630;
+  --warn: #f0c674;
+  --warn-soft: #362e1a;
+  --bad: #ffab9c;
+  --bad-soft: #40231f;
+  --hover: #2d3a33;
+  --cover-shadow: rgba(0, 0, 0, .6);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5' fill='none' stroke='%23b0baae' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --glass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='5.5' fill='none' stroke='%23b0baae' stroke-width='2'/%3E%3Cpath d='M12.8 12.8L17.5 17.5' stroke='%23b0baae' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+.cinema { --wall: #0f1512; --glow: #18211d; --card: #1a231f; }
+/* 26px on a television of 1920 by 1080, however many dots its browser says it has */
+.tv { font-size: max(16px, 1.354vw); }
+
+* { box-sizing: border-box; }
+html { background: var(--wall); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.45; -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: radial-gradient(70rem 32rem at 50% -8rem, var(--glow), transparent) no-repeat; }
+main { max-width: 78rem; margin: 0 auto; padding: 1rem var(--side) 2rem; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 700; line-height: 1.15; margin: 0; }
+h1 { font-size: 1.9rem; }
+h2 { font-size: 1.4rem; }
+h3 { font-size: 1.15rem; }
+h1:focus, h2:focus { outline: none; }
+p { margin: .5rem 0; }
+/* no single word on a last line; older browsers pass over this */
+.bare h2, .bare p, .say-more { text-wrap: balance; }
+.lede, .needed, .foot p { text-wrap: pretty; }
+.dim { color: var(--dim); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.loading { color: var(--dim); text-align: center; padding: 20vh 0; animation: late .3s .4s both; }
+@keyframes late { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .loading { animation-duration: 0s; } }
+
+/* --- things to press and fill in ---------------------------------------- */
+
+button, .button { font: inherit; font-weight: 600; color: var(--text); background: var(--card); border: 1px solid var(--edge); border-radius: 6px; min-height: 2.75rem; padding: .55rem min(1.1rem, 5.5vw); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; text-align: center; -webkit-tap-highlight-color: transparent; }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.quiet { background: transparent; border-color: transparent; font-weight: 500; padding-left: .8rem; padding-right: .8rem; }
+.full { width: 100%; min-height: 3.1rem; margin-top: 1.5rem; }
+button:disabled { background: transparent; border-color: var(--line); border-style: dashed; color: var(--dim); cursor: default; }
+.buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+
+label { display: block; margin: 1rem 0 .35rem; font-size: .95rem; font-weight: 600; }
+input[type=text], input[type=password], select, textarea { display: block; width: 100%; min-height: 2.9rem; padding: .6rem .85rem; font: inherit; font-weight: 400; color: var(--text); background: var(--well); border: 1px solid var(--edge); border-radius: 6px; -webkit-appearance: none; appearance: none; }
+input::placeholder { color: var(--dim); opacity: 1; }
+input:placeholder-shown { text-overflow: ellipsis; }
+input[aria-invalid] { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+select { padding-right: 2.4rem; cursor: pointer; }
+/* A list to pick from (Choice.tsx): what is picked, on as many lines as it
+   needs, and over it the browser's own list, which is not seen. That one is
+   as wide as its longest line, so the box does not change with the pick. */
+.choice { display: grid; margin-top: .35rem; font-size: 1rem; }
+.choice > * { grid-area: 1 / 1; }
+.choice select { z-index: 1; min-width: 0; height: 100%; opacity: 0; }
+.picked-words { display: flex; align-items: center; min-width: 0; min-height: 2.9rem; padding: .6rem 2.4rem .6rem .85rem; background: var(--well) var(--chevron) no-repeat right .9rem center / .8rem; border: 1px solid var(--edge); border-radius: 6px; font-weight: 400; line-height: 1.3; overflow-wrap: break-word; }
+.choice select:focus-visible + .picked-words { outline: 3px solid var(--ring); outline-offset: 2px; }
+/* the first Safari 15 knows only :focus */
+@supports not selector(:focus-visible) {
+  .choice select:focus + .picked-words { outline: 3px solid var(--ring); outline-offset: 2px; }
+}
+.check { display: flex; align-items: center; gap: .7rem; min-height: 2.75rem; margin: .5rem 0; font-weight: 400; font-size: 1rem; cursor: pointer; }
+.check input { width: 1.4rem; height: 1.4rem; margin: 0; flex: none; accent-color: var(--accent); }
+
+/* Where the keyboard is: one look, used for nothing else. On a filled
+   button the ring stands off from it, with the wall in between, so that it
+   is seen against the wall and not against the button. */
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+.primary:focus-visible { outline-offset: 4px; box-shadow: 0 0 0 4px var(--gap, var(--card)); }
+
+@media (hover: hover) {
+  button:hover:not(:disabled), .button:hover { background: var(--hover); }
+  .primary:hover:not(:disabled) { background: var(--accent-deep); }
+}
+
+/* --- things the page has to say ----------------------------------------- */
+
+/* The words stand beside the sign, or below it where there is no room. */
+.say { position: relative; margin: 1rem 0; padding: max(.7rem, min(2.6rem, var(--large))) 1rem .7rem max(1rem, calc(3rem - var(--large))); background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.say::before { content: 'i'; position: absolute; left: .95rem; top: .8rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--dim); color: var(--card); font: 700 .9rem/1.35rem var(--serif); text-align: center; }
+.say.warn { background: var(--warn-soft); border-color: var(--warn); }
+.say.bad { background: var(--bad-soft); border-color: var(--bad); }
+.say.warn::before, .say.bad::before { content: '!'; background: var(--warn); color: var(--warn-soft); }
+.say.bad::before { background: var(--bad); color: var(--bad-soft); }
+.say p { margin: 0; }
+.say .say-more { margin-top: .35rem; }
+.needs { display: block; position: relative; margin-top: .2rem; padding-left: 1.4rem; color: var(--warn); font-size: .85rem; font-weight: 600; line-height: 1.25; }
+.needs::before { content: '!'; position: absolute; left: 0; top: 0; width: 1rem; height: 1rem; border-radius: 50%; background: var(--warn); color: var(--wall); font: 700 .8rem/1rem var(--serif); text-align: center; }
+
+/* --- covers -------------------------------------------------------------- */
+
+.cover { display: block; position: relative; width: 100%; padding-top: 150%; border-radius: 4px; overflow: hidden; background: var(--track); }
+.cover img, .cover .drawn { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+/* a thin edge, so that a pale poster still ends somewhere on a pale wall */
+.cover img, .cover .drawn { outline: 1px solid rgba(0, 0, 0, .16); outline-offset: -1px; }
+.cover .progress { position: absolute; left: 0; right: 0; bottom: 0; height: .5rem; border-radius: 0; border-top: 1px solid rgba(0, 0, 0, .35); }
+.cover .progress > span { border-radius: 0; }
+.drawn-title { font-family: var(--serif); font-weight: 700; }
+.drawn-year { font-weight: 600; letter-spacing: .06em; }
+
+.progress { display: block; height: .45rem; background: var(--track); border-radius: 1rem; overflow: hidden; }
+.progress > span { display: block; height: 100%; min-width: .45rem; background: var(--accent); border-radius: 1rem; }
+
+/* --- shelves ------------------------------------------------------------- */
+
+.shelf { --cell: 8.9rem; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); margin: 0 -.6rem; padding: .75rem 0 0; overflow: hidden; }
+.shelf > li { display: flex; min-width: 0; margin-bottom: 1.1rem; }
+.film { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 400; }
+/* Every cover in a row is as tall as the next, so the board can be the upper
+   edge of what is written under each, and that may take the room it needs.
+   (A thousand films stand here: nothing is positioned that need not be.) */
+.stand { flex: none; display: block; padding: 0 .6rem; }
+.stand .cover { box-shadow: .2rem 0 .5rem -.1rem var(--cover-shadow); }
+.caption { display: block; padding: calc(var(--board-height) + .5rem) .6rem 0; background: var(--plank) no-repeat 0 0 / 100% var(--board-height); line-height: 1.25; }
+/* the board goes on to the end of the wall */
+.shelf > li:last-child .caption { position: relative; }
+.shelf > li:last-child .caption::before { content: ''; position: absolute; left: 100%; width: 100vw; top: 0; height: var(--board-height); background: var(--plank); }
+/* --size is how large a title is written in its place, --room how wide the
+   place is. A word too long for it makes the title smaller, not broken in
+   two; --longest is how wide the word is in Caladea, and the devices' own
+   typefaces are up to --wider than that. */
+.title { --size: 1rem; --room: 10rem; --wider: 1.15; display: block; font-weight: 650; font-size: min(var(--size), calc(var(--room) / var(--longest, 1) / var(--wider))); line-height: 1.25; overflow-wrap: break-word; }
+.shelf .title { --room: calc(var(--cell) - 1.2rem); }
+.which { display: block; font-size: .82rem; font-weight: 500; }
+.which > span { display: inline-block; white-space: pre; }
+.own { --size: .82rem; --longest: 1; --wider: 1.15; display: block; font-size: min(var(--size), calc(var(--room) / var(--longest) / var(--wider))); color: var(--dim); font-weight: 400; }
+.meta { display: block; color: var(--dim); font-size: .85rem; margin-top: .15rem; }
+/* the end of a very long title */
+.cut::after { content: '\2026'; }
+.rest { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.film:focus-visible .cut::after { content: none; }
+.film:focus-visible .rest { position: static; width: auto; height: auto; clip: auto; }
+/* The letter where it begins, on the edge of the board. */
+[data-letter] .stand { position: relative; }
+.letter { position: absolute; z-index: 2; left: .6rem; top: calc(100% - .35rem); min-width: 1.35rem; height: 1.2rem; padding: 0 .3rem; border-radius: 2px; background: #fbf3dc; color: #3b2a14; font: 700 .85rem/1.25rem var(--serif); text-align: center; box-shadow: 0 0 0 1px rgba(59, 42, 20, .5); }
+.lettered .caption { padding-top: calc(var(--board-height) + .8rem); }
+
+/* The keyboard: a frame around the whole cover, with a gap. The clear
+   outline is what a device set to high contrast shows instead. */
+.film:focus-visible { outline: none; }
+.film:focus-visible .cover, .film:focus-visible .go { position: relative; z-index: 2; outline: 3px solid transparent; box-shadow: 0 0 0 3px var(--wall), 0 0 0 calc(3px + var(--ring-width, 3px)) var(--ring); }
+.lead .film:focus-visible .cover { outline: none; box-shadow: .2rem 0 .5rem -.1rem var(--cover-shadow); }
+.film:focus-visible .title { text-decoration: underline; text-decoration-thickness: .1em; text-underline-offset: .15em; }
+.film:focus-visible .which, .film:focus-visible .own { display: inline-block; width: 100%; }
+@media (hover: hover) {
+  .film:hover:not(:disabled) { background: none; }
+  .film:hover .title { color: var(--accent); }
+  .film:hover .cover { box-shadow: .25rem 0 1rem 0 var(--cover-shadow); }
+  .film:hover .go { background: var(--accent-deep); }
+}
+
+/* The film that was left last comes first, with its words beside it and
+   the page's main button under them. If there is no room beside the cover
+   the words go above it, and the cover still stands on the board. */
+.now .stand { display: flex; }
+.lead .stand { flex-wrap: wrap-reverse; align-items: flex-start; column-gap: 1.1rem; }
+.lead-words { flex: 1 1 8rem; min-width: 0; max-width: 32rem; padding-bottom: .6rem; }
+.lead .title { --size: 1.6rem; --room: calc(5 * var(--half) - var(--cover) - 2.3rem); --wider: 1.03; font-family: var(--serif); font-weight: 700; line-height: 1.12; }
+.lead.long .title { --size: 1.3rem; }
+.lead .which, .lead .own, .slip .which, .slip .own { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.35; }
+.lead .which { font-size: 1rem; font-weight: 600; margin-top: .4rem; }
+.lead .own { --size: 1rem; }
+.lead .meta { margin-top: .5rem; font-size: .95rem; }
+.lead .overview { margin-top: .5rem; -webkit-line-clamp: 3; }
+.lead.long .overview { -webkit-line-clamp: 2; }
+.carry-on { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1.1rem; padding-top: calc(var(--board-height) + .75rem); }
+.go { flex: none; display: flex; align-items: center; justify-content: center; min-width: var(--cover); min-height: 2.75rem; margin-bottom: .5rem; padding: .5rem .75rem; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 650; }
+.play-mark { display: inline-block; margin-right: .6rem; border-style: solid; border-width: .4rem 0 .4rem .65rem; border-color: transparent transparent transparent currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); /* in high contrast nothing is transparent */ }
+.stopped { flex: 1 1 8rem; max-width: 18rem; margin-bottom: .5rem; font-size: .9rem; font-weight: 600; }
+.stopped > span { white-space: nowrap; }
+.stopped .needs { white-space: normal; }
+.stopped .progress { margin-top: .4rem; }
+.overview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--dim); font-size: .9rem; line-height: 1.4; }
+
+/* --- the library --------------------------------------------------------- */
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; margin-bottom: 1.5rem; }
+.top h1 { flex: none; display: flex; }
+.name { display: inline-flex; align-items: center; gap: .6rem; font: 700 1.45rem/1 var(--serif); white-space: nowrap; }
+.mark { width: 2.4rem; height: 2.4rem; flex: none; }
+.mark-case { fill: var(--accent); }
+.mark-play { fill: var(--on-accent); }
+.mark-disc { fill: #d39a2f; }
+.mark-hole { fill: var(--wall); }
+.mark-board { fill: var(--board); }
+.search { position: relative; flex: 1 0 14.2rem; max-width: 28rem; }
+.search input { padding-left: 2.7rem; background: var(--well) var(--glass) no-repeat .85rem center / 1.15rem; }
+.search input:not(:placeholder-shown) { padding-right: 3rem; }
+.clear { position: absolute; right: 0; top: 0; bottom: 0; width: 2.9rem; min-height: 0; padding: 0; border: 0; background: none; }
+.clear svg { width: 1rem; height: 1rem; fill: none; stroke: var(--dim); stroke-width: 2.2; stroke-linecap: round; }
+.clear:focus-visible { outline-offset: -4px; }
+.results u { text-decoration-color: var(--accent); text-decoration-thickness: .14em; text-underline-offset: .14em; }
+.hint { display: block; font-size: .85rem; font-weight: 400; color: var(--dim); line-height: 1.3; }
+.tools { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .15rem; margin-right: calc(-.8rem - 1px); }
+.tools button { --pad: .8rem; position: relative; padding-left: var(--pad); padding-right: var(--pad); white-space: nowrap; }
+.tools button[aria-expanded=true]::after { content: ''; position: absolute; left: var(--pad); right: var(--pad); bottom: 0; height: .25rem; background: var(--accent); }
+
+/* Two boards beside each other: what was begun, and what comes next. The
+   sections are as wide as what stands on them, counted in halves of a cover's
+   place: a cover takes two, the first film five. */
+.now { --cover: 8.3rem; --half: calc(var(--cover) / 2 + .6rem); display: flex; flex-wrap: wrap; column-gap: 1.75rem; margin: 0 -.6rem .25rem; }
+.now section { flex: var(--halves) 1 calc(var(--halves) * var(--half)); max-width: 100%; min-width: 0; }
+.now .shelf { margin: 0; padding-top: .5rem; grid-template-columns: repeat(auto-fill, minmax(var(--half), 1fr)); }
+.now .shelf > li { grid-column: span 2; }
+.now .shelf > .lead { grid-column: span 5; }
+.now .cover { flex: none; width: var(--cover); padding-top: calc(var(--cover) * 1.5); }
+.now .caption .title { --room: var(--cover); }
+.now h2 { font-size: 1.25rem; padding: 0 .6rem; }
+.now .shelf > .lead:only-child { grid-column: 1 / -1; }
+.now.alone { --cover: 10rem; }
+
+.switch-bar { position: -webkit-sticky; position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin: 0 -.6rem; padding: .4rem .6rem; background: var(--wall); border-bottom: 1px solid var(--line); }
+.switch { display: flex; gap: 1.75rem; }
+.switch button { position: relative; padding: .3rem 0; border: 0; background: none; font: 700 1.5rem/1.2 var(--serif); color: var(--dim); }
+.switch button::after { content: ''; position: absolute; left: 0; right: 0; bottom: -.45rem; height: .3rem; }
+.switch button[aria-pressed=true] { color: var(--text); }
+.switch button[aria-pressed=true]::after { background: var(--accent); }
+.switch .number { font: 500 1rem/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin-left: .4rem; }
+.switch-bar .quiet { margin-right: calc(-.8rem - 1px); }
+.switch-bar .hint { order: -1; margin-right: 1.1rem; }
+.film, .slip, .episode { scroll-margin: 5rem 0 2rem; }
+
+.results h2 { margin-bottom: .25rem; }
+.results h3 { margin: 1.5rem 0 .5rem; color: var(--dim); font: 600 1rem/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.slips { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: .75rem; }
+/* with large letters on a phone the words go below the cover */
+.slip { width: 100%; height: 100%; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; justify-content: flex-start; gap: .75rem 1rem; padding: .75rem; text-align: left; font-weight: 400; border-color: var(--line); background: var(--card); }
+.slip .cover { flex: 0 0 5rem; width: 5rem; padding-top: 7.5rem; }
+.slip-words { flex: 1 1 9rem; min-width: 0; }
+.slip .title { --size: 1.15rem; --room: min(9rem, calc(100vw - 2 * var(--side) - 1.7rem)); --wider: 1.03; font-family: var(--serif); font-weight: 700; line-height: 1.2; }
+.slip .which { font-size: .9rem; }
+.slip .own { --size: .9rem; font-weight: 500; }
+.slip .needs { margin-top: .3rem; }
+.slip .needs::before { color: var(--card); }
+.slip .overview { margin-top: .4rem; }
+.slip .progress { margin-top: .6rem; max-width: 16rem; }
+
+.bare { --gap: var(--wall); max-width: 34rem; margin: 3rem auto; text-align: center; }
+.bare h2 { font-size: 1.6rem; margin-top: 2rem; }
+.bare button { margin-top: 1rem; }
+.bare .say { text-align: left; }
+.scene { display: block; width: 100%; height: auto; }
+.scene-board { fill: var(--board); }
+.scene-frame, .scene-stand { fill: var(--dim); }
+.scene-hole { fill: var(--wall); }
+.scene-gap rect { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-dasharray: 5 5; }
+
+.foot { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .85rem; }
+.foot p { margin: .35rem 0; max-width: 48rem; }
+.foot-tools { margin: 0 0 .75rem calc(-.8rem - 1px); font-size: 1rem; }
+.foot-tools .hint { margin-left: .9rem; }
+
+/* --- the drawer: settings, and opening on another device ------------------ */
+
+.panel { margin: 0 0 2rem; padding: 1.25rem; background: var(--card); border: 1px solid var(--line); border-top: .45rem solid var(--board); border-radius: 4px 4px 10px 10px; }
+.panel:focus { outline: none; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: 1rem; }
+.panel-head h2 { flex: 1 1 8rem; min-width: 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem 2.5rem; }
+.cards.one { max-width: 34rem; }
+.card h3 { padding-bottom: .5rem; border-bottom: 1px solid var(--line); }
+.card ul { margin: .5rem 0; padding-left: 1.25rem; }
+.offer { padding: 1rem; background: var(--accent-soft); border-radius: 6px; }
+.offer strong { display: block; margin-bottom: .6rem; }
+
+.connect { display: grid; grid-template-columns: 1fr auto; gap: 0 2.5rem; align-items: start; }
+.connect .dim { margin-top: 1.25rem; }
+.qr { grid-row: 1 / span 2; grid-column: 2; background: #fff; padding: 10px; border: 1px solid var(--line); border-radius: 6px; width: min(13rem, 29vw); height: min(13rem, 29vw); }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; position: relative; padding: .15rem 0 1rem 2.6rem; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; font: 700 1.5rem/1.2 var(--serif); color: var(--accent); }
+/* in one piece, or else in pieces that end before a dot (Library.tsx) */
+.addr { display: block; font: 700 1.6rem/1.3 var(--serif); font-size: min(1.6rem, max(1rem, 6vw)); overflow-wrap: anywhere; margin-top: .25rem; -webkit-user-select: all; user-select: all; }
+
+/* --- before the library --------------------------------------------------- */
+
+.entrance { min-height: 90vh; max-width: 27rem; display: flex; flex-direction: column; justify-content: center; }
+.entrance.wide { max-width: 38rem; }
+.entrance-card { background: var(--card); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 10px 10px; margin: 0 .75rem; padding: 1.75rem; }
+.entrance .scene { max-width: 27rem; }
+.entrance.wide .scene { max-width: none; }
+.entrance .name { margin-bottom: 1.5rem; font-size: 1.15rem; color: var(--dim); }
+.entrance .name .mark { width: 1.9rem; height: 1.9rem; }
+.entrance h1 { font-size: 1.75rem; }
+.lede { color: var(--dim); margin: .5rem 0 1.25rem; }
+.step { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.step h2 { font-size: 1.25rem; }
+.step-number { color: var(--accent); }
+.pair { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; }
+.pair > div { flex: 1 1 12rem; }
+.pair > div + div { flex-basis: 16rem; }
+.picked { margin: .9rem 0; padding: .7rem 1rem; border: 1px dashed var(--edge); border-radius: 6px; color: var(--dim); overflow-wrap: anywhere; }
+.picked.chosen { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.picked.chosen::before { content: '✓ '; margin-right: .35rem; color: var(--accent); }
+.folders { max-height: 15rem; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; background: var(--well); }
+.folders button { width: 100%; justify-content: flex-start; gap: min(.7rem, 3vw); padding-left: min(1.1rem, 4.5vw); padding-right: min(1.1rem, 4.5vw); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+.folders button:not(.up)::after { content: ''; flex: none; margin-left: auto; width: .5rem; height: .5rem; border: solid var(--dim); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.folders button:focus-visible { outline-offset: -3px; }
+.folders svg { width: 1.25rem; flex: none; fill: var(--board); }
+.folders .dim { padding: 0 1rem; }
+.needed { min-height: 1.5rem; font-size: .9rem; }
+
+/* --- a show --------------------------------------------------------------- */
+
+.back { position: relative; z-index: 1; margin: 0 0 1rem; }
+.show .back { border-color: var(--dim); } /* seen against any cover's colours */
+/* Cover, board, title, button and story all begin at one line. The cover
+   gives way where the window is low, so that the button is in view. The
+   episodes stand beside them, or below where there is no room. */
+.show-page { --poster: max(7rem, min(14rem, calc((100vh - 17rem) * .66))); position: relative; z-index: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2rem 3.5rem; }
+.show-head { flex: 0 1 17rem; min-width: 0; }
+.seasons { flex: 1 1 24rem; min-width: 0; }
+.show-cover { position: relative; margin-bottom: calc(var(--board-height) + 1.3rem); }
+.show-cover::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: var(--board-height); background: var(--plank); }
+.show-cover .cover { width: var(--poster); padding-top: calc(var(--poster) * 1.5); }
+.show-cover > .cover { box-shadow: .3rem 0 .7rem -.1rem var(--cover-shadow); }
+/* The colours of the cover on the wall behind it, very faint. By day they are
+   made chalky first, or a dark cover would leave a grey stain; in the evening
+   darker, or a pale cover would shine like a lamp. */
+.wash { --paint: contrast(.3) brightness(1.55) saturate(2.4); position: absolute; z-index: -1; top: -8rem; bottom: -10rem; left: -13rem; width: min(45rem, calc(100vw + 13rem - 2 * var(--side))); overflow: hidden; opacity: .36; pointer-events: none; }
+.evening .wash { --paint: brightness(.62) saturate(1.9); }
+@media (forced-colors: active) { .wash { display: none; } }
+.wash .cover { position: absolute; left: 13rem; bottom: 10rem; transform: scale(1.7, 1.2); filter: blur(3.2rem) var(--paint); }
+.show-words { --gap: var(--wall); }
+.show-words h1 { --size: 1.9rem; font-size: min(var(--size), calc(min(15rem, 100vw - 2 * var(--side)) / var(--longest, 1) / 1.03)); overflow-wrap: break-word; }
+.show-words h1.long { --size: 1.5rem; }
+.next-up { margin: 1rem 0; }
+.play-next { width: 100%; min-height: 3.1rem; padding: .6rem min(1rem, 5vw); font-weight: 650; line-height: 1.25; text-align: left; }
+.play-next .play-mark { flex: none; }
+.pieces span { display: inline-block; }
+.next-up p { margin: .6rem 0 0; font-size: .95rem; line-height: 1.4; }
+.next-title { font-weight: 600; }
+.next-up .progress { margin-top: .45rem; }
+.next-up .needs { margin-top: .5rem; }
+.about { max-width: 38rem; margin: .75rem 0; }
+.seasons section + section { margin-top: 2.5rem; }
+.seasons h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .9rem; padding-bottom: .6rem; border-bottom: .2rem solid var(--board); }
+.so-far { font: 400 .95rem/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--dim); }
+.episodes { list-style: none; margin: 0; padding: 0; }
+.episodes li { border-bottom: 1px solid var(--line); }
+.episode { width: 100%; min-height: 3.6rem; display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: flex-start; gap: .1rem 1rem; text-align: left; padding: .6rem .75rem; border: 0; border-radius: 0; background: none; font-weight: 400; }
+.episode-number { flex: none; min-width: 2.6rem; white-space: nowrap; font: 700 1.35rem/1 var(--serif); color: var(--dim); text-align: right; }
+.episode-words { flex: 1 1 8rem; min-width: 0; }
+.episode .title { --size: 1.05rem; --room: 20rem; }
+.episode.seen .title { font-weight: 400; color: var(--dim); }
+.episode .progress { margin-top: .45rem; max-width: 16rem; }
+.episode-state { margin-left: auto; color: var(--dim); font-size: .9rem; }
+.episode-length { min-width: 4.5rem; color: var(--dim); font-size: .9rem; text-align: right; white-space: nowrap; }
+.episode.next { background: var(--accent-soft); box-shadow: inset .35rem 0 0 var(--accent); }
+.episode.next .episode-number, .episode.next .episode-state { color: var(--accent); }
+.episode.next .episode-state { font-weight: 600; }
+.episode:focus-visible { outline-offset: -3px; }
+
+/* --- a film -------------------------------------------------------------- */
+
+/* The picture is as large as it can be with its title above it and the
+   buttons below it still in view; --around is what those take. */
+.watch { --around: 15.5rem; max-width: calc((100vh - var(--around)) * 16 / 9 + 2 * var(--side)); min-width: min(100%, 40rem); }
+.watch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .9rem; }
+.watch-bar .back { margin: 0; flex: none; }
+.watch-title { flex: 1 1 8rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1.5rem; }
+.watch-title h1 { --size: 1.5rem; font-size: min(var(--size), calc((100vw - 2 * var(--side)) / var(--longest, 1) / 1.03)); overflow-wrap: break-word; max-width: 100%; }
+.watch.long h1 { --size: 1.2rem; }
+.watch-title p { margin: 0; }
+/* The box for the picture. It has the shape of a wide screen before the
+   film is there, and in browsers that cannot be told a shape (Chromium 87):
+   its height is the padding of something that is not seen, and padding is
+   counted from the width. A taller picture makes it taller, up to what the
+   window has room for (--tall is set in Watch.tsx). */
+.screen { position: relative; background: #000; border-radius: 4px; }
+.screen::before { content: ''; display: block; padding-top: max(56.25%, min(var(--tall, 0%), calc(100vh - var(--around)))); }
+video, .opening { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; }
+video { background: #000; border-radius: 4px; }
+video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
+.opening { display: flex; align-items: center; justify-content: center; color: var(--dim); }
+.field { display: block; }
+/* The lists give way before the button has to go to a line of its own, and
+   are as tall as the tallest of them, which may take two lines. */
+.controls { display: flex; flex-wrap: wrap; gap: .75rem 1rem; margin: 1rem 0; }
+.controls .field { flex: 1 1 10rem; max-width: max-content; display: flex; flex-direction: column; margin: 0; }
+.controls .choice { flex: 1; }
+.controls button { align-self: flex-end; min-height: 2.9rem; }
+.elsewhere { display: contents; }
+.controls [data-testid=open-elsewhere] { margin-left: auto; }
+.controls > .elsewhere:first-child [data-testid=open-elsewhere] { margin-left: 0; }
+.elsewhere-said, .elsewhere > .say, .elsewhere-offer { flex: 1 1 100%; min-width: 0; }
+/* takes no room while there is nothing to say, but is there for a screen
+   reader to listen to */
+.elsewhere-said:empty { position: absolute; }
+.elsewhere-said .say, .elsewhere > .say { margin: 0; }
+.elsewhere-offer { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem 2.5rem; padding: 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.way > :first-child { margin-top: 0; }
+.elsewhere-offer .terms { grid-column: 1 / -1; margin: 0; padding-top: .9rem; border-top: 1px solid var(--line); font-size: .9rem; }
+/* The box is as tall as its link: the same link, unseen, makes the room. */
+.whole-link { display: grid; font: .85rem/1.45 ui-monospace, Consolas, monospace; }
+.whole-link::after { content: attr(data-link); visibility: hidden; padding: .6rem .85rem; border: 1px solid; }
+.whole-link::after, .whole-link textarea { grid-area: 1 / 1; min-width: 0; word-break: break-all; }
+.whole-link textarea { height: 100%; resize: none; overflow: hidden; font: inherit; color: var(--dim); }
+
+.programme { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.5rem), 1fr)); gap: 0 2.5rem; border-top: 1px solid var(--line); padding-top: .4rem; }
+.about-film { padding-top: .65rem; }
+.about-film p { margin: 0 0 .5rem; }
+.how summary { display: flex; align-items: center; min-height: 2.75rem; cursor: pointer; font-weight: 600; list-style: none; }
+.how summary::-webkit-details-marker { display: none; }
+.how summary::before { content: ''; flex: none; width: .55rem; height: .55rem; margin: 0 .9rem 0 .25rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.how[open] summary::before { transform: translateY(-.18rem) rotate(45deg); }
+.how-body { padding: .75rem min(1.25rem, 5vw) .9rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.how-body h2 { font: 600 .95rem/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin-top: 1rem; }
+.how-body ul { margin: .25rem 0; padding-left: 1.2rem; color: var(--dim); }
+.how-body > :first-child { margin-top: 0; }
+.how-body > :last-child, .why > :last-child { margin-bottom: 0; }
+
+.unplayable { display: flex; flex-wrap: wrap; gap: 1.5rem 2.5rem; padding: 2rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.unplayable-cover { flex: 0 0 13rem; }
+.unplayable-cover:empty { display: none; }
+.unplayable-words { flex: 1 1 18rem; min-width: 0; }
+.unplayable h2 { font-size: 1.7rem; }
+.unplayable .controls { margin: 1.25rem 0 1.75rem; }
+.why { padding-top: 1rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .92rem; }
+.why h3 { font: 600 1rem/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+.why ul { margin: .5rem 0; padding-left: 1.2rem; }
+
+/* --- larger and smaller screens ------------------------------------------ */
+
+@media (min-width: 720px) {
+  :root { --side: 1.5rem; }
+  .bare .scene { width: 26rem; margin: 0 auto; }
+  /* half a cover's place may be left over at the end of a row */
+  .now li:not(.lead) .caption { position: relative; }
+  .now li:not(.lead):not(:last-child) .caption::before { content: ''; position: absolute; left: 100%; width: 5.5rem; top: 0; height: var(--board-height); background: var(--plank); }
+}
+@media (min-width: 1800px) {
+  html:not(.tv) { font-size: 20px; }
+  main { max-width: 90vw; }
+  main.entrance { max-width: 27rem; }
+  main.entrance.wide { max-width: 38rem; }
+  main.watch { max-width: calc((100vh - var(--around)) * 16 / 9 + 2 * var(--side)); }
+}
+.tv { --ring-width: 5px; }
+.tv :focus-visible, .tv .choice select:focus-visible + .picked-words { outline-width: 5px; }
+.tv .library { max-width: 90vw; }
+.tv .top { padding-top: .6rem; margin-bottom: 1rem; }
+.tv .shelf { --cell: 8rem; }
+.tv .now { --cover: 7.1rem; }
+.tv .now .caption .own, .tv .long .overview { display: none; }
+.tv .lead .title { --size: 1.5rem; }
+.tv .lead.long .title { --size: 1.2rem; }
+.tv .lead .overview { -webkit-line-clamp: 2; }
+.tv .show-page { --poster: 10rem; }
+.tv .wash { display: none; } /* blurring is slow in a television's browser */
+.tv .controls, .tv .choice { font-size: .86rem; }
+.tv .controls { column-gap: .75rem; }
+.tv .unplayable-cover { flex-basis: 10rem; }
+.tv .watch.long { --around: 17.2rem; }
+
+@media (max-width: 1080px) {
+  .top { gap: 1rem; }
+  /* there is room for two: the tall one, and the others beside it */
+  .cards:not(.one) { grid-template-rows: auto 1fr; }
+  .cards:not(.one) > :first-child { grid-row: span 2; }
+}
+@media (max-width: 900px) {
+  .show-page { --poster: 11rem; column-gap: 2rem; }
+  .show-head { flex-basis: 15rem; }
+  .episode .title { --room: 10rem; }
+  .tools { margin-right: calc(-.5rem - 1px); }
+  .tools button { --pad: .5rem; font-size: .95rem; }
+}
+@media (max-width: 719px) {
+  main { padding-top: .6rem; }
+  .top { flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+  .top h1 { flex: 1; }
+  .name { font-size: 1.3rem; white-space: normal; }
+  .mark { width: 2rem; height: 2rem; }
+  .search { flex: 1 0 100%; max-width: none; }
+
+  /* one board under each heading, and the covers on it slide sideways */
+  .now { --cover: 8.1rem; display: block; margin: 0; }
+  .now h2 { padding: 0; }
+  .now .shelf { display: flex; margin: 0 calc(var(--side) * -1); padding: .5rem calc(var(--side) - .6rem) 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding: 0 calc(var(--side) - .6rem); }
+  .now .shelf::-webkit-scrollbar { display: none; }
+  .now .shelf > li { flex: 0 0 9.3rem; margin: 0 0 .75rem; scroll-snap-align: start; }
+  .now .shelf > .lead { flex-basis: 20rem; max-width: calc(100vw - 2 * var(--side) + 1.2rem); margin-right: .4rem; }
+  .now .shelf > li:last-child { flex-grow: 1; }
+  .now .shelf > li .caption::before, .now .shelf > li:last-child .caption::before { left: 0; right: calc(.6rem - var(--side)); width: auto; }
+  .now .shelf > li:first-child .caption::before { left: calc(.6rem - var(--side)); }
+  .lead .stand, .carry-on { column-gap: 1rem; }
+  .lead .title { --size: 1.3rem; --room: max(8rem, min(9.7rem, calc(100vw - 11.1rem))); }
+  .lead.long .title { --size: 1.15rem; }
+  .lead .overview { display: none; }
+  .lead .which { font-size: .9rem; }
+  .lead .own { --size: .9rem; }
+
+  .shelf { --cell: 8.2rem; margin: 0 calc(var(--side) * -1); padding-left: calc(var(--side) - .4rem); padding-right: calc(var(--side) - .4rem); }
+  .shelf .stand { padding: 0 .4rem; }
+  .shelf .caption { padding-left: .4rem; padding-right: .4rem; }
+  /* the boards run from one side of the screen to the other */
+  .shelf .caption { position: relative; }
+  .shelf > li .caption::before, .shelf > li:last-child .caption::before { content: ''; position: absolute; left: calc(var(--side) * -1); width: 110vw; top: 0; height: var(--board-height); background: var(--plank); }
+  .now .shelf .stand, .now .shelf .caption { padding-left: .6rem; padding-right: .6rem; }
+  .shelf .caption .title { --size: .88rem; }
+  .shelf .meta, .shelf .caption .which, .shelf .needs { font-size: .8rem; }
+  .shelf .caption .own { --size: .8rem; }
+  .switch-bar { margin: 0 calc(var(--side) * -1); padding: calc(.3rem + env(safe-area-inset-top)) var(--side) .4rem; top: calc(env(safe-area-inset-top) * -1); }
+  .switch { flex: 1; gap: 0; }
+  .switch button { flex: 1; flex-wrap: wrap; min-height: 3rem; font-size: 1.3rem; }
+  .switch button::after { bottom: -.4rem; }
+
+  .foot { margin-top: 2rem; }
+  .foot-tools { display: flex; flex-direction: column; margin: 0 0 1rem; }
+  .foot-tools .hint { margin-left: 0; }
+  .foot-tools > * { flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; min-height: 3.1rem; padding: .55rem 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); }
+
+  .panel { margin-left: calc(var(--side) * -1); margin-right: calc(var(--side) * -1); padding: 1rem var(--side); border-left: 0; border-right: 0; border-radius: 0; }
+  .panel-head { position: -webkit-sticky; position: sticky; top: calc(0px - var(--large)); z-index: 4; margin: -1rem calc(var(--side) * -1) .5rem; padding: .75rem var(--side); background: var(--card); }
+  .card .buttons, .card form p { display: block; }
+  .card button { width: 100%; margin-top: .5rem; }
+  .connect { display: block; }
+  .qr { margin: .5rem auto; display: block; width: 13rem; max-width: 100%; height: auto; }
+
+  .entrance { justify-content: flex-start; min-height: 0; padding-top: 1.5rem; }
+  .entrance-card { margin: 0; padding: 1.25rem min(1.25rem, 5vw); }
+
+  .back { margin-bottom: .75rem; }
+  .show-page { --poster: 9rem; display: block; }
+  .show-head { margin-bottom: 2rem; }
+  /* the board runs from one side of the screen to the other here too, and
+     the colours of the cover go along it */
+  .show-cover::after { left: calc(var(--side) * -1); right: calc(var(--side) * -1); }
+  .wash { left: calc(var(--side) * -1); right: calc(var(--side) * -1); bottom: 0; width: auto; }
+  .wash .cover { left: var(--side); bottom: 0; transform-origin: 0 100%; transform: scale(2.2, 1.15); filter: blur(2.2rem) var(--paint); }
+  /* the length at the end of the line, or on the next if a word of the name
+     needs the room; how far it was watched below the name */
+  .episode { align-items: baseline; gap: .1rem .8rem; padding: .7rem .5rem .7rem .6rem; }
+  .episode-number { min-width: 1.9rem; }
+  .episode-words { flex-basis: min(6rem, 40vw); }
+  .episode .title { --room: min(calc(100vw - 2 * var(--side) - 3.8rem), max(6.5rem, calc(100vw - 2 * var(--side) - 7.9rem))); }
+  .episode-length { min-width: 0; margin-left: auto; }
+  .episode-state { order: 1; flex: 1 1 100%; margin-left: 2.7rem; font-size: .85rem; }
+  .episode-state:empty { display: none; }
+
+  .watch-bar { gap: .75rem; }
+  .watch .watch-title h1 { --size: 1.15rem; }
+  .watch-bar .back { padding: .5rem .8rem; }
+  .screen { margin: 0 calc(var(--side) * -1); }
+  .screen, video { border-radius: 0; }
+  video:focus-visible { outline-offset: -3px; }
+  .controls { display: block; }
+  .controls .field, .controls > button, .controls .elsewhere > button { width: 100%; max-width: none; margin: 0 0 .9rem; }
+  .elsewhere-said .say, .elsewhere > .say, .elsewhere-offer { margin-bottom: 1rem; }
+  .elsewhere-offer { padding: min(1rem, 4vw); }
+  .elsewhere-offer .button { width: 100%; }
+  .whole-link { font-size: 1rem; } /* or an iPhone enlarges the page when it is touched */
+  .unplayable { display: block; padding: min(1.25rem, 5vw); }
+  .unplayable .controls { margin-bottom: 1rem; }
+  .unplayable-cover { width: 7rem; margin-bottom: 1.25rem; }
+  .unplayable h2 { font-size: 1.45rem; }
+}
+/* three covers beside each other, or two on the narrowest */
+@media (max-width: 453px) {
+  .shelf { --cell: 6.8rem; }
+  .shelf > li .caption .title { --room: max(6rem, calc((100vw - 1.2rem) / 3 - .8rem)); }
+  .now .shelf > li .caption .title { --room: var(--cover); }
+}
+@media (max-width: 345px) {
+  .shelf > li .caption .title { --room: max(6rem, calc((100vw - 1.2rem) / 2 - .8rem)); }
+  /* everything a little narrower, so that the edge of the second cover is
+     seen and says that there are more */
+  .now { --cover: 7.4rem; }
+  .now .shelf > li { flex-basis: 8.6rem; }
+  .now .shelf > .lead:not(:last-child) { max-width: min(calc(100vw - 2 * var(--side) + 1.2rem), calc(100vw - 2.4rem + var(--large))); }
+  .lead .title { --room: 7.4rem; }
+  .lead.long .own { display: none; }
+}
+/* a long name takes two lines, and one more for the length */
+@media (max-height: 800px) {
+  .watch.long { --around: 17.2rem; }
+}
+/* a phone on its side */
+@media (max-height: 500px) and (orientation: landscape) {
+  .watch { max-width: none; }
+  .screen::before { padding-top: min(56.25%, 100vh); padding-top: min(56.25%, 100svh); }
+  /* the words beside the cover, or the button would be out of sight */
+  .show-page { --poster: 7rem; display: block; }
+  .show-head { display: grid; grid-template-columns: var(--poster) minmax(0, 1fr); gap: 0 1.5rem; margin-bottom: 1.5rem; }
+  .next-up { max-width: 20rem; }
+}

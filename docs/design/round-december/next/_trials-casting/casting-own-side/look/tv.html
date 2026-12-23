@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="tv.css"><body><div id="root"></div>
+<script>
+const q = new URLSearchParams(location.search), view = q.get('view'), root = document.getElementById('root')
+document.documentElement.className = q.get('look') === 'dark' ? 'evening' : ''
+const art = {
+  ferry: ['#e8a072', '<circle cx="100" cy="150" r="52" fill="#f7dfb0"/><path d="M0 162h200v138H0z" fill="#5d3152"/><path d="M44 172h112v5H44zM58 185h84v5H58zM72 198h56v5H72z" fill="#e9b48c"/><path d="M48 162h50l-6 10H54z" fill="#25304a"/><path d="M62 154h22v8H62z" fill="#25304a"/>', '#fff3e2', 'The Last Ferry|to Skarholm', 238],
+  tide: ['#e2ad86', '<path d="M0 214h200v86H0z" fill="#22334c"/><path d="M0 60l84 34-84 40z" fill="#f3dcab"/><path d="M84 100h28l8 114H76z" fill="#f3ead9"/><path d="M82 124h32l2 24H80zM79 172h38l2 24H77z" fill="#b5473d"/><path d="M78 98h40v4H78zM86 78h24v20H86z" fill="#f7dfa0"/><path d="M82 78h32L98 62z" fill="#25304a"/>', '#fff3e2', 'The Tide Office', 262],
+  wars: ['#bcd0d4', '<path d="M97 0h6v42h-6z" fill="#2c4a5e"/><path d="M60 82a40 40 0 0 1 80 0z" fill="#7fa3ad"/><path d="M66 82h68l42 84H24z" fill="#2c4a5e"/><circle cx="100" cy="84" r="10" fill="#172a36"/>', '#172a36', 'Allotment|Wars', 226],
+}
+const cover = (k) => `<span class="cover"><svg class="drawn" viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice"><path d="M0 0h200v300H0z" fill="${art[k][0]}"/>${art[k][1]}${art[k][3].split('|').map((l, i) => `<text x="14" y="${art[k][4] + i * 27}" fill="${art[k][2]}" font-family="Caladea" font-weight="700" font-size="24">${l}</text>`).join('')}</svg></span>`
+const set = '<svg class="set" viewBox="0 0 24 20" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="13" rx="1.5"/><path d="M7 18.5h10M12 14.5v4"/></svg>'
+const pause = '<svg viewBox="0 0 24 24"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>'
+const back = (n, f) => `<svg viewBox="0 0 24 24" fill="none"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ${f ? 'transform="matrix(-1 0 0 1 24 0)"' : ''}><path d="M4.5 12.5a7.8 7.8 0 1 0 2.6-5.8"/><path d="M4 3.6v4.3h4.3"/></g><text x="12.3" y="15.6" text-anchor="middle" fill="currentColor">${n}</text></svg>`
+const pick = (name, words) => `<label class="field">${name}<span class="choice"><select><option>${words}</select><span class="picked-words">${words}</span></span></label>`
+const row = (name, small) => `<li><button>${set}<span>${name}<small>${small}</small></span></button></li>`
+if (view === 'list') {
+  document.documentElement.className = 'cinema'
+  root.innerHTML = `<main class="watch"><div class="watch-bar"><button class="back">← Back</button><div class="watch-title"><h1>The Last Ferry to Skarholm (2016)</h1><p class="dim">1 h 52 min · MKV file</p></div></div>
+  <div class="screen"><svg viewBox="0 0 160 90" style="position:absolute;top:0;left:0;width:100%;height:100%"><path d="M0 0h160v90H0z" fill="#e8a072"/><circle cx="86" cy="44" r="22" fill="#f7dfb0"/><path d="M0 50h160v40H0z" fill="#5d3152"/><path d="M58 55h56v2H58zM64 61h44v2H64zM70 67h32v2H70z" fill="#e9b48c"/><path d="M50 50h26l-3 6H53z" fill="#25304a"/><path d="M58 45h10v5H58z" fill="#25304a"/></svg></div>
+  <div class="controls">${pick('Sound', 'Norwegian · Dolby Digital (AC-3) 5.1')}${pick('Subtitles', 'English · separate file')}<button aria-expanded="true" style="margin-left:auto">${set}<span style="margin-left:.6rem">Play on a TV</span></button><button>Open in another player</button>
+  <section class="tvs" role="group"><h2>Which TV?</h2><ul>${row('Living room', 'LG · not in use')}${row('Bedroom', 'Chromecast · somebody is watching on it')}${row('Philips 55OLED', 'New · needs your yes once')}</ul>
+  <p class="tvs-foot"><span class="dim">Missing one? It has to be switched on, and in the same home network as the PC.</span><button>Look again</button></p></section></div></main>`
+}
+if (view === 'remote') {
+  document.documentElement.className = 'cinema'
+  root.innerHTML = `<main class="remote"><div class="watch-bar"><button class="back">← Back</button></div><div class="remote-in"><div class="remote-film">${cover('ferry')}</div>
+  <div><p class="on-tv">${set}Playing on Living room</p><h1>The Last Ferry to Skarholm (2016)</h1>
+  <input class="line" type="range" value="42" aria-label="Place in the film"><div class="times"><span>47:12</span><span>1 h 5 min left</span></div>
+  <div class="keys"><button aria-label="Back 10 seconds">${back(10)}</button><button class="primary" aria-label="Pause">${pause}</button><button aria-label="On 30 seconds">${back(30, 1)}</button></div></div>
+  </div><div class="controls">${pick('Sound', 'Norwegian · Dolby Digital (AC-3) 5.1')}${pick('Subtitles', 'English · separate file')}</div>
+  <div class="loud"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round"/></svg><input class="line" type="range" value="35" aria-label="Loudness of the TV"></div>
+  <div class="buttons"><button>Carry on here instead</button><button>Stop</button></div></main>`
+}
+if (view === 'strip') {
+  root.className = 'has-strip'
+  const small = (k, t, w) => `<li><button class="film"><span class="stand">${cover(k)}</span><span class="caption"><span class="title">${t}</span><span class="which">${w}</span></span></button></li>`
+  root.innerHTML = `<main class="library"><header class="top"><h1><span class="name"><svg class="mark" viewBox="0 0 48 48"><circle class="mark-disc" cx="34" cy="26" r="12"/><circle class="mark-hole" cx="34" cy="26" r="3.6"/><rect class="mark-case" x="5" y="5" width="23" height="34" rx="2"/><path class="mark-play" d="M12 15l10 7-10 7z"/><rect class="mark-board" x="1" y="39" width="46" height="5"/></svg><span>Local Media</span></span></h1><div class="search"><input type="text" placeholder="Search films and shows"></div><nav class="tools"><button class="quiet">Settings</button></nav></header>
+  <div class="now"><section style="--halves:7"><h2>Continue watching</h2><ul class="shelf"><li class="lead"><button class="film"><span class="stand">${cover('tide')}<span class="lead-words"><span class="title">The Tide Office</span><span class="which">Season 1 · Episode 4</span><span class="meta">47 min</span></span></span><span class="caption carry-on"><span class="go"><span class="play-mark"></span>Carry on</span><span class="stopped"><span>Stopped at 12:10</span><span class="progress"><span style="width:26%"></span></span></span></span></button></li></ul></section>
+  <section style="--halves:4"><h2>Next up</h2><ul class="shelf">${small('wars', 'Allotment Wars', 'Season 1 · Episode 2')}</ul></section></div></main>
+  <aside class="strip" aria-label="On a TV"><div class="strip-in"><button class="strip-open">${cover('ferry')}<span class="strip-words"><b>The Last Ferry to Skarholm</b><small>On Living room · 47:12, 1 h 5 min left</small></span></button><button class="strip-key" aria-label="Pause">${pause}</button></div></aside>`
+}
+</script>

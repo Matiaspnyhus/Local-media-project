@@ -1,0 +1,349 @@
+{
+ "second_reviewer": {
+  "note": "A SECOND REVIEWER tried every finding again on 23 December, on the running program, and worked out a plan for each. Read this part as well as the findings: where the two differ, go by this one, and mind the traps it names. The decisions in your brief still stand; where a plan here shows that a decision cannot work as written, do what works and say so.",
+  "points": [
+   {
+    "point": "Different videos are put into one entry; all but one can neither be found nor played",
+    "evidence": "17 invented files became 4 films and 2 shows. Three clips in 'Sommerferie 2019' were one entry, three called 'Kreta 2017 - dag 1' to '3' another; searching for the hidden names finds nothing. A film of 120 s with its trailer of 20 s beside it: Play handed over the trailer. CD1 and CD2: one entry of 120 s, the other half is never offered. The Office (2001) and (2005): one show with 2 of 3 episodes. Two shows in folders called 'Sesong 1': one show with 2 of 4. decisions.md 58 and 59 accept joining by title, but expect the look-ups to tell two shows apart (they do not) and speak of copies of one film (these are not).",
+    "plan": "Planned as the second piece of prog/library. What must hold: files are copies only when title and year agree, the rest of the name is the same after technical words, and the lengths agree within about 3 %. Lengths are known only after inspection, so group again then. Inside a film's own folder a trailer, teaser, sample, bonus or making-of (also in the household's languages) is never a copy. Parts (CD1, disc 2, part 1 of 2, del 1) become entries 'Part 1 of 2' in order, looked up without the part; playing on to the next can come later through files.part_index, which exists and is always 0. A show with a year given shows it when another has the same title. In doubt a file is listed under its own name, never hidden. The film page says '2 files' and lets one choose. The reviewer's trial patch alone is not enough: with it 'Christmas (2021)/...', 'Kreta 2017 - dag n', CD1/CD2, trailer, bonus and making-of are still joined. Correct decisions.md 58 and 59.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/server/routes_play.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/docs/decisions.md"
+    ]
+   },
+   {
+    "point": "What was once mixed up stays mixed up, and a better name reader changes nothing in a library that was already scanned",
+    "evidence": "Each joined clip given a name of its own, the season folder renamed to 'Season 1', or the files taken out, a look, and put back: still one entry, and one of two shows stayed gone. Then I built a copy with the reviewer's better name reader and started it on a library scanned by today's: the look said added 0, moved 0, and the shelf stayed 'DVD', 'DVD', 'Filmer (2019)' and four films called 'Episode 1' and 'Episode 2'. The same nine files in a new data folder gave four films under their own titles and three shows.",
+    "plan": "At every look work out the arrangement of all files afresh (one pure function over all paths) and bring the database in line. An entry keeps its identity, marks, places, picks and poster in the group that has its title and year, else in the one with most of its files; when two become one, both marks count and the later place stays. Keep a number for the rules in settings and ask titles that were 'not found' again when it changes. Copy the database before the first rearrangement. Do that rearrangement in the look, which runs beside the server, not in a step inside db.Open: the version being replaced waits 60 seconds for an answer and otherwise takes the update back (updater.go 367). It must be in the same version as the better names and the new grouping, which do nothing without it for anybody who already uses the program.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/internal/db/db.go",
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/db/copies.go"
+    ]
+   },
+   {
+    "point": "Season words in other languages and folders such as 'DVD', '4K' or 'Filmer 2019' give their name to the shows and films in them",
+    "evidence": "The reader run on 80 names of mine: a folder 'Series 1' gives a show called 'Serie'; 'Kystvakt/Sesong 1/Episode 1' is a film called 'Episode 1'; films in folders called DVD, 4K, 1080p, HDR, 'Mine DVD' and 'Filmer 2019' all get the folder's name. With the trial patch 30 of the 80 read differently, each for the better, and 'Kystvakt' became a show of two episodes.",
+    "plan": "Start from /tmp/claude-0/s/468649698126/scratchpad/keep/trial-naming.patch. Words for season and episode in Norwegian, Swedish, Danish, German, Dutch, Finnish, French, Spanish, Italian and Portuguese, and 'Series' in English. A folder that is only such a word and a number, a quality, a kind of disc, a year or a collection never names anything. A folder names a film only when it is the film's own: one film in it, and a title with a year or a release name. Keep the 872 conventional names as good as now, and add the household names (names.txt in the same keep folder, cleaned of anything not invented) as a second set that may only get better.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/naming/naming_test.go",
+     "/home/user/Local-media-project/internal/naming/conventions_test.go"
+    ]
+   },
+   {
+    "point": "The documented ways to correct a wrong poster or title do nothing once it was looked up, and the page never says which file an entry is",
+    "evidence": "With a stand-in for TMDB. '(2001)' put into folder and file names, then {tmdb-2996}: only the season names of the wrong show were asked for again, and it stayed the 2005 show. A tvshow.nfo changed title and number, and nothing was asked. {tmdb-603} on a film that was 'not found': nothing was asked. A movie.nfo in ISO-8859-1 and one holding only the TMDB address were ignored; the same file in UTF-8 was read. The page has nowhere to see the file behind an entry. decisions.md accepts only that a later edit of an info file is not picked up and that files with only an address are ignored.",
+    "plan": "Keep with each entry what it was asked with (title, year, number); when that changes, ask again, for a show with poster, seasons and episode names. Read an info file again when its date changes; understand other encodings, and a number or address of TMDB or IMDb alone. Routes for the owner: the files of an entry, search by words, choose, 'not a film, leave it alone', back to automatic, look again; and a list of everything not found with its file names. Page: 'Wrong film?' on a film and a show, 'Not recognised (7)' in Settings. What the owner chose is never overwritten by a later look-up or rearrangement.",
+    "files": [
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/internal/metadata/match.go",
+     "/home/user/Local-media-project/internal/library/local.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/ShowPage.tsx",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   },
+   {
+    "point": "The household's own videos are treated as films: joined, given film posters, and their file names sent to TMDB",
+    "evidence": "'Hjemmevideo/Amelie.mp4' got the title of the French film. 'IMG_2019' is read as a film 'IMG (2019)'. The title of such a clip is its file name, so the names a family gives its clips are sent out, while the card in Settings says 'Only titles and years are sent, never file names' (Settings.tsx 46).",
+    "plan": "A kind of its own, 'Own videos': names a camera or phone gives, dates as names, folders that hold mostly such files, and folders the owner marks ('These are our own videos', 'These are films'). Listed by folder and date under their file name and never looked up. A new folder is sorted this way before the first look-up, so nothing is sent too early. Rules about short clips only after inspection. Leave out and count the 3-second clips an iPhone keeps beside a photo of the same name. Correct the card: what is sent is the film's name as read from the file or folder.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Library.tsx"
+    ]
+   },
+   {
+    "point": "Posters: a failed picture is never fetched again, one failing title stops all behind it, the owner's own picture is lost after a move, and a corrected one is not shown for a day",
+    "evidence": "Stand-in for TMDB: pictures refused once, and the titles stayed without a poster; two more looks asked for nothing, and Settings said 4 found and no problem. One title answering 500: the other 6 were never asked for in 4 rounds. After a folder was moved the list says the film has a poster and the poster answers 404. 'Barnefilmer/folder.jpg' was given to all three films in that folder. By reading: a poster is sent with a day's life under an address that never changes (routes_library.go 786).",
+    "plan": "Keep 'poster wanted' apart from 'title found' and try again at growing intervals. A failing title goes to the end of the queue; only a refused key or no network stops a round. Work out pictures and info files beside films at every look, forget them when they are gone, and use one for a film only if its folder holds one film or the picture bears its name. Give the picture's address a part that changes with the picture. When a file has moved, write its search entry again from the title shown, so that it can be found.",
+    "files": [
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/internal/library/local.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/web/src/covers.tsx"
+    ]
+   },
+   {
+    "point": "Titles in the household's own language and short everyday spellings are refused, and every film gets its English title and text",
+    "evidence": "Stand-in answers: 'Matrix (1999)' was refused although the first answer was The Matrix of that year; 'Le fabuleux destin...' was found and then shown as 'Amélie'. No language is sent with a request. The rule in decisions.md 79, that finding nothing beats finding the wrong film, can stay.",
+    "plan": "Where the year agrees, also accept a hit that differs only by a leading article, 3 or III, '&', 'and' or 'og', Part or Vol, or whose title up to a colon is the file's. For the first two or three hits ask once for their titles in other languages and accept an exact one. Use the film's length as a second check. One setting 'Titles and descriptions in', first set from the owner's browser at set-up, sent with every request, with English where a text is missing; a film whose file carries the original title keeps it. Search finds all names. When the setting changes, ask again for what was found.",
+    "files": [
+     "/home/user/Local-media-project/internal/metadata/match.go",
+     "/home/user/Local-media-project/internal/metadata/tmdb.go",
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/internal/metadata/metadata_test.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Entrance.tsx"
+    ]
+   },
+   {
+    "point": "Everyday videos are passed over without a word",
+    "evidence": "18 of 20 invented files were left out and nothing says so: .MTS, .3gp, .VOB, .divx, .flv, .mpe, .ogv, .asf, .iso; files in folders called Other, Shorts, Interviews and Documentaries/Other; '...And Then Snow', '.45 Degrees', '$5 a Day'; the-big-short.mp4 and The-Interview.mkv, taken for extras. A library folder that is a link is accepted and stays at 0 films.",
+    "plan": "Take .mts, .3gp, .flv, .divx, .asf, .ogv and .mpe as well. Trap: not .vob one by one. I read the pieces of a copied disc: VIDEO_TS/VTS_01_1.VOB would be a film 'VTS 01 1 VOB', and BDMV/STREAM/00800.m2ts is on the shelf today as the film '00800'. Treat a VIDEO_TS or BDMV folder as one film named by the folder above, or leave it out and say so; say of .iso that it cannot be played. Rules for extras apply only inside a film's or show's own folder, and by ending only with a film of that name beside it. Leave out names with a dot or $ in front only when they are known system names or marked hidden. Resolve a linked library folder when it is added. Settings: '12 files left out' with the reason and examples.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   },
+   {
+    "point": "Episodes numbered without a season are listed as films",
+    "evidence": "Read as films: 'Friends.S01.../01 - Pilot', 'Season 1 [1080p]/01 - Pilot', 'Naruto - 012', 'Naruto Episode 12', 'Band of Brothers/01 - ...', 'Planet Earth 01 ...'. The trial patch does not change those that carry only a number.",
+    "plan": "Decide it per folder, not per file: three or more files that clearly count up ('Episode 12', 'Ep 12', '1 of 6', '012', '01 - Title') in a folder of their own are season 1 of a show named by the folder, unless they carry years of their own or turn out to be as long as films. Inside a season folder a number in front is the episode. Tests must include film series numbered in one folder ('01 - Alien (1979)'), which stay films.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/naming/naming_test.go"
+    ]
+   },
+   {
+    "point": "Titles lose their last word or a number, so the film is not found or is taken for another",
+    "evidence": "'The Darjeeling Limited (2007)' is read as 'The Darjeeling', 'Rifkin's Festival' as 'Rifkin's', 'Johnny English' as 'Johnny', 'Saw 3D' as 'Saw', 'wall-e 2008' as 'e', '[REC] (2007)' as '2007)', 'Blade Runner 2049' as a film of 2049, 'Fahrenheit 451 1080p' as season 4 episode 51. 'Inception(2010)' and '2010 - Inception' lose the year.",
+    "plan": "Words such as Limited, Festival, English, 3D and Extended count as technical only after a year, or beside another technical word. A year later than next year belongs to the title. Three digits are season and episode only when nothing else in the folder speaks against it. A bracket in front is dropped only when a title is left without it. Accept a year without a space before its bracket, and in front of the title. Each example becomes a test.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/naming/naming_test.go"
+    ]
+   },
+   {
+    "point": "The same show or film stands on the shelf twice when its names differ by accents, '&' or the way a Mac stores letters",
+    "evidence": "'Fjällbo' stored in the two ways computers write it gave two shows, and so did 'Pokémon' and 'Pokemon'.",
+    "plan": "Look-ups already compare without accents and with '&' as 'and' (key and unaccent in match.go). Move that to internal/naming, let it also drop separate accent marks (U+0300 to U+036F), which needs no new library, and use it as the scan's own key; show the spelling with accents. Two entries that turn out to have the same TMDB number and kind become one, with the marks of both. Needs the rearrangement at every look, otherwise it changes nothing for existing libraries.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/metadata/match.go",
+     "/home/user/Local-media-project/internal/library/library.go"
+    ]
+   },
+   {
+    "point": "Nothing says what was added",
+    "evidence": "The database stores when an entry was made (items.created_at), no list sends it and routes_library.go never reads it, so the page cannot say what is new.",
+    "plan": "A row 'Recently added': films, and shows with new episodes, newest first, at most 24, and only once something has arrived later than the library itself. Traps: a rearrangement of entries, a changed drive letter or a database brought in from a copy must not make everything new, so go by when a file was first seen, kept through moves, not by when the entry was made.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/web/src/Library.tsx"
+    ]
+   }
+  ]
+ },
+ "findings": [
+  {
+   "severity": "high",
+   "title": "Different videos are put into one entry, and all but one of them disappear",
+   "where": "internal/naming/naming.go:258 (folder name replaces the file's own name) and :319 (everything after the year is thrown away); internal/library/library.go:478 and :460 (same title and year, or same episode number = 'a copy')",
+   "evidence": "Real scan of an invented household of 56 files: 27 entries shown, 29 files sit behind another file. In the running program: four clips in 'Sommerferie 2019' became one book 'Sommerferie 2019' (one clip opens). 'Filmer 2019' with Frozen 2, Joker and 1917 became one film 'Filmer (2019)'. 'Kreta 2017 - dag 1/2/3' became one 'Kreta'. A film folder holding 'Kestrel Down (2010).mkv' (90 s) and 'Kestrel Down - Trailer.mp4' (12 s): pressing the film in Chromium plays the trailer, because the MP4 is easier for the device. 'Making of', 'Bonus' and 'Deleted Scenes' files are read the same way. No page says that an entry holds several files or offers a choice; docs/decisions.md line 59 said the choice would come with M3, and web/src has none.",
+   "suggestion": "Join files as copies only when their names agree once technical words are removed and their lengths agree within a few per cent (lengths are known after inspection). Let a folder's name label a file only when it is the only film in that folder. Keep the words after the year and use them to tell files apart. In a film's own folder, treat files that do not match the film's name as extras, never as copies. Show '3 files' on the film with a choice between them.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "Once mixed up, files stay together: renaming, moving or re-adding them does not separate them",
+   "where": "internal/library/library.go:200 and :437-490 (a moved or renamed file relabels the entry it shares); rows of missing files are never removed",
+   "evidence": "Running program, four merged holiday clips: (1) folder renamed so it has no year: still one entry; (2) each clip given its own name: one entry, now called 'Kreta klipp 4'; (3) clips taken out, scanned, put back in a new folder, scanned: still one entry with all four files. Same with shows: 'Lagunen' and 'Fjellheim', first mixed under 'Sesong 1', stayed mixed after the folders were renamed to 'Season 1'; all four files now belong to 'Lagunen' and 'Fjellheim' is gone. By the code, only wiping the app's data would undo it.",
+   "suggestion": "When a renamed or moved file shares its entry with other files and now reads as something else, give it an entry of its own; the watch progress stays with the file whose name still fits. Do the same once for all existing entries when finding 1 is repaired.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "A better recogniser changes nothing in a library that has already been scanned",
+   "where": "internal/library/library.go (names are read only at :437, for new and moved files); internal/metadata/enrich.go:38 (only entries never asked about)",
+   "evidence": "Scanned two shows with 'Sesong 1' folders with today's program (one wrong show 'Sesong 1'), then started a copy that knows the word 'sesong' on the same data: after its scan at start and one by hand nothing had changed. The same copy on empty data got both shows right. Nothing re-asks for titles marked 'not found' either; the only place that resets them is a changed title or year.",
+   "suggestion": "Do this together with any naming or matching repair, or installed copies will not benefit. Keep a version number of the recogniser in the settings; when it changes, read all names again once, relabel and split what now reads differently, and keep progress and matches where title and year are unchanged. Reset 'not found' when the matching rule changes.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "Scandinavian season folders, and 'Series 1', mix different shows into one",
+   "where": "internal/naming/naming.go:51-53 (season and episode words) and :221 ('Series' is cut to 'Serie', which is not in the list)",
+   "evidence": "'Lagunen/Sesong 1/S01E01' and 'Fjellheim/Sesong 1/S01E01' become one show called 'Sesong 1' with 2 episodes instead of 4. 'Säsong 1' does the same. 'Doctor Who/Series 1/01 - Rose' becomes the show 'Serie', so every such British show lands in it. 'Sesong 1/Episode 1', 'Säsong 1/Avsnitt 1', 'Sæson 1/Afsnit 1', 'Staffel 1/Folge 1', 'Saison 1/Épisode 1', 'Season 1 [1080p]/01 - Pilot' and 'Friends.S01.1080p.../01 - Pilot' become films. It works when the file name itself carries the show's name and S01E01.",
+   "suggestion": "One shared list of season words (add sesong, säsong, sæson, seizoen, kausi) and episode words (folge, avsnitt, afsnit, épisode, capítulo); take release tags and brackets off a season folder before reading it; never let a folder that is only a season word and a number name a show. Tried in my own copy together with the repairs of findings 5 and 16 (52 added lines): my list went from 249 to 289 of 377 right, the project's 872 conventional names stayed all right, its torture set went from 605 to 602, and one of my names got worse, so it needs slight tuning. Patch: /tmp/claude-0/s/468649698126/scratchpad/names-audit/work/trial-naming.patch",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "Folders called DVD, Blu-ray, 4K or 'Filmer 2019' give their name to every film in them",
+   "where": "internal/naming/naming.go:258, and titleAndYear (the first word is never taken for a technical word)",
+   "evidence": "'DVD/Grease.avi', 'DVD/Shrek' and 'DVD/Titanic' show as three identical books called 'DVD' (seen in the page). Of 17 usual ways to name such a folder without naming a film (DVD, DVD-filmer, Mine DVD, BluRay, Blu-ray filmer, 4K, UHD, HDR, 1080p, Movies 1080p, DivX, Filmer 2019, Top 100 (2019) and others), all replaced the film's title; 'Barnefilmer', 'HD', '2019' and 'DVDer' did not. 'Star Wars (1977)/The Empire Strikes Back.mkv' becomes a second 'Star Wars (1977)'. It happens to files whose own name has no year and no technical word. Without a year each file keeps an entry of its own; with one they also merge (finding 1).",
+   "suggestion": "Let a folder label a film only when it looks like a film's own folder: a title with the year in brackets, or a release name with a title in front. A folder that starts with a technical word or a word such as film, movies, new or downloads never does. Keep the file's own name when it begins with the folder's name and says more. Included in the trial patch: this group went from 16 to 24 of 25 right.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "The documented ways to correct a wrong match do nothing once a title has been looked up",
+   "where": "internal/library/library.go:398 (show: year only set if missing) and :487 (film: asked again only if title or year changed); internal/library/local.go:180; internal/metadata/enrich.go:38",
+   "evidence": "Against the recorded TMDB answers. 'The Office' was matched to the 2005 show. Adding the year to folder and files ('The Office (2001)'), which docs/decisions.md line 79 says gives the British one: no change, TMDB not asked. Adding '{tmdb-2996}' to the folder: no change. Adding a tvshow.nfo with number 2996: the title becomes 'The Office (UK)', but poster and episode names stay those of the American show. A film marked 'not found' got neither poster nor text from '{tmdb-603}' or from an info file with 603. What does work: renaming the film to another title or year, or renaming the show in its files as well.",
+   "suggestion": "Remember with each entry which tag, year and info file it was looked up with, and ask again when any of them changes. For a show that must also renew the poster and the episode names. When an info file changes, read it again (its being read only once is already on record).",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "There is no screen to correct a match, and the app never shows which file an entry is",
+   "where": "internal/server/routes.go (route table: no such call); web/src/Watch.tsx and Library.tsx; support bundle in routes.go:455 onwards",
+   "evidence": "No call exists to choose another match, look again, pick a poster or say 'this is not a film'; Settings shows only how many were found and not found. The M1 checklist asks the owner to note the file name of a film with a wrong poster, but no page shows a file name. The support bundle lists only the title as misread (for example 'movie: Kreta klipp 4', one line for four files), not the name it came from, so a wrong reading cannot be traced from it; its README does not mention that list. A person with a wrong poster has to guess which file to rename.",
+   "suggestion": "Owner only: 'Wrong film?' on the film and show page. It shows the file's name and folder, a search box with TMDB's hits and posters, 'look again', and 'not a film, leave it alone'. Add a list of everything not found, each with its file name. In the bundle, put the file name beside the title (names only, no folders) and say so in its README.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "Films kept in two parts: only one half can be opened, sometimes the second",
+   "where": "internal/library/library.go:478; the column files.part_index exists and is always 0",
+   "evidence": "'Kestrel Down (1997) CD1' and 'CD2' become one entry with two 'copies'. With CD2 the larger file, pressing the film in Chromium opened the second half, and nothing says there is a first. '(2001) - del 1' and '- del 2' do the same. Without a year, 'Barrow Hill part 1' and 'part 2' show as two films with the part in the title, so TMDB finds neither. I found nothing about this in the plan or the decisions.",
+   "suggestion": "First step, small: recognise CD, part, disc, del, Teil and '1 of 2', and list the halves in order as 'Part 1' and 'Part 2'. Then fill part_index and let the player go on to the next part by itself, with one title, one poster and one saved position.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "Titles in the household's own language and everyday short spellings are refused, although TMDB's first answer is the right film",
+   "where": "internal/metadata/match.go, Pick and key",
+   "evidence": "That titles must be equal is a recorded decision; how much it costs is not. Of 36 everyday spellings, 9 were accepted. With the project's own recorded answers, 8 of 12 were refused although the right film was the first hit: 'Matrix (1999)', 'Matrix, The (1999)', 'Die fabelhafte Welt der Amelie (2001)', 'Den fabelaktige Amelie fra Montmartre (2001)' and others. With known titles I supplied myself, also refused: Løvenes Konge (1994), Rocky 3 (1982), Back to the Future 2, Mission Impossible 3, Kill Bill 1, Terminator 2 (1991), Avengers (2012), Borat (2006), Alien 3 (1992). Dubbed children's films are the everyday case.",
+   "suggestion": "When the year agrees, also accept: a hit whose title begins with the file's title followed by ':' or 'or'; titles that differ only in a leading article ('The Matrix' / 'Matrix, The'), in 3/III, or in Part/Vol. If still nothing, ask TMDB once for the other-language titles of the first hit and compare those (as I remember its interface, one request gives them; not tried). Use the file's length against the film's as a second check, so that a wrong film stays unlikely.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "A picture that fails to download once is never fetched again",
+   "where": "internal/metadata/enrich.go:96 (the error is dropped and the entry is marked as found)",
+   "evidence": "I let my stand-in for TMDB refuse pictures for a moment during the first look-up: two films and one show got title and text but no poster. With pictures working again, two scans and a restart asked for nothing, and all three stayed without a poster. The log says '3 found' and Settings reports no problem. A short network fault during the first big look-up would leave gaps on the shelf for good.",
+   "suggestion": "Store the picture's address with the entry and fetch missing pictures again in every round, with a limit on tries per day. Count them in Settings ('3 posters still to fetch').",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "The owner's own poster is lost for good when a folder is moved or the picture is replaced",
+   "where": "internal/library/local.go:193 and :219 (a stored 'local:' picture is never looked at again)",
+   "evidence": "A film with its own poster.jpg, folder moved into 'Action' with nothing renamed: the picture answers 'not found' from then on; the same for a show. Deleting the poster in the hope of getting TMDB's: two scans, no picture, TMDB not asked. Putting a new poster.jpg in the new folder: still none. Only a change of title or year clears it.",
+   "suggestion": "At every scan, check that the stored local picture still exists and belongs to the film's present folder. If not, look for a local one again, and otherwise go back to TMDB's.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "After a correction the browser goes on showing the old poster for a day",
+   "where": "internal/server/routes_library.go:786 (kept for 24 hours) and web/src/covers.tsx:202 (the address never changes)",
+   "evidence": "Chromium: a wrongly matched film was corrected by renaming the file. The title changed to 'The Matrix', but the old picture stayed after opening the page anew and after pressing reload. A browser that had not been there before showed the right poster at once. An owner will conclude that the correction did not work. Pictures: /tmp/claude-0/s/468649698126/scratchpad/names-audit/work/shots/cache3.png and cache4.png",
+   "suggestion": "Add something to the picture's address that changes with the picture (for example the time of the look-up or of the file), or let the browser ask each time whether it has changed.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Family videos are treated as films: looked up on the internet, given film posters, and phone clips fill the film shelf",
+   "where": "internal/metadata/enrich.go:38 (every film without a match is looked up); internal/library/library.go (no kind for own videos); PLAN.md line 68",
+   "evidence": "A 2-second clip 'Hjemmevideo/Amelie.mp4' got the title, text and poster of the French film 'Amélie' (2001); a 4-second 'The Matrix.mp4' got the film's poster too. The names of family clips were sent to the stand-in ('Emma bader', 'Bursdag' 2015). The short clips iPhones store beside photos each became a film; IMG_1998.MOV to IMG_2001.MOV became four films called 'IMG' with those years. PLAN.md says home videos show up as plain folders; nothing does that, and a folder cannot be marked.",
+   "suggestion": "A choice per folder: 'These are our own videos'. They get a shelf of their own by folder and date, keep the file's name and are never looked up. Suggest it for folders full of camera names (IMG_, VID_, DSC, GOPR, dates). Meanwhile: never look up a file shorter than about 20 minutes that has no year in its name, and skip a clip of a few seconds that lies beside a photo of the same name.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "Two shows with the same title and different years become one, and their episodes hide each other",
+   "where": "internal/library/library.go:398 (shows are found by title alone) and :460",
+   "evidence": "'The Office (2001)' with 3 episodes and 'The Office (2005)' with 4, years in folder and file names from the start: one show 'The Office' (2001) with 4 episodes, and three episodes cannot be reached. docs/decisions.md line 58 records the merging and says online look-ups can tell such shows apart; they do not, even with both years given.",
+   "suggestion": "When folder or file gives a year, use title and year together to find the show. Join a show without a year to one with a year only when there is exactly one of that title.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "Episodes numbered without a season are listed as films",
+   "where": "internal/naming/naming.go:161-180 (a bare number counts only beside '[' or a release word, and only up to three digits)",
+   "evidence": "12 of 19 such names became films: 'Naruto - 012', 'Naruto Episode 12', 'Naruto/012', '[Group] One Piece - 1071', 'Dragon Ball Z - 001 - ...', 'Band of Brothers/01 - Currahee', 'Band of Brothers Part 1', 'Planet Earth 01 From Pole to Pole', 'Chernobyl Episode 1'. Also 'Kampen om tungtvannet 1 av 6'. A six-part series becomes six films, without Next Up and marked 'not found'.",
+   "suggestion": "Look at a folder as a whole: three or more files that start alike (or start with the folder's name) and count upwards are a show, season 1. Take 'Episode 12', 'Ep 12' and '1 of 6' as episodes even without a season. This needs the scan to hand the recogniser the neighbouring files.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "Titles lose their last word or a number, so the film is not found or is taken for another one",
+   "where": "internal/naming/naming.go:334 (last word and 'edition' words), :319 (years), :244 (hyphen names), :174 (three-digit numbers)",
+   "evidence": "'The Darjeeling Limited (2007)' becomes 'The Darjeeling' even in a perfect folder; 'Rifkin's Festival (2020)' becomes 'Rifkin's'. Without a year: 'Saw 3D' becomes 'Saw' (another film), 'Johnny English' becomes 'Johnny', 'Charlotte's Web' becomes 'Charlotte's'. 'Blade Runner 2049.mkv' becomes 'Blade Runner' from the year 2049. In lower case 'wall-e 2008' becomes 'e', 'spider-man 2002' becomes 'man', 'kon-tiki 2012' becomes 'tiki'. 'Fahrenheit 451 1080p' becomes season 4, episode 51.",
+   "suggestion": "Do not cut a doubtful word at the end of a name that has no other technical word; take limited, festival, proper, custom and retail off the list of words cut before the year; accept no year later than next year; do not cut 'xxx-' when it holds a vowel. All in the trial patch (names without a year: from 20 to 26 of 28 right). When nothing is found, ask once more with the number put back into the title ('Wonder Woman 1984').",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Files are left out and nobody is told",
+   "where": "internal/library/library.go:29 (list of file types) and :280 (isExtra)",
+   "evidence": "Of 24 test files, 20 were not listed and nothing says so; one of them, a real trailer file, rightly. Camcorder and older types: .MTS (.m2ts, the same kind, is accepted), .VOB, .3gp, .flv, .divx, .mod, .asf, .ogv, .mpe, .rmvb, .iso. Everything in folders called 'Other', 'Shorts' or 'Interviews'. Films such as 'the-big-short.mp4' and 'The-Interview.mkv', because names ending in '-short', '-interview' or '-other' count as bonus material. The scan answers only 'Found 4 video files'. That trailers and extras are left out is on record; these cases are not.",
+   "suggestion": "Accept the types the converter can read (try each first). Apply the rules for 'Other', 'Shorts' and '-short' only inside a film's own folder. After a scan say 'Found 412 video files. 9 were left out: 6 .iso, 3 in a folder called Other', with the list one click away.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Films always get English titles and texts, even when the file has the original title",
+   "where": "internal/metadata/tmdb.go (no language is sent) and enrich.go:120 (the shown title is replaced)",
+   "evidence": "'Le fabuleux destin d'Amelie Poulain (2001).mp4' is found by its original title and then shown as 'Amélie' with an English description. No language is sent with any request. By the same rule every Norwegian, German or French film found by its own title moves to its English title on the shelf; only search still finds the old name.",
+   "suggestion": "When the file's title equals the film's original title, show the original title. Add a setting 'Titles and descriptions in' (the household's language, falling back to English) and send it with every request.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "One picture or info file in a shared folder is given to every film there, and a show's own poster can be passed over",
+   "where": "internal/library/local.go:193 (films) and :219 (shows: only when the episode lies one folder down)",
+   "evidence": "'Barnefilmer/folder.jpg' became the poster of all three films in that folder, also of one for which TMDB was found. A movie.nfo beside three different films named all three 'Rod film' (1990). 'Lagunen/poster.jpg', with the episodes directly in 'Lagunen', was ignored and the picture of the folder above ('Serier/folder.jpg') was shown. 'Film (2011)-poster.jpg' in the library's top folder is ignored, and so is 'Film (2012).jpg'.",
+   "suggestion": "Use poster, folder or cover pictures and movie.nfo only when the folder holds one film. For a show, look in the folder that gave it its name. Accept 'Film-poster.jpg' in the top folder and 'Film.jpg' beside the film.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "One unusual file name can end the program at every start",
+   "where": "internal/naming/naming.go:174 (searched in the lower-case text, cut from the original one); nothing in the scan catches a crash",
+   "evidence": "One file named in an old encoding (the letter ø as one byte, then ' 101.mp4') on Linux: setup broke off without signing in and with an empty library, and after a restart the program ended with 'slice bounds out of range'; it will do so at every start until the file is gone. Valid names crash only with very rare letters (Ⱥ, Ⱦ), so on Windows it is very unlikely; old Linux, network-storage and USB disks do hold such names. A milder form hits Turkish and German capitals: 'KİRALIK.AŞK.101.720p' becomes 'KİRALIK AŞ', season 0, episode 10.",
+   "suggestion": "Search and cut the same text (one line; in the trial patch). Also catch a crash for each file during the scan, leave that file out and write its name in the log, so that no single file can stop the program.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "One title that TMDB answers with an error stops every look-up behind it, each time",
+   "where": "internal/metadata/enrich.go:66-83 (any other error ends the round; the next round starts with the same title)",
+   "evidence": "My stand-in answered one title with error 500: in three rounds the other three films and five shows were never asked about. Settings says 'Lookups stopped: TMDB answered 500' but not which title. When the error went away, everything was found in the next round. I do not know a title for which the real TMDB always does this; by the code, an answer above 2 MB would count as such an error too.",
+   "suggestion": "Stop the round only for a refused key, 'slow down' or no connection. For any other error skip that title, go on, and try it again later, at most a few times.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "The same film or show stands on the shelf twice",
+   "where": "internal/library/library.go:398 and :478; internal/metadata/enrich.go (entries with the same TMDB number are not joined)",
+   "evidence": "'Pokémon/Season 1' and 'Pokemon/Season 2' became two identical cards with one season each, both with the same TMDB number; so did 'Law & Order' and 'Law and Order' (invented answers for these two). One film with and without the year in its name shows twice after both were found as number 603.",
+   "suggestion": "Compare titles in the library the way the look-up does (accents and '&' ignored). When two entries get the same TMDB number, join them; for films only when the lengths agree.",
+   "size": "medium"
+  },
+  {
+   "severity": "low",
+   "title": "Info files that other programs write are partly ignored",
+   "where": "internal/library/local.go:43 (readNFO)",
+   "evidence": "Ignored without a word: a file declared as ISO-8859-1, one in UTF-16, one that holds only the TMDB number, and one that holds only the film's TMDB web address. An IMDb number is not used. Read correctly: UTF-8, UTF-8 with a mark at the start, a bare '&', and a web address after the XML.",
+   "suggestion": "Read the other encodings, and accept a file with only a number or a TMDB or IMDb address. That would also be the simplest way for the owner to name a film exactly: one line in a text file.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Smaller misreadings of names",
+   "where": "internal/naming/naming.go",
+   "evidence": "Year lost or left in the title: 'Inception(2010)', '2010 - Inception', '1994 Forrest Gump'. 'IMG_2019.MOV' becomes 'IMG' (2019). '2019-07-04 15.30.12' becomes '07-04 15 30 12'. '[REC] (2007)' becomes '2007)'. Japanese brackets are not understood. Disc folders ('BDMV/STREAM/00001.m2ts') give '00001'. 'The Simpsons - S07E21 - 22 Short Films' becomes episodes 21-22, while 'S01E01-S01E02', 'S01E01+E02' and '1x23-24' count only the first. Programmes with a date ('The Daily Show 2019-07-04') become films.",
+   "suggestion": "Add these as test cases and repair them one by one. The trial patch already cures the Simpsons case.",
+   "size": "small"
+  }
+ ],
+ "held": "Checked and working. The project's 872 conventional names are all read correctly. In my own list of 377 invented household names 249 (66%) came out as a person would expect; the list leans towards awkward names, so this is not the rate for a normal library. Good groups: downloads with tags (17 of 18), S01E01 with the show's name in the file (20 of 25), usual German (10 of 12) and French (9 of 11) names, and most camera names that hold no year. A film renamed to another title or year is looked up again and gets the right film; so does a show when the title in its files changes too. An exact {tmdb-...} tag or a TMDB number in an info file is used at the first look-up. An own poster.jpg added later replaces TMDB's or fills a gap at the next scan. When TMDB cannot be reached nothing is lost, and the next round goes on. A picture that is missing on disk is replaced by a drawn cover (by the code).\n\nHow it was done: everything ran in my own copy at 463906a, with made-up files, against a stand-in for TMDB on this machine that served the recorded answers (plus two invented ones, for the Pokémon and Law & Order test). No request left the machine. The project folder is unchanged and all my programs are stopped. My copy is a detached worktree at /tmp/claude-0/s/468649698126/scratchpad/names-audit/src, so it is listed among the repository's worktrees. The list of names, the trial patch and the pictures are in /tmp/claude-0/s/468649698126/scratchpad/names-audit/work (names.txt, trial-naming.patch, shots).",
+ "not_checked": [
+  "The real TMDB: which hits it returns for Norwegian, German or other local titles, whether it ever answers a particular title with an error, and how large its answers for long seasons are. The 24 cases in finding 9 without recorded answers use film titles from my memory.",
+  "Windows itself: all runs were on Linux. The crash in finding 20 was shown on Linux only.",
+  "Safari and the iPhone: that the old poster stays for a day was seen in Chromium only.",
+  "Whether .mts, .vob, .3gp, .flv and the other left-out types would play if they were listed.",
+  "What happens to watch progress when several files share one entry, or when such an entry is split.",
+  "The trial naming patch was run only against the naming tests and my list, not the whole test suite. It is a proof of size, not a finished repair.",
+  "How long reading all names again (finding 3) would take in a very large library.",
+  "Several library folders holding the same film, network drives, and music.",
+  "How often each kind of name occurs in real homes: my list and the ranking are judgement, not a count."
+ ]
+}
