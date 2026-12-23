@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"regexp"
 	"strconv"
 	"strings"
@@ -916,10 +917,10 @@ func TestJumpingToWhereTheSoundHasEndedInAConvertedFilm(t *testing.T) {
 		}
 		decodes(t, ffmpeg, whole)
 		m.mu.Lock()
-		starts, quietFrom := m.sessions[token].starts, m.sessions[token].quietFrom
+		starts, lulls := m.sessions[token].starts, m.sessions[token].lulls
 		m.mu.Unlock()
-		if starts != 3 || quietFrom != last {
-			t.Errorf("sound %q: ffmpeg was started %d times and the sound is known to be over from chunk %d; want 3 times (the header, the jump, and again without the sound) and chunk %d", sound, starts, quietFrom, last)
+		if starts != 3 || !slices.Equal(lulls, []lull{{last, last + 1, false}}) {
+			t.Errorf("sound %q: ffmpeg was started %d times and the film is known to be without sound in %v; want 3 times (the header, the jump, and again without the sound) and from chunk %d to the end", sound, starts, lulls, last)
 		}
 		// Back to where there is sound: it is there.
 		early, err := m.Segment(ctx, token, 1)

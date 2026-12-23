@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Trouble is why a film cannot go on, for two readers. Say is for the
@@ -107,6 +108,51 @@ func (spec Spec) notStarted(why error) *Trouble {
 	}
 }
 
+// nothingCame is the Trouble when the converter did nothing at all for so
+// long that it was given up. again says that it was the one more try.
+func (spec Spec) nothingCame(silence time.Duration, again bool) *Trouble {
+	return &Trouble{
+		Say: "Nothing is coming from the disk that " + spec.title() + " is on. It may be asleep, very busy or not connected. Check that disk, then press play again.",
+		Err: fmt.Errorf("%s did nothing at all for %v while somebody waited for it", spec.converter(again), silence),
+	}
+}
+
+// nothingCameOfIt is the Trouble when it was at work for so long, and had
+// nothing to show for it.
+func (spec Spec) nothingCameOfIt(silence time.Duration, again bool) *Trouble {
+	return &Trouble{
+		Say: "The PC has been working on " + spec.title() + " for a while, and nothing has come of it. The file may be damaged at this point. Skip ahead a little, or press play again.",
+		Err: fmt.Errorf("%s was at work for %v while somebody waited for it, and sent nothing", spec.converter(again), silence),
+	}
+}
+
+// converter is what the log calls the converter of this film.
+func (spec Spec) converter(again bool) string {
+	name := "the converter of " + filepath.Base(spec.Path)
+	if again {
+		name += ", started once more,"
+	}
+	return name
+}
+
+// tooSlow is the Trouble when the converter gets on, but not fast enough
+// for whoever waits.
+func (spec Spec) tooSlow(waited time.Duration) *Trouble {
+	return &Trouble{
+		Say: "The PC needs too long to prepare this part of " + spec.title() + ". It may be busy with something else, or the disk the film is on may be slow. Give it a moment, then press play again.",
+		Err: fmt.Errorf("%s did not get a part done within %v", spec.converter(false), waited),
+	}
+}
+
+// tooMuch is the Trouble when the converter has filled as much of the PC's
+// memory as it may, and sent nothing.
+func (spec Spec) tooMuch(memory int64) *Trouble {
+	return &Trouble{
+		Say: "The PC cannot go on with " + spec.title() + " from this point: it would have to hold too much of it in its memory at once. Skip ahead a little, or press play again.",
+		Err: fmt.Errorf("%s took up %d MB of memory and sent nothing", spec.converter(false), memory>>20),
+	}
+}
+
 // lost is the Trouble when the chunks are gone from the disk as soon as
 // they are made.
 func (spec Spec) lost() *Trouble {
@@ -120,21 +166,40 @@ func (spec Spec) lost() *Trouble {
 // by where it is in memory, which differs from run to run.
 var inMemory = regexp.MustCompile(`0x[0-9a-f]+`)
 
-// news reports whether an error is a trouble this session has not had
-// before, so that the log says it once however often it happens: a player
-// that gets no answer asks again, and again. The caller holds the lock.
-func (s *session) news(err error) bool {
+// news has the log told of an error, if it is a trouble. The caller holds
+// the lock.
+func (s *session) news(err error) {
 	var t *Trouble
-	if !errors.As(err, &t) {
-		return false
+	if errors.As(err, &t) {
+		s.note(inMemory.ReplaceAllString(t.Error(), ""), t.Error())
 	}
-	text := inMemory.ReplaceAllString(t.Error(), "")
-	if s.said[text] {
-		return false
+}
+
+// note keeps a line for the log, unless there has been the same about this
+// film before: a player that gets no answer asks again, and again. what says
+// which lines are the same. The caller holds the lock, and sees to it that
+// the line is written (see flush).
+func (s *session) note(what, line string) {
+	if s.said[what] {
+		return
 	}
 	if s.said == nil {
 		s.said = map[string]bool{}
 	}
-	s.said[text] = true
-	return true
+	s.said[what] = true
+	s.notes = append(s.notes, line)
+}
+
+// flush writes what a session has for the log. The caller holds the lock;
+// it is let go of meanwhile, if there is anything to write.
+func (m *Manager) flush(s *session) {
+	for len(s.notes) > 0 {
+		notes := s.notes
+		s.notes = nil
+		m.unlocked(func() {
+			for _, line := range notes {
+				m.Log("%s", line)
+			}
+		})
+	}
 }

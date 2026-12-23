@@ -49,8 +49,8 @@ func children(body []byte, fn func(typ string, body []byte)) {
 	}
 }
 
-// videoTrack is the picture track's number and its clock's ticks per second.
-type videoTrack struct {
+// track is a track's number and its clock's ticks per second.
+type track struct {
 	id    uint32
 	scale uint32
 	// edit is the tick of the track's clock that the header says is shown
@@ -63,8 +63,18 @@ type videoTrack struct {
 }
 
 // findVideo reads the header (the body of a moov box) for the picture track.
-func findVideo(moov []byte) videoTrack {
-	v := videoTrack{id: 1, scale: 0}
+func findVideo(moov []byte) track {
+	v := findTrack(moov, "vide")
+	if v.scale == 0 {
+		v.id, v.scale = 1, 1000
+	}
+	return v
+}
+
+// findTrack reads the header for the first track of a kind: "vide" is the
+// picture, "soun" the sound. Its scale is 0 if there is none.
+func findTrack(moov []byte, kind string) track {
+	var v track
 	children(moov, func(typ string, trak []byte) {
 		if typ != "trak" || v.scale != 0 {
 			return
@@ -104,13 +114,10 @@ func findVideo(moov []byte) videoTrack {
 				})
 			}
 		})
-		if handler == "vide" && scale > 0 {
-			v = videoTrack{id: id, scale: scale, edit: edit, editAt: editAt}
+		if handler == kind && scale > 0 {
+			v = track{id: id, scale: scale, edit: edit, editAt: editAt}
 		}
 	})
-	if v.scale == 0 {
-		v.scale = 1000
-	}
 	return v
 }
 
@@ -157,7 +164,9 @@ func setNumber(b []byte, v int64) {
 }
 
 // fragmentStart returns when the key frame that opens a fragment (the body
-// of a moof box) is shown, in milliseconds on the converter's clock.
+// of a moof box) is shown, in milliseconds on the converter's clock. Asked
+// for the sound track, it returns when the sound in the fragment begins; ok
+// says whether the fragment has any of the track that was asked for.
 //
 // That is not the time the fragment is stamped with, which is when the key
 // frame is decoded: frames are stored in the order they are decoded, and how
@@ -167,7 +176,7 @@ func setNumber(b []byte, v int64) {
 // shown at, so that is the time a fragment is filed by.
 //
 // stamp is where in the fragment the time it is stamped with is written.
-func fragmentStart(moof []byte, v videoTrack) (ms float64, stamp []byte, ok bool) {
+func fragmentStart(moof []byte, v track) (ms float64, stamp []byte, ok bool) {
 	children(moof, func(typ string, traf []byte) {
 		if typ != "traf" || ok {
 			return
@@ -194,7 +203,7 @@ func fragmentStart(moof []byte, v videoTrack) (ms float64, stamp []byte, ok bool
 				}
 			}
 		})
-		if at != nil && id == v.id {
+		if at != nil && id == v.id && v.scale != 0 {
 			t := number(at)
 			if len(at) == 4 {
 				t = int64(binary.BigEndian.Uint32(at)) // the short form has no sign
