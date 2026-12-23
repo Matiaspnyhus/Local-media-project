@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useState } from 'react'
 import { api, type ApiError, type State } from './api'
 import { Entrance, Name } from './brand'
 import { measureCaps } from './caps'
@@ -63,9 +63,11 @@ export function App() {
       .then(() => setCapsSent(true))
   }, [signedIn])
 
-  // The light goes down in the room while a film is open.
+  // The light goes down in the room while a film is open. (Before anything
+  // of the new screen is measured: every colour on the page changes with it,
+  // and with a thousand films on it that is not to be gone through twice.)
   const watching = signedIn && !error && screen.name === 'watch'
-  useEffect(() => {
+  useInsertionEffect(() => {
     document.documentElement.classList.toggle('cinema', watching)
   }, [watching])
 

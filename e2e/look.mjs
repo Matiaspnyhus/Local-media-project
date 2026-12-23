@@ -10,6 +10,8 @@
 //   --size <a,b>     only these sizes: pc, phone, tv
 //   --scheme <s>     light (the default) or dark: what the device asks for
 //   --agent <name>   what the browser calls itself, such as SMART-TV
+//   --old            as Chromium 87 would show it, the oldest browser that has
+//                    to work: without what that one does not know (older.mjs)
 //   --bin <file>     another build of the program (./localmedia, or LOCALMEDIA_BIN)
 //   --list           say which screens there are, and stop
 //
@@ -38,6 +40,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
 import { films, makeLibrary } from './look-library.mjs'
+import { olderCss, olderProgram } from './older.mjs'
 
 const playwright = createRequire(import.meta.url)('playwright')
 const here = dirname(fileURLToPath(import.meta.url))
@@ -141,7 +144,7 @@ const { values: opt } = parseArgs({ options: {
   port: { type: 'string', default: '18600' }, out: { type: 'string' }, only: { type: 'string' }, size: { type: 'string' },
   scheme: { type: 'string', default: 'light' }, agent: { type: 'string' },
   bin: { type: 'string', default: process.env.LOCALMEDIA_BIN || join(here, '..', process.platform === 'win32' ? 'localmedia.exe' : 'localmedia') },
-  list: { type: 'boolean' },
+  list: { type: 'boolean' }, old: { type: 'boolean' },
 } })
 if (opt.list) {
   for (const [name, s] of Object.entries(screens)) console.log(name.padEnd(22) + s.about)
@@ -358,6 +361,14 @@ async function setUp(folder) {
   await session.dispose()
 }
 
+async function growOld(context) {
+  await context.addInitScript(olderProgram)
+  await context.route('**/*.css', async (route) => {
+    const response = await route.fetch()
+    return route.fulfill({ response, body: olderCss(await response.text()).css })
+  })
+}
+
 // --- taking the pictures --------------------------------------------------
 
 // settle waits until nothing on the page is still arriving. Pictures that
@@ -370,6 +381,15 @@ async function settle(p, whole) {
     const r = i.getBoundingClientRect()
     return i.complete || (!all && (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth))
   }), whole, { timeout: 15000 })
+  // A poster is the background of its cover, and of a background nobody can
+  // ask whether it is there yet: so the same picture is asked for once more.
+  await p.evaluate(() => Promise.all(Array.from(document.querySelectorAll('.cover'), (c) => {
+    const [, src] = getComputedStyle(c).backgroundImage.match(/^url\("(.+)"\)$/) || []
+    if (!src) return
+    const i = new Image()
+    i.src = src
+    return i.decode().catch(() => {})
+  })))
   await p.mouse.move(0, 0)
   await wait(350)
 }
@@ -432,6 +452,7 @@ try {
         const screen = screens[name]
         const context = await browser.newContext({ ...sizes[size], colorScheme: opt.scheme === 'dark' ? 'dark' : 'light', ...(opt.agent ? { userAgent: opt.agent } : {}), locale: 'en-GB', timezoneId: 'UTC', ...(screen.guest ? {} : { storageState: session }) })
         await replaceAnswers(context, size)
+        if (opt.old) await growOld(context)
         const errors = []
         try {
           if (!screen.guest && !session) {

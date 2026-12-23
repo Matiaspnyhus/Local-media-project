@@ -37,6 +37,8 @@
   --ring: #101714;
   --board-top: #dcb27c;
   --board: #bf8d53;
+  --plate: #fbf3dc;
+  --on-plate: #3b2a14;
   --warn: #8a5300;
   --warn-soft: #f6ebcd;
   --bad: #a02720;
@@ -165,12 +167,11 @@ select { padding-right: 2.4rem; cursor: pointer; }
 
 /* --- covers -------------------------------------------------------------- */
 
-.cover { display: block; position: relative; width: 100%; padding-top: 150%; border-radius: 4px; overflow: hidden; background: var(--track); }
-.cover img, .cover .drawn { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
-/* a thin edge, so that a pale poster still ends somewhere on a pale wall */
-.cover img, .cover .drawn { outline: 1px solid rgba(0, 0, 0, .16); outline-offset: -1px; }
-.cover .progress { position: absolute; left: 0; right: 0; bottom: 0; height: .5rem; border-radius: 0; border-top: 1px solid rgba(0, 0, 0, .35); }
-.cover .progress > span { border-radius: 0; }
+/* A sheet of two by three (covers.tsx): a drawing on the film's colour, or a
+   poster. --wide is its width, where that is not all the room there is. The
+   thin edge is there so that a pale poster still ends somewhere on a pale
+   wall. */
+.cover { display: block; flex: none; width: var(--wide, 100%); height: auto; border-radius: 4px; background: var(--track) center / cover; outline: 1px solid rgba(0, 0, 0, .16); outline-offset: -1px; forced-color-adjust: none; }
 .drawn-title { font-family: var(--serif); font-weight: 700; }
 .drawn-year { font-weight: 600; letter-spacing: .06em; }
 
@@ -179,15 +180,23 @@ select { padding-right: 2.4rem; cursor: pointer; }
 
 /* --- shelves ------------------------------------------------------------- */
 
-.shelf { --cell: 8.9rem; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); margin: 0 -.6rem; padding: .75rem 0 0; overflow: hidden; }
-.shelf > li { display: flex; min-width: 0; margin-bottom: 1.1rem; }
-.film { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 400; }
+.shelf { --cell: 8.9rem; --inset: .6rem; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); align-items: flex-start; margin: 0 -.6rem; padding: .75rem 0 0; overflow: hidden; }
+/* A thousand films may stand here. Each place is told to be a world of its
+   own, so that the browser paints again only what has come into view. */
+.shelf > li { position: relative; z-index: 0; contain: layout style; min-width: 0; margin-bottom: 1.1rem; }
+.shelf > li:focus-within { z-index: 1; }
+/* (--wide: as wide as its place; but where the reader's letters are so large
+   that a phone has room for one film beside no other, not as large as that.) */
+.film { --wide: min(calc(100% - 2 * var(--inset)), max(7.5rem, calc((100vw - 17.6rem) * 999))); display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 400; }
 /* Every cover in a row is as tall as the next, so the board can be the upper
-   edge of what is written under each, and that may take the room it needs.
-   (A thousand films stand here: nothing is positioned that need not be.) */
-.stand { flex: none; display: block; padding: 0 .6rem; }
-.stand .cover { box-shadow: .2rem 0 .5rem -.1rem var(--cover-shadow); }
-.caption { display: block; padding: calc(var(--board-height) + .5rem) .6rem 0; background: var(--plank) no-repeat 0 0 / 100% var(--board-height); line-height: 1.25; }
+   edge of what is written under each, and that may take the room it needs. */
+.film > .cover { margin: 0 var(--inset); }
+.film .cover { box-shadow: .2rem 0 .5rem -.1rem var(--cover-shadow); }
+.film > .progress { position: relative; z-index: 3; width: var(--wide); height: .5rem; margin: -.5rem var(--inset) 0; border-top: 1px solid rgba(0, 0, 0, .35); border-radius: 0 0 4px 4px; }
+.film > .progress > span { border-radius: 0; }
+/* (The board of one place reaches a little under that of the next, or there
+   would be a hair of wall between them where the widths are no whole dots.) */
+.caption { display: block; margin-right: -1px; padding: calc(var(--board-height) + .5rem) var(--inset) 0; background: var(--plank) no-repeat 0 0 / 100% var(--board-height); line-height: 1.25; }
 /* the board goes on to the end of the wall */
 .shelf > li:last-child .caption { position: relative; }
 .shelf > li:last-child .caption::before { content: ''; position: absolute; left: 100%; width: 100vw; top: 0; height: var(--board-height); background: var(--plank); }
@@ -207,8 +216,8 @@ select { padding-right: 2.4rem; cursor: pointer; }
 .film:focus-visible .cut::after { content: none; }
 .film:focus-visible .rest { position: static; width: auto; height: auto; clip: auto; }
 /* The letter where it begins, on the edge of the board. */
-[data-letter] .stand { position: relative; }
-.letter { position: absolute; z-index: 2; left: .6rem; top: calc(100% - .35rem); min-width: 1.35rem; height: 1.2rem; padding: 0 .3rem; border-radius: 2px; background: #fbf3dc; color: #3b2a14; font: 700 .85rem/1.25rem var(--serif); text-align: center; box-shadow: 0 0 0 1px rgba(59, 42, 20, .5); }
+.begins { position: relative; }
+.letter { position: absolute; z-index: 3; left: var(--inset); top: -.35rem; min-width: 1.35rem; height: 1.2rem; padding: 0 .3rem; border-radius: 2px; background: var(--plate); color: var(--on-plate); font: 700 .85rem/1.25rem var(--serif); text-align: center; box-shadow: 0 0 0 1px rgba(59, 42, 20, .5); }
 .lettered .caption { padding-top: calc(var(--board-height) + .8rem); }
 
 /* The keyboard: a frame around the whole cover, with a gap. The clear
@@ -228,8 +237,7 @@ select { padding-right: 2.4rem; cursor: pointer; }
 /* The film that was left last comes first, with its words beside it and
    the page's main button under them. If there is no room beside the cover
    the words go above it, and the cover still stands on the board. */
-.now .stand { display: flex; }
-.lead .stand { flex-wrap: wrap-reverse; align-items: flex-start; column-gap: 1.1rem; }
+.stand { display: flex; flex-wrap: wrap-reverse; align-items: flex-start; column-gap: 1.1rem; padding: 0 var(--inset); }
 .lead-words { flex: 1 1 8rem; min-width: 0; max-width: 32rem; padding-bottom: .6rem; }
 .lead .title { --size: 1.6rem; --room: calc(5 * var(--half) - var(--cover) - 2.3rem); --wider: 1.03; font-family: var(--serif); font-weight: 700; line-height: 1.12; }
 .lead.long .title { --size: 1.3rem; }
@@ -279,14 +287,14 @@ select { padding-right: 2.4rem; cursor: pointer; }
 .now .shelf { margin: 0; padding-top: .5rem; grid-template-columns: repeat(auto-fill, minmax(var(--half), 1fr)); }
 .now .shelf > li { grid-column: span 2; }
 .now .shelf > .lead { grid-column: span 5; }
-.now .cover { flex: none; width: var(--cover); padding-top: calc(var(--cover) * 1.5); }
+.now .film { --wide: var(--cover); }
 .now .caption .title { --room: var(--cover); }
 .now h2 { font-size: 1.25rem; padding: 0 .6rem; }
 .now .shelf > .lead:only-child { grid-column: 1 / -1; }
 .now.alone { --cover: 10rem; }
 
-.switch-bar { position: -webkit-sticky; position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin: 0 -.6rem; padding: .4rem .6rem; background: var(--wall); border-bottom: 1px solid var(--line); }
-.switch { display: flex; gap: 1.75rem; }
+.switch-bar { position: -webkit-sticky; position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; margin: 0 -.6rem; padding: .4rem .6rem; background: var(--wall); border-bottom: 1px solid var(--line); }
+.switch { display: flex; gap: 1.75rem; margin-right: auto; }
 .switch button { position: relative; padding: .3rem 0; border: 0; background: none; font: 700 1.5rem/1.2 var(--serif); color: var(--dim); }
 .switch button::after { content: ''; position: absolute; left: 0; right: 0; bottom: -.45rem; height: .3rem; }
 .switch button[aria-pressed=true] { color: var(--text); }
@@ -296,12 +304,29 @@ select { padding-right: 2.4rem; cursor: pointer; }
 .switch-bar .hint { order: -1; margin-right: 1.1rem; }
 .film, .slip, .episode { scroll-margin: 5rem 0 2rem; }
 
+/* Letters to jump to (Letters.tsx), in the bar. The one the page has come
+   to is a plate like those on the boards. */
+.letters { flex: 1 1 20rem; min-width: 0; }
+.plates { display: flex; flex-wrap: wrap; justify-content: center; }
+.plates button { flex: 1 1 1.1rem; min-width: 0; max-width: 1.9rem; min-height: 2.4rem; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dim); font: 700 1.05rem/1 var(--serif); }
+.plates [aria-current] { background: var(--plate); color: var(--on-plate); box-shadow: inset 0 0 0 1px rgba(59, 42, 20, .5); }
+.letters-opener button { min-width: 3.4rem; padding: .3rem .6rem; border-color: var(--edge); border-radius: 3px; background: var(--plate); color: var(--on-plate); font: 700 1.05rem/1 var(--serif); white-space: nowrap; }
+/* The same on a sheet that comes up from the lower edge: every plate at
+   least 44px each way, whatever size the reader's letters have. */
+.behind { position: fixed; z-index: 8; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, .5); touch-action: none; }
+.sheet { position: fixed; z-index: 9; left: 0; right: 0; bottom: 0; max-width: 44rem; max-height: 88vh; margin: 0 auto; padding: .75rem max(var(--side), env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) max(var(--side), env(safe-area-inset-left)); overflow: auto; overscroll-behavior: contain; background: var(--card); border-top: .45rem solid var(--board); border-radius: 4px 4px 0 0; }
+.sheet:focus { outline: none; }
+.sheet-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .75rem; }
+.sheet .plates { --plate-size: max(44px, min(3rem, 15vw)); display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--plate-size), 1fr)); gap: .4rem; }
+.sheet .plates button { max-width: none; min-height: var(--plate-size); border: 1px solid var(--edge); background: var(--plate); color: var(--on-plate); font-size: min(1.3rem, 7vw); }
+.sheet .plates [aria-current] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+
 .results h2 { margin-bottom: .25rem; }
 .results h3 { margin: 1.5rem 0 .5rem; color: var(--dim); font: 600 1rem/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .slips { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: .75rem; }
 /* with large letters on a phone the words go below the cover */
 .slip { width: 100%; height: 100%; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; justify-content: flex-start; gap: .75rem 1rem; padding: .75rem; text-align: left; font-weight: 400; border-color: var(--line); background: var(--card); }
-.slip .cover { flex: 0 0 5rem; width: 5rem; padding-top: 7.5rem; }
+.slip .cover { --wide: 5rem; }
 .slip-words { flex: 1 1 9rem; min-width: 0; }
 .slip .title { --size: 1.15rem; --room: min(9rem, calc(100vw - 2 * var(--side) - 1.7rem)); --wider: 1.03; font-family: var(--serif); font-weight: 700; line-height: 1.2; }
 .slip .which { font-size: .9rem; }
@@ -323,8 +348,9 @@ select { padding-right: 2.4rem; cursor: pointer; }
 
 .foot { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .85rem; }
 .foot p { margin: .35rem 0; max-width: 48rem; }
-.foot-tools { margin: 0 0 .75rem calc(-.8rem - 1px); font-size: 1rem; }
-.foot-tools .hint { margin-left: .9rem; }
+.rare { margin: 0 0 .75rem calc(-.8rem - 1px); font-size: 1rem; }
+.rare .hint { margin-left: .9rem; }
+.panel .rare { margin-top: 1.5rem; margin-bottom: 0; padding-top: .75rem; }
 
 /* --- the drawer: settings, and opening on another device ------------------ */
 
@@ -339,7 +365,7 @@ select { padding-right: 2.4rem; cursor: pointer; }
 .offer { padding: 1rem; background: var(--accent-soft); border-radius: 6px; }
 .offer strong { display: block; margin-bottom: .6rem; }
 
-.connect { display: grid; grid-template-columns: 1fr auto; gap: 0 2.5rem; align-items: start; }
+.connect { display: grid; grid-template-columns: 1fr auto; gap: 0 2.5rem; align-items: flex-start; }
 .connect .dim { margin-top: 1.25rem; }
 .qr { grid-row: 1 / span 2; grid-column: 2; background: #fff; padding: 10px; border: 1px solid var(--line); border-radius: 6px; width: min(13rem, 29vw); height: min(13rem, 29vw); }
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
@@ -388,7 +414,7 @@ select { padding-right: 2.4rem; cursor: pointer; }
 .seasons { flex: 1 1 24rem; min-width: 0; }
 .show-cover { position: relative; margin-bottom: calc(var(--board-height) + 1.3rem); }
 .show-cover::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: var(--board-height); background: var(--plank); }
-.show-cover .cover { width: var(--poster); padding-top: calc(var(--poster) * 1.5); }
+.show-cover .cover { --wide: var(--poster); }
 .show-cover > .cover { box-shadow: .3rem 0 .7rem -.1rem var(--cover-shadow); }
 /* The colours of the cover on the wall behind it, very faint. By day they are
    made chalky first, or a dark cover would leave a grey stain; in the evening
@@ -512,12 +538,33 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
   main.entrance.wide { max-width: 38rem; }
   main.watch { max-width: calc((100vh - var(--around)) * 16 / 9 + 2 * var(--side)); }
 }
-.tv { --ring-width: 5px; }
-.tv :focus-visible, .tv .choice select:focus-visible + .picked-words { outline-width: 5px; }
-.tv .library { max-width: 90vw; }
-.tv .top { padding-top: .6rem; margin-bottom: 1rem; }
-.tv .shelf { --cell: 8rem; }
-.tv .now { --cover: 7.1rem; }
+/* A television. Many cut off the edges of the picture, so nothing that has
+   to be seen stands in the outermost twentieth: the page keeps clear of it,
+   and at the top it is painted over, so that what is scrolled away ends
+   where the page ends. (No glow on the wall: on a television's dark colours
+   it would show as steps.) */
+.tv { --rim: 5vh; --ring-width: .3rem; }
+.tv body { background: none; }
+.tv main { max-width: 90vw; padding-top: var(--rim); padding-bottom: var(--rim); }
+.tv main.entrance { max-width: 27rem; }
+.tv main.entrance.wide { max-width: 38rem; }
+.tv .library::before { content: ''; position: fixed; z-index: 2; top: 0; left: 0; right: 0; height: var(--rim); background: var(--wall); }
+.tv .film, .tv .slip, .tv .episode { scroll-margin: calc(var(--rim) + 1.2rem) 0 var(--rim); }
+.tv .shelf .film { scroll-margin-top: calc(var(--rim) + 4.4rem); }
+.tv :focus-visible, .tv .choice select:focus-visible + .picked-words { outline-width: .2rem; }
+/* The film that was begun, and below it one row of films with their names,
+   all without scrolling. */
+.tv .top { margin-bottom: .5rem; }
+.tv .shelf { --cell: 8rem; padding-top: .6rem; }
+.tv .shelf > li { margin-bottom: .8rem; }
+.tv .now { --cover: 7.1rem; margin-bottom: 0; }
+.tv .now.alone { --cover: 5.8rem; }
+.tv .now .shelf { padding-top: .4rem; }
+.tv .now .shelf > li { margin-bottom: .3rem; }
+.tv .carry-on { padding-top: calc(var(--board-height) + .55rem); }
+.tv .go { min-height: 2.5rem; margin-bottom: .3rem; }
+.tv .switch-bar { top: var(--rim); padding-top: .1rem; padding-bottom: .1rem; }
+.tv .switch button::after { bottom: -.15rem; }
 .tv .now .caption .own, .tv .long .overview { display: none; }
 .tv .lead .title { --size: 1.5rem; }
 .tv .lead.long .title { --size: 1.2rem; }
@@ -536,11 +583,22 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
   .cards:not(.one) > :first-child { grid-row: span 2; }
 }
 @media (max-width: 900px) {
+  /* covers just so large that four begun films stand on one board, and the
+     words beside the first no higher than its cover */
+  .now { --cover: min(8.3rem, max(6.6rem, calc((100vw - 1.8rem) * 2 / 11 - 1.25rem))); }
+  .lead .title { --size: 1.35rem; }
+  .lead.long .title { --size: 1.2rem; }
+  .now:not(.alone) .lead .overview { display: none; }
   .show-page { --poster: 11rem; column-gap: 2rem; }
   .show-head { flex-basis: 15rem; }
   .episode .title { --room: 10rem; }
   .tools { margin-right: calc(-.5rem - 1px); }
   .tools button { --pad: .5rem; font-size: .95rem; }
+}
+/* a tablet held upright: the search has a line of its own */
+@media (max-width: 840px) and (min-height: 500px) {
+  .top { gap: .4rem .5rem; margin-bottom: 1rem; }
+  .search { flex: 1 0 100%; max-width: none; }
 }
 @media (max-width: 719px) {
   main { padding-top: .6rem; }
@@ -552,40 +610,44 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
 
   /* one board under each heading, and the covers on it slide sideways */
   .now { --cover: 8.1rem; display: block; margin: 0; }
+  .now.alone { --cover: min(10rem, max(7.4rem, 41vw)); }
   .now h2 { padding: 0; }
-  .now .shelf { display: flex; margin: 0 calc(var(--side) * -1); padding: .5rem calc(var(--side) - .6rem) 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding: 0 calc(var(--side) - .6rem); }
+  .now .shelf { --inset: .6rem; display: flex; margin: 0 calc(var(--side) * -1); padding: .5rem calc(var(--side) - .6rem) 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding: 0 calc(var(--side) - .6rem); }
   .now .shelf::-webkit-scrollbar { display: none; }
   .now .shelf > li { flex: 0 0 9.3rem; margin: 0 0 .75rem; scroll-snap-align: start; }
   .now .shelf > .lead { flex-basis: 20rem; max-width: calc(100vw - 2 * var(--side) + 1.2rem); margin-right: .4rem; }
   .now .shelf > li:last-child { flex-grow: 1; }
   .now .shelf > li .caption::before, .now .shelf > li:last-child .caption::before { left: 0; right: calc(.6rem - var(--side)); width: auto; }
   .now .shelf > li:first-child .caption::before { left: calc(.6rem - var(--side)); }
-  .lead .stand, .carry-on { column-gap: 1rem; }
+  .stand, .carry-on { column-gap: 1rem; }
   .lead .title { --size: 1.3rem; --room: max(8rem, min(9.7rem, calc(100vw - 11.1rem))); }
   .lead.long .title { --size: 1.15rem; }
   .lead .overview { display: none; }
   .lead .which { font-size: .9rem; }
   .lead .own { --size: .9rem; }
 
-  .shelf { --cell: 8.2rem; margin: 0 calc(var(--side) * -1); padding-left: calc(var(--side) - .4rem); padding-right: calc(var(--side) - .4rem); }
-  .shelf .stand { padding: 0 .4rem; }
-  .shelf .caption { padding-left: .4rem; padding-right: .4rem; }
+  .shelf { --cell: 8.2rem; --inset: .4rem; margin: 0 calc(var(--side) * -1); padding-left: calc(var(--side) - .4rem); padding-right: calc(var(--side) - .4rem); }
   /* the boards run from one side of the screen to the other */
   .shelf .caption { position: relative; }
-  .shelf > li .caption::before, .shelf > li:last-child .caption::before { content: ''; position: absolute; left: calc(var(--side) * -1); width: 110vw; top: 0; height: var(--board-height); background: var(--plank); }
-  .now .shelf .stand, .now .shelf .caption { padding-left: .6rem; padding-right: .6rem; }
+  .shelf > li .caption::before { content: ''; position: absolute; left: calc(var(--side) * -1); right: calc(var(--side) * -1); top: 0; height: var(--board-height); background: var(--plank); }
+  .shelf > li:last-child .caption::before { left: calc(var(--side) * -1); width: 110vw; }
   .shelf .caption .title { --size: .88rem; }
   .shelf .meta, .shelf .caption .which, .shelf .needs { font-size: .8rem; }
   .shelf .caption .own { --size: .8rem; }
   .switch-bar { margin: 0 calc(var(--side) * -1); padding: calc(.3rem + env(safe-area-inset-top)) var(--side) .4rem; top: calc(env(safe-area-inset-top) * -1); }
-  .switch { flex: 1; gap: 0; }
-  .switch button { flex: 1; flex-wrap: wrap; min-height: 3rem; font-size: 1.3rem; }
+  /* (with large letters the number stands below its word, and all three still beside each other) */
+  .switch-bar { column-gap: min(1rem, 4vw); }
+  .switch { flex: 1; gap: .3rem; }
+  .switch button { flex: 1; flex-wrap: wrap; gap: 0 .4rem; min-height: 3rem; font-size: min(1.3rem, 11vw); }
+  .switch .number { margin: 0; font-size: min(1rem, 8vw); }
+  .letters-opener button { min-width: 44px; padding: .3rem min(.6rem, 2vw); }
   .switch button::after { bottom: -.4rem; }
 
   .foot { margin-top: 2rem; }
-  .foot-tools { display: flex; flex-direction: column; margin: 0 0 1rem; }
-  .foot-tools .hint { margin-left: 0; }
-  .foot-tools > * { flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; min-height: 3.1rem; padding: .55rem 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); }
+  .rare { display: flex; flex-direction: column; margin: 0 0 1rem; }
+  .panel .rare { margin: 0 0 1.75rem; padding: 0; }
+  .rare .hint { margin-left: 0; }
+  .rare > * { flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; min-height: 3.1rem; padding: .55rem 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); }
 
   .panel { margin-left: calc(var(--side) * -1); margin-right: calc(var(--side) * -1); padding: 1rem var(--side); border-left: 0; border-right: 0; border-radius: 0; }
   .panel-head { position: -webkit-sticky; position: sticky; top: calc(0px - var(--large)); z-index: 4; margin: -1rem calc(var(--side) * -1) .5rem; padding: .75rem var(--side); background: var(--card); }
@@ -656,6 +718,7 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
 @media (max-height: 500px) and (orientation: landscape) {
   .watch { max-width: none; }
   .screen::before { padding-top: min(56.25%, 100vh); padding-top: min(56.25%, 100svh); }
+  .now.alone { --cover: 8.3rem; }
   /* the words beside the cover, or the button would be out of sight */
   .show-page { --poster: 7rem; display: block; }
   .show-head { display: grid; grid-template-columns: var(--poster) minmax(0, 1fr); gap: 0 1.5rem; margin-bottom: 1.5rem; }
