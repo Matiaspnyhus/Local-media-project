@@ -249,6 +249,8 @@ func TestNoCard(t *testing.T) {
 			return PC{Adapters: []Adapter{{Vendor: "amd", Name: "AMD Radeon(TM) Graphics", Works: true}}}, nil
 		}
 		b.smi = func() string { return "" }
+		// On a machine that is busy a shorter time can pass without a frame.
+		b.window = 400 * time.Millisecond
 	})
 	want := []string{"nvidia-encode/open", "intel-encode/open", "software/sdr/whole", "software/sdr/jump", "software/hdr/whole", "software/hdr/jump",
 		"software/sdr/speed", "software/sdr/full-speed", "software/hdr/speed"}

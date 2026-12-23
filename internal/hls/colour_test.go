@@ -165,7 +165,7 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 		}
 		// The filters in it, and those that a run needs besides which begins in
 		// the middle and converts the sound too.
-		a := args(Spec{Path: "x", Grid: g, AudioTrack: 0, Convert: &conv}, 1, 8, 60)
+		a := args(Spec{Path: "x", Grid: g, AudioTrack: 0, Convert: &conv}, 1)
 		steps := got + "," + strings.TrimSuffix(strings.TrimPrefix(a[slices.Index(a, "-filter_complex")+1], "[0:v:0]"), "[v]") + "," + a[slices.Index(a, "-af")+1]
 		for _, step := range strings.Split(steps, ",") {
 			name, _, _ := strings.Cut(step, "=")

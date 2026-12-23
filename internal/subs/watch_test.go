@@ -89,6 +89,13 @@ func TestAReadingThatHangsEndsByItself(t *testing.T) {
 			took := time.Since(began)
 			if c.left {
 				letGo(t, alive)
+				if runtime.GOOS == "windows" {
+					// There a folder that a program still has hold of cannot be
+					// taken away. It is what the next run begins with.
+					if err := removeWork(filepath.Join(dir, workName)); err != nil {
+						t.Error(err)
+					}
+				}
 			}
 			if !errors.Is(err, ErrNotReadThrough) || !strings.Contains(err.Error(), c.words) || strings.Contains(err.Error(), "Household") {
 				t.Errorf("error: %v", err)

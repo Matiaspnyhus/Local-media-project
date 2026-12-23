@@ -748,7 +748,9 @@ func (t *test) speed(all ...run) {
 				looking = true
 				go func() { looks <- t.nvidiaSmi("during the long run") }()
 			}
-			return since >= t.b.settle+window
+			// A look that has begun is waited for: the card is asked nothing
+			// that the report on the disk does not account for.
+			return since >= t.b.settle+window && (!looking || len(looks) > 0)
 		}}
 	})
 	if looking {
