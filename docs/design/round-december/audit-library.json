@@ -1,0 +1,299 @@
+{
+ "second_reviewer": {
+  "note": "A SECOND REVIEWER tried every finding again on 23 December, on the running program, and worked out a plan for each. Read this part as well as the findings: where the two differ, go by this one, and mind the traps it names. The decisions in your brief still stand; where a plan here shows that a decision cannot work as written, do what works and say so.",
+  "points": [
+   {
+    "point": "Leaving a film early, coming back to an old page, or one glance wipes the place and the 'watched' mark",
+    "evidence": "On 463906a with invented films. A film marked watched, then one report of 5.5 s: no longer watched, place 5.5 s, back in Continue watching. In Chromium: paused at 601 s, finished on another device, then the old page only came into view: it sent 601 s and the film was unwatched. A repackaged film with a place at 900 s, page closed 250, 400, 700 or 1200 ms after opening: place 0 every time (a film sent as it is was fine). Back inside the app after a jump to 20 min: nothing was sent, the place stayed at 900 s, for both kinds of film. Four episodes watched, a glance at episode 2: three watched and Next up empty instead of episode 5. The PC's half exists and holds (prog/library 3023b5b: the mark stays, Next up still says 5, a report with playedMs 0 changes nothing). But a report without playedMs is believed as before: place 80 min, old page says 30, place 30. And only the updates box loads the page again after an update (Settings.tsx 97 and 116), so a page left open elsewhere keeps the old behaviour.",
+    "plan": "Release the PC's half and the page's half together. Page: (1) send playedMs, the time really played on this page since its last report, and report nothing before the first 'playing' or a deliberate jump; (2) on visibilitychange report only when the page is hidden, and on pagehide, both with keepalive: true (Safari drops them otherwise, decisions.md 2026-12-23); (3) do the clean-up in a layout effect, so that Back inside the app still has the video and saves; (4) after three failed saves in a row say that the PC does not answer and the place is not being kept; (5) lists show 'Stopped at' before 'Watched' when there is a place (Library.tsx 394 and 408 and ShowPage.tsx 125 do the opposite, and a watched film can now have both); (6) a page that comes into view, plays nothing and sees another version in /api/state loads itself again. Browser tests: a repackaged film closed at once, an old page coming into view, Back after a jump, a glance at a watched episode.",
+    "files": [
+     "/home/user/Local-media-project/web/src/Watch.tsx",
+     "/home/user/Local-media-project/web/src/api.ts",
+     "/home/user/Local-media-project/web/src/App.tsx",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/ShowPage.tsx",
+     "/home/user/Local-media-project/e2e/run.mjs",
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/library/marks.go",
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/server/routes_marks.go"
+    ]
+   },
+   {
+    "point": "Different videos are put into one entry; all but one can neither be found nor played",
+    "evidence": "17 invented files became 4 films and 2 shows. Three clips in 'Sommerferie 2019' were one entry, three called 'Kreta 2017 - dag 1' to '3' another; searching for the hidden names finds nothing. A film of 120 s with its trailer of 20 s beside it: Play handed over the trailer. CD1 and CD2: one entry of 120 s, the other half is never offered. The Office (2001) and (2005): one show with 2 of 3 episodes. Two shows in folders called 'Sesong 1': one show with 2 of 4. decisions.md 58 and 59 accept joining by title, but expect the look-ups to tell two shows apart (they do not) and speak of copies of one film (these are not).",
+    "plan": "Planned as the second piece of prog/library. What must hold: files are copies only when title and year agree, the rest of the name is the same after technical words, and the lengths agree within about 3 %. Lengths are known only after inspection, so group again then. Inside a film's own folder a trailer, teaser, sample, bonus or making-of (also in the household's languages) is never a copy. Parts (CD1, disc 2, part 1 of 2, del 1) become entries 'Part 1 of 2' in order, looked up without the part; playing on to the next can come later through files.part_index, which exists and is always 0. A show with a year given shows it when another has the same title. In doubt a file is listed under its own name, never hidden. The film page says '2 files' and lets one choose. The reviewer's trial patch alone is not enough: with it 'Christmas (2021)/...', 'Kreta 2017 - dag n', CD1/CD2, trailer, bonus and making-of are still joined. Correct decisions.md 58 and 59.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/server/routes_play.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/docs/decisions.md"
+    ]
+   },
+   {
+    "point": "What was once mixed up stays mixed up, and a better name reader changes nothing in a library that was already scanned",
+    "evidence": "Each joined clip given a name of its own, the season folder renamed to 'Season 1', or the files taken out, a look, and put back: still one entry, and one of two shows stayed gone. Then I built a copy with the reviewer's better name reader and started it on a library scanned by today's: the look said added 0, moved 0, and the shelf stayed 'DVD', 'DVD', 'Filmer (2019)' and four films called 'Episode 1' and 'Episode 2'. The same nine files in a new data folder gave four films under their own titles and three shows.",
+    "plan": "At every look work out the arrangement of all files afresh (one pure function over all paths) and bring the database in line. An entry keeps its identity, marks, places, picks and poster in the group that has its title and year, else in the one with most of its files; when two become one, both marks count and the later place stays. Keep a number for the rules in settings and ask titles that were 'not found' again when it changes. Copy the database before the first rearrangement. Do that rearrangement in the look, which runs beside the server, not in a step inside db.Open: the version being replaced waits 60 seconds for an answer and otherwise takes the update back (updater.go 367). It must be in the same version as the better names and the new grouping, which do nothing without it for anybody who already uses the program.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/internal/db/db.go",
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/db/copies.go"
+    ]
+   },
+   {
+    "point": "When the films drive is away, late or drops out, the library is empty and the page says the wrong thing",
+    "evidence": "Folder taken away: the look answers 200 with missing 9 and total 0, the page has no films and asks for a video to be copied in; only /api/libraries says files 0. Folder back: still no films until the next look, which comes every 15 minutes; then everything was there with its places. A film opened while the folder is away: Play answers 200, the stream 404 'That file is not available right now.', and the page never shows that sentence; it says this browser could not play the file. decisions.md 26 promises only that what was watched survives, which it did.",
+    "plan": "Being built on prog/library (tree.go, disk.go, look.go, not committed when I looked). A folder that cannot be read, at the top or below, or that was full and is suddenly empty, is not gone: mark nothing missing, note 'away since', look again every 10 to 30 s while it is away. Films stay on the shelf, greyed, under 'The drive with your films is not connected' and the folder's name; the words about copying a video in are only for a folder that can be read and never held one. Play tries to open the file before it answers and refuses in those words. When a stream fails, the page asks Play again before it blames the browser.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/server/routes_play.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/Watch.tsx"
+    ]
+   },
+   {
+    "point": "The films folder is chosen once and can never be seen, changed or added to; a new drive letter makes everything new",
+    "evidence": "PUT /api/libraries answers 405, DELETE 404, and Settings never names the folder. The moved folder added as a new one: 9 new files, the places gone, the show on the shelf twice (6 episodes with 4 watched, and 6 with none). A folder inside the first was accepted, and every film was there twice. At set-up one press on a starting point, a whole drive included, both opens and chooses it, and 'Finish setup' can be pressed at once. When I changed only the stored path of the library in my copy's database and looked again, Continue watching and Next up were as before.",
+    "plan": "A card 'Your folders': each folder, its number of films, here or away; add, take out, 'This folder has moved'. Moving changes only libraries.path, after checking that the new place holds the same files. Refuse a folder inside or around another in plain words. A film moved from one folder to another keeps its marks by its fingerprint. On Windows keep the drive's serial number and find a changed letter without asking. Trap: never delete the libraries row, because entries, and with them everything watched, hang from it with ON DELETE CASCADE (db.go 55, 67, 87); taking out must only hide. The picker: opening a folder is not choosing it, 'Use this folder' shows the path, and a whole drive or the Windows folder is asked about first.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/routes.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/db/db.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Entrance.tsx",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/api.ts"
+    ]
+   },
+   {
+    "point": "Nothing can be marked watched or not watched, nothing can be taken off a row, and one show can fill Continue watching",
+    "evidence": "The page has no control for it. Three episodes of one show left half watched were three entries in Continue watching. The PC's half is on prog/library 3023b5b: PUT /api/items/{id}/watched and DELETE /api/items/{id}/place.",
+    "plan": "Page: a menu button on every cover, episode and season that works by touch and keyboard, not only on hover: Watched, Not watched, Take off this list, and on an episode 'Watched up to here' (needs a call for several entries at once). After marking a season or a show, offer Undo for a few seconds. Server: Continue watching holds one entry per show, the latest; Next up leaves out a show nobody has touched for a year until one of its episodes is played again.",
+    "files": [
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/ShowPage.tsx",
+     "/home/user/Local-media-project/web/src/api.ts",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/server/routes_marks.go"
+    ]
+   },
+   {
+    "point": "A short interruption while films are inspected marks them unreadable for good; they are then sent unconverted",
+    "evidence": "With an ffprobe made to fail once, 2 of 2 films stayed 'unreadable' after it worked again, after a look and after a restart. The MKV was then sent as it is (method 'direct', length 0), so a browser gets a file it cannot play and the PC never converts it. Touching the file cured it (method 'audio'). Nothing on the page names such a file.",
+    "plan": "Before a failure is stored, check that the file can be opened and that ffprobe itself starts; otherwise leave the file waiting. Try stored failures again at growing intervals and after every update of the program; set those stored by earlier versions (probed=2) back once. Settings: '3 files could not be read' with their names and 'Try again'. In hand as library piece 1 e; the page's part is not in the lead's list for the page.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/probe/probe.go",
+     "/home/user/Local-media-project/internal/db/db.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   },
+   {
+    "point": "The household's own videos are treated as films: joined, given film posters, and their file names sent to TMDB",
+    "evidence": "'Hjemmevideo/Amelie.mp4' got the title of the French film. 'IMG_2019' is read as a film 'IMG (2019)'. The title of such a clip is its file name, so the names a family gives its clips are sent out, while the card in Settings says 'Only titles and years are sent, never file names' (Settings.tsx 46).",
+    "plan": "A kind of its own, 'Own videos': names a camera or phone gives, dates as names, folders that hold mostly such files, and folders the owner marks ('These are our own videos', 'These are films'). Listed by folder and date under their file name and never looked up. A new folder is sorted this way before the first look-up, so nothing is sent too early. Rules about short clips only after inspection. Leave out and count the 3-second clips an iPhone keeps beside a photo of the same name. Correct the card: what is sent is the film's name as read from the file or folder.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/metadata/enrich.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Library.tsx"
+    ]
+   },
+   {
+    "point": "Shows stay listed after their files are gone and open on a programming error; one missing file empties Next up",
+    "evidence": "A show's folder removed, then a look: still listed with 6 episodes, and opening it gives seasons: null, on which ShowPage.tsx 39 calls forEach. When only the next episode's file was gone, Next up was empty although later episodes were there. On prog/library 3023b5b seasons is an empty list, but the show is still listed.",
+    "plan": "List a show only when an episode has a file, or greyed while its drive is away; count only episodes that are there; Next up takes the next episode with a file. The page says 'The files of this show are no longer on the PC' for an empty show, and any error inside a page gets plain words and a way back instead of the program's own sentence.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/web/src/ShowPage.tsx",
+     "/home/user/Local-media-project/web/src/App.tsx"
+    ]
+   },
+   {
+    "point": "Everyday videos are passed over without a word",
+    "evidence": "18 of 20 invented files were left out and nothing says so: .MTS, .3gp, .VOB, .divx, .flv, .mpe, .ogv, .asf, .iso; files in folders called Other, Shorts, Interviews and Documentaries/Other; '...And Then Snow', '.45 Degrees', '$5 a Day'; the-big-short.mp4 and The-Interview.mkv, taken for extras. A library folder that is a link is accepted and stays at 0 films.",
+    "plan": "Take .mts, .3gp, .flv, .divx, .asf, .ogv and .mpe as well. Trap: not .vob one by one. I read the pieces of a copied disc: VIDEO_TS/VTS_01_1.VOB would be a film 'VTS 01 1 VOB', and BDMV/STREAM/00800.m2ts is on the shelf today as the film '00800'. Treat a VIDEO_TS or BDMV folder as one film named by the folder above, or leave it out and say so; say of .iso that it cannot be played. Rules for extras apply only inside a film's or show's own folder, and by ending only with a film of that name beside it. Leave out names with a dot or $ in front only when they are known system names or marked hidden. Resolve a linked library folder when it is added. Settings: '12 files left out' with the reason and examples.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   },
+   {
+    "point": "A moved, replaced or copied film can lose its 'watched' mark, and an empty file can take over another's",
+    "evidence": "First seen half copied, then complete, watched and renamed: the mark was lost; a film first seen complete kept it. A copy made, a look, the original deleted: lost. A new empty file took over 'watched' from a deleted empty one.",
+    "plan": "In hand as library piece 1 f. Work the fingerprint out again when size or date has changed or none is stored. Never match empty or tiny files. When a file goes away and an identical copy stays, the copy takes over marks and place. A better copy under the same title and year, of the same length within about 3 %, keeps the entry.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/library/library_test.go"
+    ]
+   },
+   {
+    "point": "What was watched is kept in one file only, saving can stop without a word, and nothing says how to move to another PC",
+    "evidence": "On 463906a a database cut in half ends the program with 'malformed (11)', and there was no copy to go back to. On prog/library a6772d0 the newest good copy was used, the mark was still there and the damaged file was put aside; but no daily copies are made yet, so the only copies are those that updates make. README, checklists and release notes say nothing about moving to another PC or keeping a copy. Nothing removes old update copies.",
+    "plan": "Start the daily copies (library piece 1 h): one a day while running and one at start, seven kept, apart by name from the update copies; of those keep the newest three and always the one that going back would need. A save that fails is logged once per cause, and the page says 'The PC's disk is full, your place is not being kept'. Nobody builds the rest yet: in Settings 'Save a copy of what we have watched' and 'Bring in a copy' (checked first, the present one put aside); one page in plain words on moving to a new PC, which with 'This folder has moved' is only a few steps; one sentence in the uninstaller on what stays and where.",
+    "files": [
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/db/copies.go",
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/cmd/localmedia/updater.go",
+     "/home/user/Local-media-project/packaging/installer.iss",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/README.md"
+    ]
+   },
+   {
+    "point": "Nothing says what was added",
+    "evidence": "The database stores when an entry was made (items.created_at), no list sends it and routes_library.go never reads it, so the page cannot say what is new.",
+    "plan": "A row 'Recently added': films, and shows with new episodes, newest first, at most 24, and only once something has arrived later than the library itself. Traps: a rearrangement of entries, a changed drive letter or a database brought in from a copy must not make everything new, so go by when a file was first seen, kept through moves, not by when the entry was made.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/web/src/Library.tsx"
+    ]
+   },
+   {
+    "point": "The same show or film stands on the shelf twice when its names differ by accents, '&' or the way a Mac stores letters",
+    "evidence": "'Fjällbo' stored in the two ways computers write it gave two shows, and so did 'Pokémon' and 'Pokemon'.",
+    "plan": "Look-ups already compare without accents and with '&' as 'and' (key and unaccent in match.go). Move that to internal/naming, let it also drop separate accent marks (U+0300 to U+036F), which needs no new library, and use it as the scan's own key; show the spelling with accents. Two entries that turn out to have the same TMDB number and kind become one, with the marks of both. Needs the rearrangement at every look, otherwise it changes nothing for existing libraries.",
+    "files": [
+     "/home/user/Local-media-project/internal/naming/naming.go",
+     "/home/user/Local-media-project/internal/metadata/match.go",
+     "/home/user/Local-media-project/internal/library/library.go"
+    ]
+   }
+  ]
+ },
+ "findings": [
+  {
+   "severity": "high",
+   "title": "Opening a film, or only returning to an old page, wipes its \"watched\" mark or its place",
+   "where": "web/src/Watch.tsx:107-128 (save; onHide runs both when the page is hidden and when it comes back); internal/server/routes.go:207-244 (handleProgress stores whatever arrives last: played=excluded.played); internal/server/routes_library.go:530, 559-633",
+   "evidence": "Seen in Chromium with the real program, three ways. (a) A film played to 5.5 s on one page and paused (\"the phone\"), then finished elsewhere (19.9 of 20 s, watched). When the paused page came back into view, with nothing pressed, it sent positionMs 5522: the film was then played=0, position 5522. (Coming back into view was simulated with the browser's visibilitychange event.) (b) A watched film opened by mistake and left after 1.4 s: the mark was gone and the film sat in Continue watching. Opening episode 2 of a show the same way: 4 of 6 watched became 3 of 6, and Next up went from Episode 5 to nothing. (c) A half-watched film that is repackaged or converted: its length was known after 0.2-0.3 s, but its clock stayed at 0 until the first picture (1.2 s and 3.9 s later here, on a busy machine). Pressing Back in that window stored 0 over a place at 60 s in 7 of 7 completed tries, and at 0 a film leaves Continue watching. The page has no button to mark a film as watched, so the only way back is to play to the end.",
+   "suggestion": "Page: report a place only when the film has really played on this page since the last report, never when it comes into view, and never before the clock has reached the starting place. Server: keep played=1 unless the viewer has really started again (say more than 5 % or a few minutes played), and do not let a place near 0 replace a later one. Add \"mark as watched / not watched\". Test the three cases above.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "When the drive is away, late or drops out for a moment, the library is empty, the page says to copy a video in, and this can last up to 15 minutes after the drive is back",
+   "where": "internal/library/library.go:93-99 (a folder that cannot be read counts as an empty one) and 230-239; cmd/localmedia/main.go:165-170 (one look at start, then every 15 minutes); web/src/Library.tsx:316-319; web/src/Watch.tsx:310",
+   "evidence": "Folder away, then a look: answer 200 with added 0, missing 5, total 0, and no films. /api/libraries gives no hint that the folder cannot be reached. The page says \"No video files were found in your folder yet. Copy a video into the folder and press Look for new files\" (photo: /tmp/claude-0/s/468649698126/scratchpad/audit-library/runs/e23/page-0.png). Program started 3 s before the drive arrived: 12 s later still 0 films, and the log only says \"scan: 0 video files, 0 new, 0 moved, 0 missing\". By the code nothing changes until the next look or the button, which only the owner has. On a pretend network drive, 0.4 s of errors while the folder was being read made all 300 films vanish (missing 300, total 0) until the next look. An MP4 opened while the drive is away, before a look has noticed, says \"This browser could not play this file. If the app said it could, that is a mistake worth reporting\". What was watched does survive.",
+   "suggestion": "Tell \"cannot be read\" (or suddenly completely empty) from \"files gone\", for the library folder and for each sub-folder. In that case mark nothing missing, write the reason to the log and try again every 10-30 s. Say on the page which folder is not connected and that everything watched is kept, with the films still shown but greyed. Before blaming the browser, Play should check that the file is there.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "The library folder can never be changed, added to or removed from the page, so a new drive letter, a renamed folder or a bigger drive strands the library",
+   "where": "internal/server/routes.go:57-60 (libraries can only be listed, added and scanned; there is no change or remove); web/src/api.ts and Settings.tsx (no folder setting, and adding is not offered); internal/library/library.go:141 (moved files are recognised only within one library folder)",
+   "evidence": "A folder renamed from E to F stood in for a changed drive letter: missing 5, total 0, films gone. No route answers PUT or DELETE. The only way on was a hand-made request adding the new path, and it made everything new: both films not watched, and the show listed twice (2 of 3 watched, and 0 of 3 watched). With two library folders, a watched film moved from one to the other gave added 1, missing 1, not watched. A folder that contains another library folder is accepted, and everything is then listed twice.",
+   "suggestion": "A \"Folders\" card in Settings: list with state, add, remove, and \"this folder has moved\". The last only needs to change libraries.path, because every file is stored relative to it, so all marks stay. On Windows, remember the drive's serial number and look for the same folder under another letter when the old one is gone. Match fingerprints across all library folders, treat a show spread over two folders as one, and refuse a folder inside another.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "A short interruption while films are being inspected marks them unreadable for good; they are then sent unconverted and nobody is told",
+   "where": "internal/library/library.go:573-660 (any error stores probed=2 with the current size and time, line 656, and the selection never takes such a file again); internal/probe/probe.go:96 (60 s limit)",
+   "evidence": "1,200 files, with the folder away for about 4 s during the inspection: 349 files were stored as unreadable. It was the same 349 after the folder was back and a look was done, and after a restart and another look. Second trial: the inspector (ffprobe) could not run for a moment, as when a virus scanner holds it. All 3 of 3 films were marked unreadable, and still were after it worked again, a look and a restart. Such a film has length 0 and state \"unknown\". For a device without MKV support an inspected film was repackaged, while an uninspected one was sent as the raw MKV. The server's answer counts them (unreadable: 349), but the page never shows it.",
+   "suggestion": "Before storing a failure, check that the file can still be opened and that ffprobe itself runs; otherwise leave the file as not inspected. Retry stored failures later, at growing intervals and after each program update. Reset all existing probed=2 rows once. Show \"N files could not be read\" with their names.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "Videos in a folder with a year or a quality word in its name become one single film; the others can be neither found nor played",
+   "where": "internal/naming/naming.go:242-266 (line 258: the folder's name replaces plain file names); internal/library/library.go:436-493 (line 478: same title and year means the same film)",
+   "evidence": "32 files gave 10 entries. 14 clips in \"Summer 2019\" became one film \"Summer (2019)\": Play opens one of them, and searching for words in the others' names finds nothing. 5 clips in \"Christmas (2021)\": one film. \"Films 2019\" with three plainly named films: one film \"Films (2019)\", and searching for a real title finds nothing. Films in \"Films 4K\" and \"1080p\" are titled \"Films\" and \"1080p\". Of \"CD1/CD2\" and \"part 1/part 2\" only one half can be played. Three clips with symbol-only names and the same year also became one film. The page offers no choice between the files. PLAN.md (question 2) promises \"Home videos show up as plain folders\".",
+   "suggestion": "Let a folder's name replace the file name only when the folder holds one film. Otherwise use the file's own name. Merge files only when their own names agree apart from quality words. Play CD1/CD2 and parts one after the other (part_index exists but is unused). When in doubt, list a file as its own entry rather than hide it.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "A renamed or moved film loses its \"watched\" mark if it was first seen half copied, was locked, was replaced since, or was first listed by the first build",
+   "where": "internal/library/library.go:157-171 and 183-188 (a known file gets a new size and time but never a new fingerprint); 325-350 (a file that cannot be opened gets an empty fingerprint)",
+   "evidence": "Each case tried with the real program and a film without a year in its name. (1) Half copied when first seen, completed, watched, then moved: added 1, missing 1, not watched. A film that was complete from the start kept its mark in the same trial. (2) Replaced by a better copy under the same name, then renamed: not watched. (3) Library first listed by the first build (be00b08), then today's program: the fingerprint stays empty and a rename loses the mark. That is step 5 of docs/checklists/M1.md, on the kind of data the owner's PC has. (4) File locked when first seen: fingerprint empty for good, same loss. (5) Copied, a look, then the old copy deleted: not watched. Wrong the other way: all empty files share one fingerprint, so a new film that began as a 0-byte file took over a deleted film's \"watched\" mark although it was never opened. By the code, episodes and films whose names keep title and year are still caught by their title.",
+   "suggestion": "Work out the fingerprint again when size or time has changed or it is empty. Never match empty or very small files. Treat a new file with the same fingerprint as an existing one as another copy of that film, not a new film.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Everyday videos are passed over without a word: camcorder and old phone files, folders called Other, Shorts or Interviews, and a linked library folder",
+   "where": "internal/library/library.go:29-32 (file types), 102-109 (names starting with a dot or $, links), 280-294 (extras folders at any level), 698-731 (the folder picker offers linked folders)",
+   "evidence": "12 of 15 files were not listed, with nothing in the log or on the page: .MTS (camcorder), .3gp (old phone), .VOB (DVD), .divx, .flv; anything in \"Other\", \"Documentaries/Other\", \"Shorts\" or \"Interviews\"; and names such as \"...And Then Snow (1979).mkv\", \".45 Degrees (2006).mkv\" and a folder \"$5 a Day\". A linked folder is offered by the picker and accepted by the set-up, and then 0 films are ever found. PLAN.md says links that leave the folder are \"reported\"; they are not.",
+   "suggestion": "Add these file types. Treat extras folders as such only inside a film's or show's own folder. Accept videos whose names start with a dot or $. Resolve the library folder itself if it is a link. Show \"N files passed over, and why\" in Settings and in the log.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Shows stay listed after their files are gone, and opening one shows a raw program error",
+   "where": "internal/server/routes_library.go:471-517 (no check for missing files), 559-633 (Next up), 692 (an empty list is sent as null); web/src/ShowPage.tsx:39; internal/library/library.go:501-510",
+   "evidence": "A show whose folder was deleted stayed in the list (\"3 episodes\", 1 watched) and in search. Its page shows only \"Cannot read properties of null (reading 'forEach')\" (photo: /tmp/claude-0/s/468649698126/scratchpad/audit-library/runs/e1/ghost-show.png). The same happens to every show while the drive is unplugged. When only the next episode's file is gone but later ones are there, the show drops out of Next up altogether.",
+   "suggestion": "List only shows with at least one file present (or grey them while the drive is away). Send an empty list instead of null. Let Next up take the next episode that has a file. Say in plain words when a show's files are not there.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "What has been watched exists in one copy only: a damaged database means starting over, and a full disk stops saving without a word",
+   "where": "internal/db/db.go:274-324 (Backup runs only before a change of layout; the updater is its only other caller); internal/server/routes.go:236-242 (a failed save is not logged); web/src/Watch.tsx:114 (the page swallows the failure)",
+   "evidence": "With 400 films, 100 of them watched. Database cut to half: \"Local Media could not start: database disk image is malformed (11)\". All zeros: \"file is not a database (26)\". 60 KB damaged: the program starts and sign-in works, but films answer \"Could not read the library.\" and there are 0 shows. Zero bytes: it starts as if new, with the old sign-in refused (set-up is offered only on the PC itself). No backup existed in the data folder in any of these cases, and nothing on the page can restore one. Full disk: every place was refused with 500 and nothing was logged; once there was room again, saving worked and nothing was damaged.",
+   "suggestion": "Make a copy every day and keep about a week of them. Check the database at start. If it is damaged or empty while copies exist, offer in plain words to use the newest one. Log a place that cannot be saved, and tell the owner when the disk is full.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "One unlucky file name ends the whole program, and again at every start",
+   "where": "internal/library/library.go:530 (cuts a subtitle's name using the length of the film's name); internal/naming/naming.go:174 (position found in the lower-case name, used on the original); cmd/localmedia/main.go:165-170 (nothing catches a crash during a look)",
+   "evidence": "Film \"İyi Yolculuk (2001).mp4\" with its subtitle saved as \"Iyi Yolculuk (2001).srt\": the look got no answer (slice bounds out of range [20:19]), and both following starts ended with exit code 2 within 1.5 s. By the same arithmetic a German capital sharp s against a small one does it too (not run). On Linux, an old-style accented name ending in a number (\"Caf\\xe9 101.mp4\") does the same at naming.go:174. Such names are rare, but after one the program can no longer be started, and the only explanation is a technical trace. About 2 million random names per run found no other crashing place in the name recogniser.",
+   "suggestion": "Find the cut in the original name instead of in its lower-case copy, in both places. Catch a crash per file, skip that file and log its name, and catch crashes around the timed look, so that one file can never take the program down.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "A slow or hanging network drive blocks saving the place and signing in while the program looks for new files",
+   "where": "internal/library/library.go:173-267 (info files are read from the drive at line 260 while the database is held for writing); internal/library/local.go:119",
+   "evidence": "Pretend network drive with 15 ms per answer and 300 films with info files of the kind that comes with downloads (not XML, so they are read again at every look). During an ordinary look with nothing new, saving a place took up to 18.5 s. When the drive hung, saving answered 500 \"Could not save progress.\" and signing in 500 \"Could not sign in.\", each after 30 s. This can come back every 15 minutes. It matters once the films live on a network drive, not for a disk in the PC.",
+   "suggestion": "Read the info files before the database is opened for writing, as is already done for fingerprints. Remember the size and time of info files that held nothing useful. Give up on a drive that does not answer.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "After a folder is renamed, its films lose their picture and can no longer be found by the title shown",
+   "where": "internal/library/local.go:193-199 and 219 (a picture beside the film is stored once and never updated); internal/library/library.go:491-492 (the search entry is rewritten with the file's own title)",
+   "evidence": "Folder \"New\" renamed to \"Watched\", holding a film with an info file and a poster: recognised as moved 2, but the poster answered 404 from then on, for the film and for a show, and searching for the title shown found nothing. Two more looks did not repair it. Also, one stray folder.jpg in a folder of three films became the poster of all three.",
+   "suggestion": "Work out local pictures again when a file has moved. Put both the title shown and the file's title into the search entry. Use a folder's picture only when the folder holds one film.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Names that look the same but are stored differently (files named on a Mac) give two shows or two films",
+   "where": "internal/naming/naming.go:371-379 (Fold)",
+   "evidence": "A show with an accented name, two episodes named the PC way and one the Mac way, appears as two shows with 2 and 1 episodes. A film with accents in its name appears twice instead of as two copies of one film. Search finds both forms. After the file was renamed to the common form the shows became one and the watched mark was kept.",
+   "suggestion": "Bring names to one stored form before comparing them.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "A # or % in the path of the data folder puts the database in the wrong place or stops the program from starting",
+   "where": "internal/db/db.go:258 (the path is put into an address without being escaped)",
+   "evidence": "Data folder below \"C# work\": the program runs, but its database is a file called \"C\" beside that folder, so a backup restored into the data folder would not reach it. Below \"50%25 off\" and \"what%41\": \"unable to open database file (14)\". Accents, spaces, brackets and symbols in the path work. On Windows the path contains the user's folder name, so this is rare.",
+   "suggestion": "Escape %, # and ? when the address is built, with a test for such names.",
+   "size": "small"
+  }
+ ],
+ "held": "What was watched survived all of the following. The drive unplugged and back (places and Next up returned). A film deleted and put back later, under the same or another name. A typo in a name corrected. A better copy under the same name, or under another name with the same title and year. Moves and renames inside one library folder, when the file was complete at first sight. Watched episodes deleted to save room.\n\nSeven hard kills during inspection and looks with 1,500 files: the database was intact each time, all 146 places the program had confirmed were still there, and inspection finished afterwards. After a full disk, saving worked again as soon as there was room.\n\nA database held by another program: reading goes on, saving fails after 30 s and then recovers; at start the program gives up after 30 s with a message. A database from a newer version is refused with an understandable message.\n\nRead-only folders work, and a folder that may not be opened is skipped without harm. Accents, symbols, Cyrillic, Thai and Chinese names, names that differ only in capitals, and a path of about 1,300 letters are found, inspected and (for the long path) played. Links inside a library are not followed, as decided. Leaving an MP4 that is sent as it is before it starts, opening a film while the drive is away, and a conversion whose pieces all failed did not lose the place.\n\nScripts, logs and photos are in /tmp/claude-0/s/468649698126/scratchpad/audit-library (scripts/e1 to e27, runs/).",
+ "not_checked": [
+  "Windows itself: nothing here was run on Windows. A changed drive letter was tried as a renamed folder, and a file locked by Explorer as a file without read permission.",
+  "OneDrive files that are not on the disk: unresolved, so not reported as a fault. Go marks such files as irregular and the look skips irregular files, but search results quoting Microsoft's guide say Windows hides that mark from ordinary programs (the page itself could not be opened from here). If it is hidden, the look opens every new file and reads its first and last 64 KB, and ffprobe reads it too, which may make OneDrive download the films. The code has no check for this. A short test on the owner's PC with one online-only film would settle it.",
+  "Windows paths over 260 letters: the long path worked on Linux. I believe Go and the shipped ffmpeg 8.1.3 both handle long paths on Windows, but that was not run.",
+  "Waking from sleep: by Go's source its clock on Windows is the system's interrupt time, which I understand also counts sleep. A look that fell due during sleep would then run right after waking, when a plugged-in drive may not be ready. Not run.",
+  "Real power loss: the program was killed hard, which does not test what the disk itself had not yet written.",
+  "Real network shares: a pretend drive that can be slow, fail or hang was used instead of a real NAS.",
+  "Safari and the iPhone: the ways of losing a place were seen in Chromium only. The 1 to 4 s window was measured on a heavily loaded machine and on short test films.",
+  "What makes a 0-byte file with a final film name in daily life: I believe some browsers do this while downloading, but did not check.",
+  "The project's own test suite was not run. Only two small throwaway tests of the name recogniser were run, in my own copy.",
+  "Housekeeping, not a finding: early on I ran chmod 755 on /tmp/claude-0 and /tmp/claude-0/s, which are outside my folder, without noting their modes first. Both are now 700, the mode of the folders created beside them at the same moment, so 700 is my best deduction of the original and not a record. My worktree /tmp/claude-0/s/468649698126/scratchpad/audit-library/src is still registered in the project's git and holds one throwaway test file. A public Go library (go-fuse) was downloaded into the Go module cache to build the pretend drive. None of my processes or mounts are left, and git status in the project is clean."
+ ]
+}

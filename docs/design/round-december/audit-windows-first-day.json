@@ -1,0 +1,313 @@
+{
+ "second_reviewer": {
+  "note": "A SECOND REVIEWER tried every finding again on 23 December, on the running program, and worked out a plan for each. Read this part as well as the findings: where the two differ, go by this one, and mind the traps it names. The decisions in your brief still stand; where a plan here shows that a decision cannot work as written, do what works and say so.",
+  "points": [
+   {
+    "point": "When the films drive is away, late or drops out, the library is empty and the page says the wrong thing",
+    "evidence": "Folder taken away: the look answers 200 with missing 9 and total 0, the page has no films and asks for a video to be copied in; only /api/libraries says files 0. Folder back: still no films until the next look, which comes every 15 minutes; then everything was there with its places. A film opened while the folder is away: Play answers 200, the stream 404 'That file is not available right now.', and the page never shows that sentence; it says this browser could not play the file. decisions.md 26 promises only that what was watched survives, which it did.",
+    "plan": "Being built on prog/library (tree.go, disk.go, look.go, not committed when I looked). A folder that cannot be read, at the top or below, or that was full and is suddenly empty, is not gone: mark nothing missing, note 'away since', look again every 10 to 30 s while it is away. Films stay on the shelf, greyed, under 'The drive with your films is not connected' and the folder's name; the words about copying a video in are only for a folder that can be read and never held one. Play tries to open the file before it answers and refuses in those words. When a stream fails, the page asks Play again before it blames the browser.",
+    "files": [
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/server/routes_play.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/Watch.tsx"
+    ]
+   },
+   {
+    "point": "The films folder is chosen once and can never be seen, changed or added to; a new drive letter makes everything new",
+    "evidence": "PUT /api/libraries answers 405, DELETE 404, and Settings never names the folder. The moved folder added as a new one: 9 new files, the places gone, the show on the shelf twice (6 episodes with 4 watched, and 6 with none). A folder inside the first was accepted, and every film was there twice. At set-up one press on a starting point, a whole drive included, both opens and chooses it, and 'Finish setup' can be pressed at once. When I changed only the stored path of the library in my copy's database and looked again, Continue watching and Next up were as before.",
+    "plan": "A card 'Your folders': each folder, its number of films, here or away; add, take out, 'This folder has moved'. Moving changes only libraries.path, after checking that the new place holds the same files. Refuse a folder inside or around another in plain words. A film moved from one folder to another keeps its marks by its fingerprint. On Windows keep the drive's serial number and find a changed letter without asking. Trap: never delete the libraries row, because entries, and with them everything watched, hang from it with ON DELETE CASCADE (db.go 55, 67, 87); taking out must only hide. The picker: opening a folder is not choosing it, 'Use this folder' shows the path, and a whole drive or the Windows folder is asked about first.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/routes.go",
+     "/home/user/Local-media-project/internal/server/routes_library.go",
+     "/home/user/Local-media-project/internal/library/library.go",
+     "/home/user/Local-media-project/internal/db/db.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Entrance.tsx",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/web/src/api.ts"
+    ]
+   },
+   {
+    "point": "The phone cannot connect when Windows calls the home Wi-Fi public, or when 'No' was pressed, and nothing says why",
+    "evidence": "By reading; Windows cannot be run here. The firewall rule is for 'private,domain' networks only (installer.iss 214) and is added through cmd.exe (194), so Windows' question does not name Local Media. The comment above it says 'the app then explains how to allow it later'; no text of the page or the server does. The page asks only for the same Wi-Fi (App.tsx 78, Library.tsx 441). The advice stands in the oldest checklist alone (M0.md 32); M2.md 13 just says to press Yes. The reviewer's sources say Windows treats a new Wi-Fi as public unless told otherwise.",
+    "plan": "Now, without a new version: put the lines of M0.md 32 and 'run the installer again and say Yes' into M3.md and the next release notes. Then (household piece 2 d): under the code on the page 'If the phone cannot connect': same Wi-Fi and not the guest network, network set to Private (with the path through Windows' settings), the button that adds the rule. The program adds the rule itself when started with an option as administrator, used by the installer and by the page on the PC, so that the question names Local Media. The server says what it knows: network public or private, rule there or not, whether another device has ever reached it; unknown is an answer. Keep the rule off public networks, the PC is a laptop.",
+    "files": [
+     "/home/user/Local-media-project/packaging/installer.iss",
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/internal/server/routes.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/docs/checklists/M3.md"
+    ]
+   },
+   {
+    "point": "A forgotten password locks the owner out for good, and a lost phone or a guest cannot be signed out",
+    "evidence": "463906a has no route for a password, people, sessions or devices (all 404). Five wrong passwords, then the right one: refused for ten minutes. At set-up there is one hidden password field and no way to see it. On prog/household (b5d7088) the routes for changing a password and for listing and ending sign-ins exist; the icon's 'Set a new password' was not committed yet. There a sign-in now lasts 180 days from its last use, so a lost phone that goes on being used never runs out. The list gives a browser one line per sign-in (signins_list.go 82), and nothing in any branch ever deletes from sessions, so a browser that signs in anew without signing out adds a line each time.",
+    "plan": "Finish household piece 1, and do not release the 180 days from last use without the list on the page. Icon: 'Set a new password' opens a one-time page on the PC; the same through a start option. Settings: 'Change password' and 'Where you are signed in' with sign out, and sign out everywhere else. 'Show' beside the password at set-up and sign-in. On the sign-in page: 'Forgotten? On the PC, right-click the Local Media icon beside the clock and choose Set a new password.' When a browser signs in and still sends the cookie of an older sign-in, end the older one; offer to end all that were not used for 30 days. Too many wrong tries must never stand in the way on the PC itself.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/routes.go",
+     "/home/user/Local-media-project/internal/server/server.go",
+     "/home/user/Local-media-project/.claude/worktrees/household/internal/server/signins.go",
+     "/home/user/Local-media-project/.claude/worktrees/household/internal/server/signins_list.go",
+     "/home/user/Local-media-project/.claude/worktrees/household/internal/server/newpassword.go",
+     "/home/user/Local-media-project/cmd/localmedia/tray_windows.go",
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/web/src/Entrance.tsx",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   },
+   {
+    "point": "Local Media in the Start menu shows an error whenever it is already running, and says the same when another program holds the port",
+    "evidence": "A second copy, and a copy started while a foreign program held the port, both ended with the same 'port ... is in use. Is Local Media already running?' and exit code 1. In the packaged Windows program that is a message box. Since it starts with Windows, the Start menu entry meets this nearly every time it is used.",
+    "plan": "When the port is taken, ask http://localhost:<port>/health with a limit of about 2 seconds. An answer from Local Media: open the library in the browser and end quietly with 0. Anything else: take the next free port of a short list, keep to it, and let the page say that the address for other devices has changed; a message only if none is free. Add a field naming the program to /health, and recognise v0.3.1, which sends only status and version, by those two. Do not touch the data folder before this is settled, as today.",
+    "files": [
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/cmd/localmedia/proc_windows.go",
+     "/home/user/Local-media-project/cmd/localmedia/second_copy_test.go",
+     "/home/user/Local-media-project/internal/server/routes.go"
+    ]
+   },
+   {
+    "point": "'Go back to version X' is undone within a minute: the program installs the version again by itself",
+    "evidence": "In my copy, on the project's own update test bench: with the note saying 'undone' the earlier program stopped by itself with the same version lined up; with 'failed' it was still running after 6 s. The version gone back TO decides, and the two published ones pass over a version only when Result is 'failed' (updater.go 296 in v0.3.0, 499 in v0.3.1). A repair only in how new code reads 'undone' would therefore do nothing when somebody goes back from the next version to v0.3.1.",
+    "plan": "The next version's Undo writes Result 'failed' (understood by v0.3.0 and v0.3.1), a new field saying it was undone, and a Problem sentence. The old page prints that sentence followed by 'Nothing was lost.' (App.tsx 662 in v0.3.1), which is untrue when the database is put back to its copy, and the next version changes the layout (both open branches add a step). So ask before going back and say from which moment on what was watched will be lost. New code treats both the same: never again by itself, still possible by hand, newer versions as usual. Test with a build of the tag v0.3.1: update, go back, wait for two rounds of checks.",
+    "files": [
+     "/home/user/Local-media-project/cmd/localmedia/updater.go",
+     "/home/user/Local-media-project/internal/update/update.go",
+     "/home/user/Local-media-project/internal/server/routes_update.go",
+     "/home/user/Local-media-project/cmd/localmedia/update_e2e_test.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   },
+   {
+    "point": "What was watched is kept in one file only, saving can stop without a word, and nothing says how to move to another PC",
+    "evidence": "On 463906a a database cut in half ends the program with 'malformed (11)', and there was no copy to go back to. On prog/library a6772d0 the newest good copy was used, the mark was still there and the damaged file was put aside; but no daily copies are made yet, so the only copies are those that updates make. README, checklists and release notes say nothing about moving to another PC or keeping a copy. Nothing removes old update copies.",
+    "plan": "Start the daily copies (library piece 1 h): one a day while running and one at start, seven kept, apart by name from the update copies; of those keep the newest three and always the one that going back would need. A save that fails is logged once per cause, and the page says 'The PC's disk is full, your place is not being kept'. Nobody builds the rest yet: in Settings 'Save a copy of what we have watched' and 'Bring in a copy' (checked first, the present one put aside); one page in plain words on moving to a new PC, which with 'This folder has moved' is only a few steps; one sentence in the uninstaller on what stays and where.",
+    "files": [
+     "/home/user/Local-media-project/.claude/worktrees/library/internal/db/copies.go",
+     "/home/user/Local-media-project/cmd/localmedia/main.go",
+     "/home/user/Local-media-project/cmd/localmedia/updater.go",
+     "/home/user/Local-media-project/packaging/installer.iss",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/README.md"
+    ]
+   },
+   {
+    "point": "The laptop is asleep when somebody wants to start a film",
+    "evidence": "By reading: the PC is kept awake for five minutes after the last sign of watching (awake.go 26) and by nothing before somebody starts. M3.md 47 to 54 explains the lid and the mains, not Windows' own sleep timer, and no document says that after a restart somebody has to sign in to Windows before films can be watched.",
+    "plan": "A setting 'Keep this PC awake while it is plugged in', off at first and offered at set-up, let go on battery (household piece 2 e). In M3.md and the first-day page: where the sleep timer is and what to choose under Plugged in, and the sentence about signing in after a restart. A phone cannot show a page of ours while the PC sleeps, so the guide has to say what to do then.",
+    "files": [
+     "/home/user/Local-media-project/cmd/localmedia/awake.go",
+     "/home/user/Local-media-project/cmd/localmedia/awake_windows.go",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Entrance.tsx",
+     "/home/user/Local-media-project/docs/checklists/M3.md"
+    ]
+   },
+   {
+    "point": "The address offered to the phone may be a VPN's, and the phone's icon stops working when the router gives out a new one",
+    "evidence": "By reading: LANURLs (server.go 615) takes the adapters in the system's order, sorts only private before public addresses, and the page always shows the code of the first. Asked by name, my copy answered to name.local and refused .lan and .home. Nothing on the page offers the .local name or says what to do when the icon stops working.",
+    "plan": "Adapters with a router first, virtual and VPN ones last or left out, each with a label ('Wi-Fi', 'Cable') and its own code. After one try on the owner's iPhone offer http://<name of the PC>.local:<port> as the choice that survives a new number. Until then say: 'If the icon stops working, open this page on the PC and scan the code again.' Also answer to this PC's own name with .lan and .home, which some routers add; every other name stays refused.",
+    "files": [
+     "/home/user/Local-media-project/internal/server/server.go",
+     "/home/user/Local-media-project/internal/server/routes.go",
+     "/home/user/Local-media-project/web/src/Library.tsx",
+     "/home/user/Local-media-project/docs/checklists/M3.md"
+    ]
+   },
+   {
+    "point": "No page for a first day, no steps for the TMDB key, and sentences that are no longer true",
+    "evidence": "README.md sends an owner to 'the newest checklist'; the steps of a first day are spread over M0 to M3. M0.md 9 still speaks of signing in to GitHub 'while the project is private'. PLAN.md 105 puts the support bundle in the settings, the button is on the library page (Library.tsx 374). Watch.tsx 17 and 432 say that converting pictures 'arrives in a later version'. The TMDB card asks for 'the short one, 32 letters and digits' without a link or steps (Settings.tsx 64).",
+    "plan": "One page, docs/first-day.md, in plain words, linked from README, the release page and the installer's last page: download and Windows' warnings, Yes at the firewall question, folder, password, phone and Home Screen, sleep and lid, updates and going back, moving to a new PC. TMDB card: a link and four steps (make an account, Settings, API, copy the short key), and what is missing without one. Correct the sentences named here together with the page half.",
+    "files": [
+     "/home/user/Local-media-project/README.md",
+     "/home/user/Local-media-project/docs/checklists/M0.md",
+     "/home/user/Local-media-project/docs/checklists/M3.md",
+     "/home/user/Local-media-project/PLAN.md",
+     "/home/user/Local-media-project/web/src/Settings.tsx",
+     "/home/user/Local-media-project/web/src/Watch.tsx",
+     "/home/user/Local-media-project/packaging/installer.iss"
+    ]
+   },
+   {
+    "point": "The icon beside the clock: 'Check for updates' gives no answer, 'Start with Windows' can be untrue and stay behind",
+    "evidence": "By reading: when nothing is new the menu does nothing at all, and when something is new it opens /?updates (tray_windows.go 64), which no code of the page reads. The tick is read once from the Run key, so it stays on when Windows' own list of start-up programs has it off. The uninstaller removes the entry only if it was chosen during installation (installer.iss 55, Tasks: autostart), not when it was switched on later from the menu.",
+    "plan": "The menu always opens the page's updates box, which shows 'Looking...' and then the result; the page reads ?updates and opens Settings there. Read Windows' own switch for start-up programs as well and show the tick accordingly each time the menu is opened. Let the uninstaller delete the value whatever was chosen at installation.",
+    "files": [
+     "/home/user/Local-media-project/cmd/localmedia/tray_windows.go",
+     "/home/user/Local-media-project/cmd/localmedia/autostart_windows.go",
+     "/home/user/Local-media-project/packaging/installer.iss",
+     "/home/user/Local-media-project/web/src/App.tsx",
+     "/home/user/Local-media-project/web/src/Settings.tsx"
+    ]
+   }
+  ]
+ },
+ "findings": [
+  {
+   "severity": "high",
+   "title": "A forgotten or mistyped password locks the owner out for good",
+   "where": "internal/server/routes.go:26-75 (no such route); web/src/Entrance.tsx:59-70 (setup) and 117-169 (sign-in); internal/server/server.go:141, 403, 412-414; cmd/localmedia/main.go:44-50",
+   "evidence": "A search of the program, the page and all documents finds no way to reset or change a password: no route, no tray entry, no start option, no advice.\n- Setup asks for the password once, hidden, with no repeat and no 'show'. A typing slip is therefore permanent.\n- The sign-in page offers nothing beyond 'Wrong user name or password.' After five wrong tries even the right password gets 'Too many wrong tries. Wait ten minutes and try again.' (seen).\n- Every sign-in ends 180 days after it was made, even on a device used daily, so each device is sure to ask again one day.\n- Reinstalling does not help, because uninstalling keeps the data folder and the old sign-in with it. The only way left is deleting a hidden folder by hand, which loses the watch history.\n- There is also no way to sign out a lost phone.\nThe published v0.3.1 has no reset either (code compared, not run).",
+   "suggestion": "Add a tray entry on the PC, 'Set a new password', that opens a page with a one-time code. It should work only on that PC and end all other sign-ins. Add 'show' or a repeat field at setup, extend a sign-in while it is being used, and add 'Change password' and 'Sign out other devices' to Settings.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "The phone cannot connect if Windows treats the home Wi-Fi as public, and nothing says why",
+   "where": "packaging/installer.iss:188-195, 213-214; web/src/Library.tsx:433-460 (Connect panel); docs/checklists/M2.md, M3.md; docs/release-notes/v0.3.0.md, v0.3.1.md",
+   "evidence": "The firewall rule covers only 'profile=private,domain'. Microsoft's support page, as quoted by a web search (I could not open it from here), says Windows 11 sets a newly joined Wi-Fi network to public by default. On such a laptop the phone gets no answer.\n- The advice to set the network to Private exists only in M0.md, step 4.3. It is not in the app, in M2 or M3, or in the release notes. The Connect panel has three steps and no 'if it does not connect'.\n- Answering No to Windows' permission question ends the same way. The installer ignores the result, and its own comment says 'the app then explains how to allow it later'. The app does not.\n- That question is asked on behalf of cmd.exe, so Windows should name its command processor rather than Local Media. A careful person may well say No.",
+   "suggestion": "Put 'If the phone cannot connect' under the QR code, with two steps: set this Wi-Fi to Private in Windows, and run the installer again and say Yes. Repeat this in M3 and the release notes, and say what name Windows' question shows. Later, have the app check the network type and the rule itself and show a warning.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "The films folder is chosen once and can never be seen, changed or added to",
+   "where": "internal/server/routes.go:57-60 (calls exist for the owner); web/src/api.ts:227, 278-279 (page does not use them); web/src/Entrance.tsx:14-23; web/src/Library.tsx:313-325",
+   "evidence": "After setup, Settings holds only sound and subtitles, posters, and updates (seen in the browser). No page shows which folder is in use. The server can list and add folders, but the page never calls that, and there is no call at all to change or remove one.\n- A wrong choice is easy. Opening a place in the picker also picks it, so one click on a starting point selected the whole disk and enabled 'Finish setup' (seen).\n- With an empty folder the page says 'No video files were found in your folder yet' without naming the folder.\n- Films on both the laptop and a plugged-in drive cannot be combined, although the v0.3.0 notes say 'Pick the folders your films and shows are in'.",
+   "suggestion": "Add a 'Your folders' card in Settings: show each folder with its number of films, and add, change and remove. Name the folder in the empty message, and ask before accepting a whole drive or the Windows folder. Note for several folders: the same show in two of them is listed twice today (seen).",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "When the films drive is unplugged or gets a new letter, the library is empty with no explanation or way to repair it",
+   "where": "internal/library/library.go:93-99 (a missing folder is not treated as an error), 141 and 165-171; web/src/Library.tsx:360",
+   "evidence": "Tried with a made-up drive. With it gone, the scan answered normally with 4 missing and 0 total. The page said only 'Films (0) Shows (1) No films found.', with no word about a drive.\n- With the same drive under another path, as when Windows gives it a new letter, nothing was found and the page has no way to point to the new place.\n- Adding the new place through the server directly brought the films back as new ones, and the saved place in a film was lost.\ndocs/decisions.md covers a drive that is away for a while, not one that returns under another letter.",
+   "suggestion": "If the folder itself cannot be opened, leave the library as it is and say 'The drive with your films (F:\\Films) is not connected'. Add 'The folder has moved' to choose its new place. I tested the idea by changing the one stored path in my copy: all films and the 'Continue watching' entry came back.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "Clicking Local Media in the Start menu shows an error while it is already running",
+   "where": "packaging/installer.iss:52; cmd/localmedia/main.go:108-117, 69-71; cmd/localmedia/proc_windows.go:24-32",
+   "evidence": "The Start-menu entry starts a second copy, and the program normally already runs because it starts with Windows. The second copy stopped with 'Local Media could not start: port 28177 is in use. Is Local Media already running? Look for its icon beside the clock. (listen tcp :28177: bind: address already in use)' and opened no browser (seen). On Windows the same text appears in an error box. The comment in main.go shows this was foreseen, but the usual way of opening a program still looks like a failure. v0.3.1 has the same code.",
+   "suggestion": "When the port is taken, ask the program on it whether it is Local Media (the health check could also give its name). If so, open the library in the browser and end quietly. Show the error only for a different program.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "'Go back to version X' is undone by the automatic updater within a minute or so",
+   "where": "cmd/localmedia/updater.go:402, 499, 27-36, 397-401; web/src/Settings.tsx:153-160, 211-215",
+   "evidence": "Going back records the result 'undone', but the automatic updater skips a version only when the result is 'failed'. In a test against a stand-in release page, a program that had just gone back stopped by itself with the same newer version lined up again. After 'failed' nothing happened. In real use the first look comes 20 seconds after the start.\n- The existing end-to-end test updates again at once and so does not notice.\n- If the update changed the database's layout, going back also restores the backup, so what was watched since is lost and the new version returns anyway (read from the code, not run).\n- The button acts at one press, with no question and no mention of this.\nv0.3.1 has the same two lines.",
+   "suggestion": "Treat 'undone' like 'failed' for that version: do not install it automatically, say so in Settings, and still offer it by hand. Ask before going back, and say when recent viewing will be lost.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "A show deleted from the disk stays in the list and opens on a programming error",
+   "where": "internal/server/routes_library.go:472, 508-511, 692-705; web/src/ShowPage.tsx:39",
+   "evidence": "I moved a show's folder away and pressed 'Look for new files'. The films list was right, but the show was still listed with '2 episodes'. Opening it showed a red box: 'Cannot read properties of null (reading 'forEach')' (seen; picture kept). The same happens when the drive is unplugged. The server sends no list of seasons instead of an empty one, and the shows list and its episode counts do not check whether any file is still there. v0.3.1 sends the same answer and its page would also trip over it (not run).",
+   "suggestion": "Send an empty list, leave out shows with no file left (as already happens for films), and count only episodes that are there. Keep the watch history as now.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "The laptop is often asleep when someone wants to start watching, and the guide does not cover that",
+   "where": "cmd/localmedia/awake.go:20-26; docs/checklists/M3.md:45-54; docs/release-notes/v0.3.1.md:5",
+   "evidence": "The PC is kept awake only while someone is watching and for five minutes after. Microsoft's published defaults, as quoted by a web search, put newer Windows 11 laptops to sleep after 5 minutes on mains and 3 on battery. In the evening the phone therefore finds nothing until someone wakes the laptop. M3's laptop section covers only 'plugged in' and 'lid', not the sleep timer. No checklist says that after Windows restarts nothing runs until someone signs in to the PC; only PLAN.md:71 does.",
+   "suggestion": "Add to M3 and the first-day guide how to set the sleep timer to 'Never' when plugged in (Settings, System, Power & battery), and the sign-in point. Later, add a tick in Settings, 'Keep this PC awake while it is plugged in'; the program already has the means to do it.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "With a VPN or a virtual network adapter, the QR code can lead to an address no phone can reach",
+   "where": "internal/server/server.go:616-641 (LANURLs); web/src/Library.tsx:452 (always the first address)",
+   "evidence": "I ran the program in a network of its own with a made-up VPN, a virtual-machine adapter and Wi-Fi. The page listed 10.5.0.2, then 192.168.56.1, then 192.168.1.23. Only the last faces the home network. The QR code is always made from the first, and all three stand under 'type this address' with nothing to tell them apart. Microsoft's documentation, as quoted by a web search, says Windows lists adapters by route priority; a VPN that carries all traffic usually comes first.",
+   "suggestion": "Prefer Wi-Fi and network-cable adapters that have a router, and put VPN and virtual ones last or leave them out. Give each address its own code and label ('Wi-Fi', 'cable').",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "The phone's icon stops working when the router gives the PC another address",
+   "where": "web/src/Library.tsx:433-460; internal/server/server.go:464-480 (namesOf); docs/checklists/M3.md:29",
+   "evidence": "The QR code, the address and therefore the Home Screen icon are all numbers such as 192.168.1.23, which a router may change. No document or page mentions this; M3 just says 'same address as before'. The program already answers to the PC's name followed by '.local' (seen: accepted), which does not change with the number, but it never shows that name. Router-given names such as '.lan' are refused, with a helpful page (seen).",
+   "suggestion": "Try the '.local' name on the iPhone once. If it works, offer it as the address for the Home Screen icon. In either case add: 'If the icon stops working, scan the code again.'",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "There is no guide for a first day; the steps are scattered over old checklists",
+   "where": "README.md; docs/checklists/M0.md, M2.md, M3.md; packaging/installer.iss:37; the project's front page (main branch)",
+   "evidence": "The project's public front page shows a two-line README without a download (seen). The README on the working branch has no download link and points to the newest checklist. M3 does link the download, but begins 'run it over the top of the old one' and never describes the setup page, connecting the first phone or the Home Screen. That is only in M0, whose download no longer exists.\n- No checklist mentions the installer's licence page, where 'I accept' must be chosen before going on.\n- The advice for a missing 'Run anyway' button is only in M0.\n- Edge may hold back a rarely downloaded file until 'Keep' and 'Keep anyway' are chosen (from the web, not seen); no document mentions it.",
+   "suggestion": "Write one page, 'Your first day': download, warnings, setup, phone, 'if it does not connect', sleep, password. Link it from the README and every release note. Consider dropping the licence page. Putting it on the front page needs the owner's permission, since work goes only to the working branch.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Moving to a new PC, or keeping a copy, is described nowhere",
+   "where": "docs/ (nothing found); internal/db/db.go:311-324; packaging/installer.iss:218-227",
+   "evidence": "No document says how to take the sign-in and watch history to another PC. They sit in a hidden folder (%LOCALAPPDATA%\\localmedia) that no page or checklist names. The automatic backups are in the same folder on the same disk, so a broken disk takes everything. Copying the folder by hand is not enough if the films are in a different place on the new PC, because the films folder cannot be changed. The uninstaller does not say that it keeps this data, or where.",
+   "suggestion": "Once a folder can be changed, add 'Save a copy of my library and history' and 'Bring in a saved copy' to Settings, with a short page on moving. Have the uninstaller say what it leaves and where.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "Posters need a TMDB key, and the app does not say how to get one",
+   "where": "web/src/Settings.tsx:46-69; docs/checklists/M1.md:21-26",
+   "evidence": "The Settings card asks for 'TMDB API key (the short one, 32 letters and digits)' with no link and no steps. M1 says only 'Paste the short key'. That a free TMDB account is needed stands only in PLAN.md, item 9. Without a key there are no online posters or descriptions, so a newcomer's library stays plain.",
+   "suggestion": "Put a link and three or four plain steps in the card. A key shared by the app, which PLAN.md already considers, would remove the step altogether.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Words in the checklists and notes that no longer match the program",
+   "where": "docs/checklists/M0.md, M1.md, M2.md, M3.md; docs/release-notes/v0.0.1.md, v0.3.0.md; PLAN.md:105",
+   "evidence": "- M0 and v0.0.1: 'localmedia-windows-amd64.zip' is no longer published (seen in the release's file list). M0's 'signed in to GitHub while the project is private' and 'black window' are out of date.\n- M1 step 1: unzipping and starting a loose copy now ends in the 'port is in use' error if the installed program runs.\n- M1 and M3: the mark 'Needs converting' reads 'Does not play on this device' in the newest version. The published v0.3.1 still matches.\n- M1 step 6: marks 'should' differ on the iPhone because Safari cannot open MKV. Since M3 such files are repackaged, so most of those marks are gone.\n- M3 step 5 and the v0.3.0 note: 'another person signing in has their own'. Nobody can add a second person; only setup creates a user (routes.go:140).\n- v0.3.0 note: 'Pick the folders'. Only one can be picked.\n- M3 intro: 'The picture is never changed' will be wrong once the next version is out.\n- M2: the icon beside the clock is still a dark square with a blue triangle, but the phone's icon is now books on a shelf, so they do not look like the same program.\n- PLAN.md: the support bundle is not in the settings but at the foot of the library page.",
+   "suggestion": "Merge what still matters from M0 to M3 into one current checklist, and mark the old ones as done. Give both icons the same picture. Before each release, compare the words in the checklist with the page.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "'Check for updates' in the tray gives no answer when there is nothing new",
+   "where": "cmd/localmedia/tray_windows.go:60-67",
+   "evidence": "The entry opens the browser only when a newer version exists. If there is none, or the check fails, nothing visible happens. When there is one, it opens '/?updates', but the page never reads that, so the person lands on the library instead of the Updates box. v0.3.1 is the same.",
+   "suggestion": "Always open Settings at the Updates box and let it show the result.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "'Start with Windows' can show the wrong state, and can stay behind after uninstalling",
+   "where": "cmd/localmedia/autostart_windows.go:20-28; packaging/installer.iss:55",
+   "evidence": "The tick looks only at the program's own start entry. If the person has switched Local Media off in Windows' own list of startup apps, the tick still shows it as on. The uninstaller removes the entry only if the box was ticked during installation, so an entry made later from the tray is left behind. Both read from the code, not run on Windows.",
+   "suggestion": "Also read Windows' own switch, and always remove the entry when uninstalling.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "If another program uses the same port, Local Media cannot be started without a command line",
+   "where": "cmd/localmedia/main.go:115-117, 44-50",
+   "evidence": "Every failure to open the port is reported as 'port 8177 is in use. Is Local Media already running?', including when Windows has reserved the port or another program holds it. The port can only be changed with a start option, which neither the Start-menu entry nor the start with Windows passes on.",
+   "suggestion": "Keep the port in the program's settings. If another program holds it, say so and offer the next free one, warning that the phone's address changes.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "An unusual character in the data folder's path stops the program or puts the database elsewhere",
+   "where": "internal/db/db.go:258",
+   "evidence": "The path is placed unprotected in the database address. With a folder named '50%20off' the program did not start ('unable to open database file'). With 'a#b' it started but wrote the database beside the folder, as a file named 'a' (both seen). The normal path contains the Windows user folder's name, so a user name with # or % could be affected. Danish letters and spaces work (seen).",
+   "suggestion": "Escape the path when building the address, and add a test with these names.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Database backups are never cleaned up",
+   "where": "internal/db/db.go:311-324; cmd/localmedia/updater.go",
+   "evidence": "Every update and every change of the database's layout writes a full copy into the backups folder. Nothing in the program ever removes one. The copies are small for a household library, but they add up over years of automatic updates.",
+   "suggestion": "Keep the newest few and the one that 'Go back' needs, and remove older ones after a successful start.",
+   "size": "small"
+  }
+ ],
+ "held": "Checked and found to be all right, at commit 463906a (the files cited are the same in today's checkout):\n\n- First day in Chromium: setup, library, Connect panel and Settings all work. Setup only answers on the PC itself; other devices get a plain 'not finished' page (read from the code).\n- A large folder: setup with 2,160 made-up films took 1.3 seconds here. Inspecting the files goes on in the background.\n- New films appear by themselves: the program looks again at start and every 15 minutes.\n- A drive that comes back under the same path brings everything back, including the saved place in a film (seen).\n- A second copy stops before it touches the data.\n- Updates ask three times whether someone is watching and wait. A version that failed to start is not tried again by itself (seen).\n- A page left open during an update asks to be reloaded if its player part is gone (read from the code).\n- An address with an unknown name gets a page that explains what to use (seen). If no home address is found, the page says so.\n- The firewall rule and the start entry point to the program's fixed place, so updates do not break them. GitHub's Windows test covers installing, the rule, the start entry and keeping the data after uninstalling (read, not run again).\n- These names in M2 and M3 match the page: Settings, Updates, Look for a newer version, Sound and subtitles, What this device can play, Why is this converting?, Sound, Subtitles, Back, Export support bundle, and the four tray entries. M0's 'Open on another device' and M1's 'Look for new files' match too.\n- The Windows package is 70 MB, so the updater's 10-minute limit is enough on any line faster than about 1 Mbit/s.\n\nAll my trial servers are stopped and nothing in the project was changed. My copy, trial data and pictures are in /tmp/claude-0/s/468649698126/scratchpad/firstday-audit. That copy is also registered as a worktree in the repository.",
+ "not_checked": [
+  "Anything on a real Windows PC: the download and SmartScreen warnings, Smart App Control, the exact name in the permission question, the firewall on a public network, the tray, sleep and wake, and drive letters changing. These parts were read in the code or tried on Linux.",
+  "A real iPhone: scanning the code, the '.local' name, and whether the Home Screen icon asks for a separate sign-in (WebKit bug reports say it keeps its own storage).",
+  "Microsoft's own pages: the site is not reachable from here, so Windows facts (public by default, sleep times, order of adapters) come from web search results quoting them.",
+  "Films in a folder kept by OneDrive: the scan skips every file that is not 'regular' (internal/library/library.go:109), and Go may class OneDrive files that way. Sources disagree on whether Windows shows this to programs like ours. Worth one test on the Windows PC.",
+  "First setup on a slow external hard disk: the whole first scan runs inside the setup request, with only 'Setting up...' on the page.",
+  "A real VPN, and antivirus or firewall programs from other makers.",
+  "Going back after an update that really changed the database's layout: read from the code, not run.",
+  "The published v0.3.1 was compared by its code only, not run."
+ ]
+}
