@@ -159,6 +159,11 @@ func TestPictureFactsFromTheFirstFrame(t *testing.T) {
 		{"some of it here and some of it there", `,"color_space":"bt2020nc","color_transfer":"arib-std-b67"`, `,"color_primaries":"bt2020","color_range":"tv","color_transfer":"bt709"`,
 			"tv", "bt2020nc", "bt2020", "arib-std-b67", "", "", 0, 0, HLG, false, true},
 		{"nothing anywhere", none, none, "", "", "", "", "", "", 0, 0, NormalLight, false, true},
+		// Television's HDR, which says on its frames that it is none.
+		{"HLG that the first frame does not know of yet", `,"color_space":"bt2020nc","color_primaries":"bt2020","color_transfer":"bt2020-10"`, `,"color_transfer":"arib-std-b67"`,
+			"", "bt2020nc", "bt2020", "arib-std-b67", "", "", 0, 0, HLG, false, true},
+		{"wide colour without HDR", `,"color_transfer":"bt2020-10"`, `,"color_transfer":"bt2020-10"`, "", "", "", "bt2020-10", "", "", 0, 0, NormalLight, false, true},
+		{"a frame that knows it is ordinary, in a file that says HLG", `,"color_transfer":"bt709"`, `,"color_transfer":"arib-std-b67"`, "", "", "", "bt709", "", "", 0, 0, NormalLight, false, true},
 		{"half-pictures, though the file says otherwise", `,"interlaced_frame":1,"top_field_first":1`, `,"field_order":"progressive"`, "", "", "", "", "tt", "", 0, 0, NormalLight, true, true},
 		{"half-pictures whose order the file knows better", `,"interlaced_frame":1,"top_field_first":1`, `,"field_order":"tb"`, "", "", "", "", "tb", "", 0, 0, NormalLight, true, true},
 		{"numbers written as text", `,"interlaced_frame":"1","top_field_first":"0"`, `,"side_data_list":[{"dv_profile":"8","dv_bl_signal_compatibility_id":"4"}]`, "", "", "", "", "bb", "", 8, 4, HLG, true, true},
@@ -204,6 +209,22 @@ func TestPictureFactsFromTheFirstFrame(t *testing.T) {
 	for _, codec := range []string{"hevc", "vvc", "av1", "vp8", "vp9"} {
 		if (PictureFacts{Codec: codec}).mayInterlace() {
 			t.Errorf("a film in %s is taken to have half-pictures", codec)
+		}
+	}
+	// Nor pictures in nothing but grey, or of a few lines or columns.
+	for what, c := range map[string]struct {
+		f    PictureFacts
+		want bool
+	}{
+		"in grey":                        {PictureFacts{Pixels: "gray", Width: 640, Height: 480}, false},
+		"in grey of 10 bits":             {PictureFacts{Pixels: "gray10le", Width: 640, Height: 480}, false},
+		"of 14 lines":                    {PictureFacts{Pixels: "yuv420p", Width: 640, Height: 14}, false},
+		"of 14 columns":                  {PictureFacts{Pixels: "yuv420p", Width: 14, Height: 640}, false},
+		"of 16 by 16":                    {PictureFacts{Pixels: "yuv420p", Width: 16, Height: 16}, true},
+		"of which the size is not known": {PictureFacts{Pixels: "yuv420p"}, true},
+	} {
+		if got := c.f.mayInterlace(); got != c.want {
+			t.Errorf("a picture %s: half-pictures are made whole: %v, want %v", what, got, c.want)
 		}
 	}
 	for turn, want := range map[int]bool{0: true, 90: false, 180: false, 270: false} {

@@ -66,8 +66,14 @@ type Colour struct {
 	// Full says that black and white are stored as 0 and 255.
 	Full bool
 	// RGB says that the picture is stored as red, green and blue, and so has
-	// no matrix.
-	RGB bool
+	// no matrix. Palette says that it is, by way of a list of at most 256
+	// colours, as very old clips are.
+	RGB     bool
+	Palette bool
+	// Grey says that nothing but brightness is stored, as in some films in
+	// black and white. (Most of those are stored as colour films are, with
+	// colours that are all grey, and are nothing special.)
+	Grey bool
 }
 
 // names returns the matrix and the primaries by ffmpeg's names for them.
@@ -126,9 +132,21 @@ func (f PictureFacts) light() Light {
 	return PQ
 }
 
-// rgb reports whether the picture is stored as red, green and blue.
+// rgb reports whether the picture is stored as red, green and blue. That
+// goes by how its frames are stored. A film can also say so in place of a
+// matrix, and some say it that are stored in brightness and colour like any
+// other: it counts only where nothing else is known.
 func (f PictureFacts) rgb() bool {
-	return f.Matrix == "gbr" || strings.HasPrefix(f.Pixels, "gbr") || strings.Contains(f.Pixels, "rgb") || strings.Contains(f.Pixels, "bgr") || f.Pixels == "pal8"
+	if f.Pixels == "" {
+		return f.Matrix == "gbr"
+	}
+	return strings.HasPrefix(f.Pixels, "gbr") || strings.Contains(f.Pixels, "rgb") || strings.Contains(f.Pixels, "bgr") || f.Pixels == "pal8"
+}
+
+// grey reports whether only the brightness of the picture is stored ("gray",
+// "gray10le", ..., and "ya8" where it can be seen through as well).
+func (f PictureFacts) grey() bool {
+	return strings.HasPrefix(f.Pixels, "gray") || strings.HasPrefix(f.Pixels, "ya")
 }
 
 // Colour works out what the film's colours are. What the film says counts.
@@ -143,17 +161,26 @@ func (f PictureFacts) rgb() bool {
 //     they are those of American television in a small picture, and BT.709's in
 //     a large one, which was only given the wrong matrix.
 //   - HDR is taken to be BT.2020, which it nearly always is.
+//   - A film in VP8, an older format of the web, is taken to say nothing.
+//     The format has only one word for its colours, BT.601's, which ffmpeg
+//     passes on, and browsers pay no heed to it in HD.
 //
 // Ordinary video is all taken to have the same curve. There are several by
 // name, and they are nearly the same, except for one: many European DVDs are
 // labelled with a much steeper curve that their makers never used and that
 // televisions and most players ignore. So it is ignored here.
 func (f PictureFacts) Colour() Colour {
-	c := Colour{Light: f.light(), RGB: f.rgb()}
+	c := Colour{Light: f.light(), RGB: f.rgb(), Palette: f.Pixels == "pal8", Grey: f.grey()}
 	// (The colours Dolby Vision keeps to itself come with their own note of
 	// the range, which is followed when they are turned into others.)
 	c.Full = !c.RGB && c.Light != DolbyVision && (f.Range == "pc" || strings.HasPrefix(f.Pixels, "yuvj"))
+	if c.Grey && c.Light == NormalLight {
+		return c // grey is the same grey by any matrix and any primaries
+	}
 	m, p := matrices[f.Matrix], primaries[f.Primaries]
+	if f.Codec == "vp8" {
+		m, p = "", ""
+	}
 	hd := f.Height+f.CutLines >= hdLines
 	switch {
 	case m != "" && !c.RGB:
@@ -302,8 +329,8 @@ func (k Colour) says() string {
 		// that browsers reckon with sRGB's.
 		transfer = "iec61966-2-1"
 	}
-	if k.Full {
-		full = "pc"
+	if k.Full || k.Grey {
+		full = "pc" // for a picture in grey, see sizeAndColour
 	}
 	return "setparams=color_primaries=" + prims + ":color_trc=" + transfer + ":colorspace=" + matrix + ":range=" + full
 }
@@ -361,6 +388,13 @@ func (c *Convert) sizeAndColour() []string {
 	k := c.Colour
 	// The scaler also squeezes the full range into the limited one, and works
 	// out brightness and colour differences for a picture stored as RGB.
+	//
+	// A picture of nothing but brightness is a case of its own. The scaler of
+	// newer versions of ffmpeg takes every such picture for full range,
+	// whatever it is told, and squeezes one that is in limited range already a
+	// second time: black comes out dark grey and white light grey. So it is
+	// told that the picture is in full range and is to stay so, which leaves
+	// the numbers as they are, and afterwards they are called what they are.
 	scale := fmt.Sprintf("scale=%d:%d:flags=bicubic", c.W, c.H)
 	switch {
 	case k.RGB && k.Matrix == "bt2020nc":
@@ -369,8 +403,27 @@ func (c *Convert) sizeAndColour() []string {
 		scale += ":out_color_matrix=bt709:out_range=tv"
 	case k.Full:
 		scale += ":in_range=pc:out_range=tv"
+	case k.Grey:
+		scale += ":in_range=pc:out_range=pc"
 	}
 	steps := []string{scale}
+	if k.Palette {
+		// Older scalers work out the wrong colours from a palette. Without
+		// one, each pixel has its own red, green and blue.
+		steps = []string{"format=bgr0", scale}
+	}
+	if k.Grey {
+		// From here on it is a film like any other, whose colours are all
+		// grey. They are put in one for each pixel, and thinned out after
+		// that: told to put in fewer straight away, or in 10 bits, the same
+		// scalers miss grey by one step, towards green.
+		pixels := "yuv444p"
+		if k.Light != NormalLight {
+			pixels = "yuv444p12le"
+		}
+		k.Grey, k.Full = false, false
+		steps = append(steps, "format="+pixels, k.says())
+	}
 	// Before its colours are changed, a picture that could not be told so at
 	// the start is told what they are.
 	to := func(pixels string) {
