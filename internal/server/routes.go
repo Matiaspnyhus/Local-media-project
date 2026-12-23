@@ -233,6 +233,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.startSession(w, r, id, hash); err != nil {
+		s.troubled(err) // whoever is signed in already can still be told of it
 		s.cannotSignIn(w, err)
 		return
 	}
