@@ -113,17 +113,12 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Choose a user name.")
 		return
 	}
-	if err := auth.ValidatePassword(in.Password); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	if in.Folder == "" {
 		writeErr(w, http.StatusBadRequest, "Choose the folder that holds your videos.")
 		return
 	}
-	hash, err := auth.HashPassword(in.Password)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not save the password.")
+	hash, ok := s.readyPassword(w, r, in.Password)
+	if !ok {
 		return
 	}
 	s.scanMu.Lock()
@@ -160,12 +155,6 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
-	if s.limiter.blocked(ip) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
-		writeErr(w, http.StatusTooManyRequests, "Too many wrong tries. Wait ten minutes and try again.")
-		return
-	}
 	var in struct {
 		Name     string `json:"name"`
 		Password string `json:"password"`
@@ -173,20 +162,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	var id, hash string
-	err := s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, strings.TrimSpace(in.Name)).Scan(&id, &hash)
-	if err != nil {
-		// Spend the same effort as a real check, so a wrong user name
-		// and a wrong password look the same from outside.
-		auth.VerifyPassword("$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", in.Password)
+	var id, hash string // both stay empty when nobody has that name
+	s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, strings.TrimSpace(in.Name)).Scan(&id, &hash)
+	right, answered := s.tryPassword(w, r, triesFrom(r), id, hash, in.Password)
+	if answered {
+		return
 	}
-	if err != nil || !auth.VerifyPassword(hash, in.Password) {
-		s.limiter.fail(ip)
-		s.log.Printf("failed sign-in from %s", ip)
+	if !right {
+		s.log.Printf("failed sign-in from %s", clientIP(r))
 		writeErr(w, http.StatusUnauthorized, "Wrong user name or password.")
 		return
 	}
-	s.limiter.reset(ip)
 	if err := s.startSession(w, r, id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "Could not sign in.")
 		return
