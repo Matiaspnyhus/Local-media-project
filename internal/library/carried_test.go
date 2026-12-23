@@ -241,6 +241,15 @@ func TestWhatWasWatchedStaysWithItsFilm(t *testing.T) {
 			h.marked(map[string]string{"ann Films/One (2001).mkv": "", "ann More/Two (2002).mkv": "watched",
 				"ben Films/One (2001).mkv": "at 10", "ben More/Two (2002).mkv": ""})
 		}},
+		{"a film gets another name, and is copied as well", films, func(h *house) {
+			h.film("Films/One (2001).mkv", "one")
+			h.look()
+			h.watch("ann", "Films/One (2001).mkv")
+			h.move("Films/One (2001).mkv", "Films/Number One (2001).mkv")
+			h.copy("Films/Number One (2001).mkv", "Films/Copies/The First (2001).mkv", true)
+			h.look()
+			h.marked(map[string]string{"ann Films/Number One (2001).mkv": "watched", "ann Films/Copies/The First (2001).mkv": "watched"})
+		}},
 		{"a mark is taken back, and the film had another name before", films, func(h *house) {
 			if !h.prints {
 				return

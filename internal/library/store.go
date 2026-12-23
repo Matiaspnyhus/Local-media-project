@@ -260,7 +260,7 @@ func (s *storing) storePlain(list []*entry) error {
 func (s *storing) keepReplaced() error {
 	for _, sp := range s.spots {
 		var err error
-		if o := sp.over; o != nil {
+		if o := sp.over; o != nil && !sp.swap {
 			// The film that was here may be back one day, whatever takes
 			// its place now.
 			if err := keepMarks(s.tx, s.folder.Path, nil, `f.id=?`, o.id); err != nil {
