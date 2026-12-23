@@ -295,11 +295,27 @@ func TestFlattenDoesNotFlicker(t *testing.T) {
 			t.Errorf("typed %s:\n got %+v\nwant %+v", name, got, want)
 		}
 	}
+	// The easiest way of all: as if it were sung, with letters that are not
+	// seen before their turn. (It is taken for a song, then.)
+	sung := `{\bord0\shad0\2a&HFF&\k0}`
+	for _, r := range letter {
+		sung += `{\k4}` + string(r)
+	}
+	for i := range want {
+		want[i].Role = Song
+	}
+	if got := Flatten(lines(line(1000, 6000, sung))); !reflect.DeepEqual(got, want) {
+		t.Errorf("typed as if it were sung:\n got %+v\nwant %+v", got, want)
+	}
 
 	for name, c := range map[string]struct {
 		script []string
 		want   []Cue
 	}{
+		// A song whose words come up as they are sung, and one of which only
+		// the colour changes, as they mostly are.
+		"sung": {[]string{line(1000, 5000, `{\shad0\2a&HFF&\ko60}Sing {\ko80}to me {\ko30}un{\ko30}til`), line(5000, 9000, `{\k40}Sing {\k80}to me {\k30}un{\k30}til`)},
+			[]Cue{cue(1000, 1600, "Sing", Song), cue(1600, 2700, "Sing to me", Song), cue(2700, 9000, "Sing to me until", Song)}},
 		// All of it is there before half a second has gone: nothing before
 		// that is worth showing.
 		"typed quickly": {[]string{line(1000, 1040, `O{\alpha&HFF&}pen now`), line(1040, 1200, `Open{\alpha&HFF&} now`), line(1200, 1400, `Open n{\alpha&HFF&}ow`), line(1400, 3000, `Open now`)},
