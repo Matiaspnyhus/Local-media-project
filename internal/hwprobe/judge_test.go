@@ -477,7 +477,9 @@ func TestJudge(t *testing.T) {
 		if n.Word != c.nvidia || i.Word != c.intel {
 			t.Errorf("%s: NVIDIA %s and Intel %s, not %s and %s. Against: %v", c.name, n.Word, i.Word, c.nvidia, c.intel, n.Against)
 		}
-		if c.against != (against{}) {
+		// (Where NVIDIA's card passes, nothing listed means that nothing stands
+		// against it. Where it does not, that the list is left to the reader.)
+		if c.against != (against{}) || c.nvidia == wordPassed {
 			got := against{strings.Join(n.Against[nvidiaFull]["sdr"], " "), strings.Join(n.Against[nvidiaFull]["hdr"], " "), strings.Join(n.Against[nvidiaEncode]["sdr"], " ")}
 			if got != c.against {
 				t.Errorf("%s: against it stand %q, not %q", c.name, got, c.against)
