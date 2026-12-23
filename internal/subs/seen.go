@@ -261,6 +261,24 @@ func (l *look) sing(tag string) {
 	l.timing, l.sung, l.lasts = kind, l.sung+l.lasts, ms
 }
 
+// redrawn is for an instruction that has the letters after it drawn in
+// another way than those before it. If both are in one syllable of a line
+// timed to music, the converter counts all of the syllable's time as that of
+// the first of them. The others are sung when it is over, at once.
+func (l *look) redrawn() { l.sung, l.lasts = l.sung+l.lasts, 0 }
+
+// redraws says whether an instruction is one of those that have the letters
+// after it drawn in another way. (It may ask for what is so already, and
+// change nothing. That is not looked into.)
+func redraws(tag string) bool {
+	begins := func(name string) bool { return strings.HasPrefix(tag, name) }
+	// A fade, a frame and a place go for the whole line.
+	if slices.ContainsFunc([]string{"fad", "clip", "iclip", "pos", "pbo"}, begins) {
+		return false
+	}
+	return slices.ContainsFunc([]string{"alpha", "1", "2", "3", "4", "c", "b", "i", "u", "s", "f", "x", "y", "r", "p"}, begins)
+}
+
 // gone says when letters drawn this way are not seen, in a line that is up
 // for dur. For letters that always are it is nil.
 func (l *look) gone(dur int64) []span {
@@ -413,12 +431,19 @@ func turnTime(said string, dur int64) (over span, ok bool) {
 // out, and says when it is all gone. Only the long form, with seven numbers,
 // can hide words for longer than it takes to fade in: as far see-through as
 // the first of three says up to one moment, turning into the second up to
-// another, and from a third to a fourth into the last.
+// another, and from a third to a fourth into the last. The short form has
+// two, how long the words take to come and to go, and has them there all the
+// time. ok is false for any other count, with which it is no instruction at
+// all.
 func readFade(tag string, dur int64) (gone []span, ok bool) {
 	_, inside, _ := strings.Cut(tag, "(")
 	inside, _, _ = strings.Cut(inside, ")")
 	numbers := strings.Split(inside, ",")
-	if len(numbers) != 7 {
+	switch len(numbers) {
+	case 7:
+	case 2:
+		return nil, true
+	default:
 		return nil, false
 	}
 	var through [3]float64
