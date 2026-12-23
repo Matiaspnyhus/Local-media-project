@@ -83,14 +83,14 @@ func (f *Folder) locate(ctx context.Context, d *sql.DB, folders map[string]*Fold
 		return "", err
 	}
 	// Another drive has the letter now, or none. A new drive may have been
-	// given the films and the letter of the old one, though. (If the old one
-	// is connected as well, a film or two that are on both prove nothing:
-	// the two may have exchanged their letters.)
+	// given the films and the letter of the old one, though. (A film or two
+	// that are on both prove nothing: it may be a stick, or the two may have
+	// exchanged their letters.)
 	some, of := 0, 0
 	if now != "" {
 		some, of = holds(ctx, f.Path, files)
 	}
-	if some > 0 && (some*2 >= of || len(own) == 0) {
+	if some > 0 && some*2 >= of {
 		f.serialNow = now
 		return "", nil
 	}
@@ -114,12 +114,8 @@ func (f *Folder) locate(ctx context.Context, d *sql.DB, folders map[string]*Fold
 			return "", nil
 		}
 	}
-	switch {
-	case now == "":
+	if now == "" {
 		return Gone, ctx.Err()
-	case some > 0:
-		f.serialNow = now
-		return "", nil
 	}
 	// The new drive may hold the same films, but put in order on the way:
 	// each in a folder of its own, say. Then they are not where they were.
@@ -166,11 +162,13 @@ func (f *Folder) takePath(d *sql.DB, folders map[string]*Folder, p string) error
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE libraries SET path=? WHERE id=?`, p, f.ID); err != nil {
+	name, others := f.nameAt(p), ""
+	if _, err := tx.Exec(`UPDATE libraries SET path=?, name=? WHERE id=?`, p, name, f.ID); err != nil {
 		return err
 	}
 	if other != nil {
-		if _, err := tx.Exec(`UPDATE libraries SET path=? WHERE id=?`, f.Path, other.ID); err != nil {
+		others = other.nameAt(f.Path)
+		if _, err := tx.Exec(`UPDATE libraries SET path=?, name=? WHERE id=?`, f.Path, others, other.ID); err != nil {
 			return err
 		}
 	}
@@ -178,9 +176,9 @@ func (f *Folder) takePath(d *sql.DB, folders map[string]*Folder, p string) error
 		return err
 	}
 	if other != nil {
-		other.Path = f.Path
+		other.Path, other.Name = f.Path, others
 	}
-	f.Path = p
+	f.Path, f.Name = p, name
 	return nil
 }
 

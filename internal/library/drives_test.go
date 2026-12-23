@@ -386,3 +386,100 @@ func TestChangingTheFoldersWhileADriveHangs(t *testing.T) {
 	}
 	within("taking out the dead folder", func() error { return Remove(h.d, h.libs["Dead"]) })
 }
+
+// The folder that the owner adds answers once, and then its drive falls
+// silent. That is held against no other drive: their films can still be
+// played.
+func TestAddingAFolderWhoseDriveFallsSilentMeanwhile(t *testing.T) {
+	was := apartPatience
+	apartPatience = 300 * time.Millisecond
+	t.Cleanup(func() { apartPatience = was })
+	h := newHouse(t, "Good", "Fine")
+	h.film("Good/One (2001).mkv", "one")
+	h.film("Fine/Two (2002).mkv", "two")
+	h.look()
+	h.film("New/Three (2003).mkv", "three")
+	p := h.path("New")
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	answers, asked := make(chan struct{}), atomic.Int32{}
+	faulty(t, func(q string) error {
+		if q == p && asked.Add(1) > 1 {
+			<-answers
+		}
+		return nil
+	})
+	AddWith(context.Background(), h.d, h.path("New"), atOnce) // (it may go through or not)
+	for _, name := range []string{"Good", "Fine"} {
+		h.look(name)
+		if f := h.folder(name); f.AwayWhy != "" {
+			t.Errorf("%s is away (%s), and nothing is the matter with it", name, f.AwayWhy)
+		}
+	}
+	h.shows("One (2001); Two (2002)")
+	close(answers)
+	nothingStuck(t)
+}
+
+// Whole drives are library folders, and are called after their letters. The
+// letters are exchanged, and the names with them: whoever takes one of the two
+// out must not take out the other.
+func TestTheNameOfAWholeDriveFollowsItsLetter(t *testing.T) {
+	was := nameOf
+	t.Cleanup(func() { nameOf = was })
+	nameOf = func(p string) string { // E/whole stands for all of the drive E:
+		if filepath.Base(p) == "whole" {
+			return "Drive " + filepath.Base(filepath.Dir(p)) + ":"
+		}
+		return was(p)
+	}
+	h := newHouse(t, "E/whole", "F/whole", "G/Films")
+	h.film("E/whole/One (2001).mkv", "one")
+	h.film("F/whole/Two (2002).mkv", "two")
+	h.film("G/Films/Three (2003).mkv", "three")
+	connected := pretendWindows(t, h)
+	connected["E"], connected["F"], connected["G"] = "11111111", "22222222", "33333333"
+	h.look()
+	h.move("E", "x")
+	h.move("F", "E")
+	h.move("x", "F")
+	connected["E"], connected["F"] = "22222222", "11111111"
+	h.look()
+	for was, is := range map[string]string{"E/whole": "Drive F:", "F/whole": "Drive E:", "G/Films": "Films"} {
+		if f := h.folder(was); f.Name != is {
+			t.Errorf("the folder that was at %s is called %q now, want %q", was, f.Name, is)
+		}
+	}
+	h.shows("One (2001); Three (2003); Two (2002)")
+}
+
+// The drive with the films is in the drawer, and a stick with one of them, in
+// a folder of the same name, has its letter. That is not the drive.
+func TestAStickWithOneOfTheFilms(t *testing.T) {
+	h := newHouse(t, "E/Films")
+	for _, n := range []string{"One (2001)", "Two (2002)", "Three (2003)", "Four (2004)", "Five (2005)"} {
+		h.film("E/Films/"+n+".mkv", n)
+	}
+	connected := pretendWindows(t, h)
+	connected["E"] = "11111111"
+	h.look()
+	h.watch("ann", "E/Films/Two (2002).mkv")
+	h.move("E", "drawer")
+	h.film("E/Films/One (2001).mkv", "One (2001)")
+	connected["E"] = "99999999"
+	h.look()
+	h.shows("~Five (2005); ~Four (2004); ~One (2001); ~Three (2003); ~Two (2002)")
+	if at := h.where("E/Films"); at != "E/Films 11111111 "+Another {
+		t.Errorf("with the stick: %s", at)
+	}
+	h.move("E", "stick")
+	h.move("drawer", "F")
+	delete(connected, "E")
+	connected["F"] = "11111111"
+	h.evening("E/Films")
+	h.shows("Five (2005); Four (2004); One (2001); Three (2003); Two (2002)")
+	if at := h.where("E/Films"); at != "F/Films 11111111" {
+		t.Errorf("out of the drawer: %s", at)
+	}
+}

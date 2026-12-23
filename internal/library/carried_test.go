@@ -328,6 +328,82 @@ func TestWhatWasWatchedStaysWithItsFilm(t *testing.T) {
 				h.t.Errorf("the subtitles are %q, want %q", got, want)
 			}
 		}},
+		{"an episode is deleted in both qualities, and the rest gets the next numbers", films, func(h *house) {
+			file := func(n int, copy string) string { return fmt.Sprintf("Films/Show/Show S01E%02d %s.mkv", n, copy) }
+			for i := 1; i <= 5; i++ {
+				h.film(file(i, "720p"), fmt.Sprint("small ", i))
+				h.film(file(i, "1080p"), fmt.Sprint("large ", i))
+			}
+			h.look()
+			h.watch("ann", file(1, "720p"))
+			h.watch("ann", file(2, "720p"))
+			h.watch("ann", file(3, "1080p"))
+			h.stop("ben", file(4, "1080p"), 50)
+			for _, copy := range []string{"720p", "1080p"} {
+				h.remove(file(2, copy))
+				for i := 3; i <= 5; i++ {
+					h.move(file(i, copy), file(i-1, copy))
+				}
+			}
+			h.film("Films/Brand New (2020).mkv", "new")
+			h.look() // (this look used to fail, and so did every later one)
+			h.shows("Brand New (2020); Show 1x1 [2]; Show 1x2 [2]; Show 1x3 [2]; Show 1x4 [2]")
+			h.marked(map[string]string{"ann " + file(1, "1080p"): "watched", "ann " + file(2, "720p"): "watched", "ann " + file(3, "720p"): "", "ben " + file(3, "720p"): "at 50"})
+		}},
+		{"better copies of a show come under a wrong title, which is put right when the old ones are gone", films, func(h *house) {
+			file := func(show string, n int, copy string) string {
+				return fmt.Sprintf("Films/%s/%s S01E%02d %s.mkv", show, show, n, copy)
+			}
+			for i := 1; i <= 4; i++ {
+				h.film(file("Good Show", i, "720p"), fmt.Sprint("small ", i))
+			}
+			h.look()
+			h.watch("ann", file("Good Show", 1, "720p"))
+			h.stop("ben", file("Good Show", 3, "720p"), 40)
+			for i := 1; i <= 4; i++ {
+				h.film(file("Good Show US", i, "1080p"), fmt.Sprint("large ", i))
+			}
+			h.look()
+			for i := 1; i <= 4; i++ {
+				h.remove(file("Good Show", i, "720p"))
+			}
+			h.look()
+			for i := 1; i <= 4; i++ {
+				h.move(file("Good Show US", i, "1080p"), file("Good Show", i, "1080p"))
+			}
+			h.look()
+			h.shows("Good Show 1x1; Good Show 1x2; Good Show 1x3; Good Show 1x4")
+			h.marked(map[string]string{"ann " + file("Good Show", 1, "1080p"): "watched", "ann " + file("Good Show", 2, "1080p"): "", "ben " + file("Good Show", 3, "1080p"): "at 40"})
+		}},
+		{"a better copy comes with a wrong season", films, func(h *house) {
+			h.film("Films/Show S01E05 720p.mkv", "small")
+			h.look()
+			h.watch("ann", "Films/Show S01E05 720p.mkv")
+			h.film("Films/Show S10E05 1080p.mkv", "large")
+			h.look()
+			h.remove("Films/Show S01E05 720p.mkv")
+			h.look()
+			h.move("Films/Show S10E05 1080p.mkv", "Films/Show S01E05 1080p.mkv")
+			h.look()
+			h.marked(map[string]string{"ann Films/Show S01E05 1080p.mkv": "watched"})
+		}},
+		{"two shows of one name from different years, on two drives", both, func(h *house) {
+			old := func(n int) string {
+				return fmt.Sprintf("Films/Star Watch (1978)/Season 1/Star Watch (1978) S01E%02d.mkv", n)
+			}
+			again := func(n int) string {
+				return fmt.Sprintf("More/Star Watch (2003)/Season 1/Star Watch (2003) S01E%02d.mkv", n)
+			}
+			h.film(old(1), "old 1")
+			h.film(old(2), "old 2")
+			h.film("More/Other (1998).mkv", "other")
+			h.look()
+			h.watch("ann", old(1))
+			h.film(again(1), "new 1")
+			h.film(again(2), "new 2")
+			h.look()
+			h.marked(map[string]string{"ann " + again(1): "", "ann " + again(2): "", "ann " + old(1): "watched"})
+		}},
 	} {
 		for _, prints := range []bool{true, false} {
 			name := s.name

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -278,12 +277,28 @@ func (s *Server) changing(do func()) error {
 		}
 	}
 	giveWay()
-	if err := s.keep.door.take(s.ctx); err != nil {
-		return err
+	// Several looks may be standing at the door before this. Each is told once
+	// it has begun, or the owner would wait for all of one of them.
+	in := make(chan struct{})
+	go func() {
+		again := time.NewTicker(50 * time.Millisecond)
+		defer again.Stop()
+		for {
+			select {
+			case <-in:
+				return
+			case <-again.C:
+				giveWay()
+			}
+		}
+	}()
+	err := s.keep.door.take(s.ctx)
+	if err == nil {
+		giveWay()
+		err = s.folders.take(s.ctx)
+		s.keep.door.leave()
 	}
-	giveWay() // whoever stood at the door before this has begun by now
-	err := s.folders.take(s.ctx)
-	s.keep.door.leave()
+	close(in)
 	if err != nil {
 		return err
 	}
@@ -312,8 +327,8 @@ func (s *Server) lookAt(ctx context.Context, ids []string) (library.ScanResult, 
 		if ctx.Err() != nil {
 			return total, ctx.Err()
 		}
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // it has just been taken out
+		if errors.Is(err, library.ErrTakenOut) {
+			continue // just now
 		}
 		if err != nil {
 			s.cannot("look for new films", err)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -435,6 +436,50 @@ func TestALookGivesWayToTheOwner(t *testing.T) {
 	}
 	if err := <-look; err != nil || changed != 2 || round.Load() != 3 {
 		t.Errorf("%v after %d changes and %d rounds", err, changed, round.Load())
+	}
+}
+
+// Also when more than one look has been asked for: by the program itself, and
+// by somebody on each of two phones.
+func TestSeveralLooksGiveWayToTheOwner(t *testing.T) {
+	e, c := showEnv(t)
+	id := e.folders(c).Libraries[0].ID
+	was := look
+	t.Cleanup(func() { look = was })
+	look = func(ctx context.Context, d *sql.DB, id string) (library.ScanResult, error) {
+		select {
+		case <-ctx.Done():
+			return library.ScanResult{}, ctx.Err()
+		case <-time.After(30 * time.Second):
+			return library.ScanResult{}, nil
+		}
+	}
+	for range 3 {
+		go e.do("POST", "/api/libraries/scan", remote, c, nil)
+	}
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	w := e.do("DELETE", "/api/libraries/"+id, remote, c, nil)
+	if took := time.Since(start); w.Code != 200 || took > 15*time.Second {
+		t.Errorf("taking a folder out: %d after %v", w.Code, took)
+	}
+}
+
+// A look that fails is told, whatever the reason. "There is no such row" was
+// once taken for a folder that has just been taken out: then nobody was told
+// that new films no longer appear.
+func TestALookThatFailsIsTold(t *testing.T) {
+	e, c := showEnv(t)
+	was := look
+	t.Cleanup(func() { look = was })
+	why := error(sql.ErrNoRows)
+	look = func(context.Context, *sql.DB, string) (library.ScanResult, error) { return library.ScanResult{}, why }
+	if w := e.do("POST", "/api/libraries/scan", remote, c, nil); w.Code != 500 {
+		t.Errorf("a look that failed: %d %s", w.Code, w.Body)
+	}
+	why = library.ErrTakenOut
+	if w := e.do("POST", "/api/libraries/scan", remote, c, nil); w.Code != 200 {
+		t.Errorf("a folder that has just been taken out: %d %s", w.Code, w.Body)
 	}
 }
 

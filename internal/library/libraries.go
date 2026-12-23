@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -51,7 +52,7 @@ func (f Folder) Reason() string {
 	case Gone:
 		return "The folder is not there. If it is on a drive that can be unplugged, that drive is probably not connected. It may also have been given another name."
 	case Another:
-		return "Another drive has the letter of this folder's drive now, and the films are not on it. When the drive with the films is connected, Local Media finds it by itself, whatever its letter is then."
+		return "Another drive has the letter of this folder's drive now, and the films are not on it. When the drive with the films is connected, Local Media finds it by itself, whatever its letter is then. If the folder has been given another name, say where it is now."
 	case Emptied:
 		return "There is nothing in the folder any more. That is how it looks when the drive with the films is not connected. If you have emptied it yourself, take it out of the library."
 	case Silent:
@@ -301,8 +302,18 @@ func openFolder(ctx context.Context, folder string) (string, error) {
 	return p, err
 }
 
-// nameOf is what a library folder is called in the lists.
-func nameOf(p string) string {
+// nameAt is what a library folder is called once it is at p: a name that says
+// where it was does not stay.
+func (f *Folder) nameAt(p string) string {
+	if f.Name == nameOf(f.Path) {
+		return nameOf(p)
+	}
+	return f.Name
+}
+
+// nameOf is what a library folder is called in the lists. (A variable, so that
+// a test can have whole drives.)
+var nameOf = func(p string) string {
 	if filepath.Dir(p) != p {
 		return filepath.Base(p)
 	}
@@ -322,8 +333,19 @@ var apartPatience = 15 * time.Second
 // the program's own. It returns among which library folders it is so (see
 // places).
 func apart(ctx context.Context, q queryer, p, except string) (among string, err error) {
+	// (What its own drive says is asked first, and on its own: should that
+	// drive fall silent, it must not count as the others' silence.)
+	mine, err := patiently(ctx, p, apartPatience, func(context.Context, func()) ([]os.FileInfo, error) {
+		if err := touch(p); err != nil {
+			return nil, err
+		}
+		return upwards(p), nil
+	})
+	if err == ErrSilent {
+		return "", Refusal("the drive that folder is on does not answer")
+	}
 	if own := ownFolder(q); own != "" {
-		if in, _ := lies(ctx, p, own, apartPatience); in {
+		if in, _ := lies(ctx, p, mine, own, apartPatience); in {
 			return "", Refusal("that is the folder Local Media keeps its own things in")
 		}
 	}
@@ -347,7 +369,7 @@ func apart(ctx context.Context, q queryer, p, except string) (among string, err 
 		all.Add(1)
 		go func() {
 			defer all.Done()
-			ways[i].in, ways[i].around = lies(ctx, p, f.Path, patience)
+			ways[i].in, ways[i].around = lies(ctx, p, mine, f.Path, patience)
 		}()
 	}
 	all.Wait()
@@ -368,31 +390,37 @@ func apart(ctx context.Context, q queryer, p, except string) (among string, err 
 // or both, and then they are the same. The drives are asked, as there can be
 // more than one path to a folder. For one that is not there now, or does not
 // answer in time, what the paths say has to do.
-func lies(ctx context.Context, p, q string, patience time.Duration) (in, around bool) {
+func lies(ctx context.Context, p string, mine []os.FileInfo, q string, patience time.Duration) (in, around bool) {
 	type way struct{ in, around bool }
-	w, _ := patiently(ctx, q, patience, func(context.Context, func()) (way, error) {
-		return way{leads(p, q), leads(q, p)}, nil
+	w, _ := patiently(ctx, q, patience, func(context.Context, func()) (w way, _ error) {
+		if len(mine) == 0 || touch(q) != nil {
+			return w, nil
+		}
+		theirs := upwards(q)
+		if len(theirs) == 0 {
+			return w, nil
+		}
+		same := func(st os.FileInfo) func(os.FileInfo) bool {
+			return func(o os.FileInfo) bool { return os.SameFile(st, o) }
+		}
+		return way{slices.ContainsFunc(mine, same(theirs[0])), slices.ContainsFunc(theirs, same(mine[0]))}, nil
 	})
 	return w.in || below(p, q), w.around || below(q, p)
 }
 
-// leads reports whether the folder at p is the one at q, or somewhere in it,
-// going by what the drives say. It must be called through patiently. (On
-// Windows also os.SameFile asks the drive.)
-func leads(p, q string) bool {
-	if touch(q) != nil {
-		return false
-	}
-	at, err := os.Stat(q)
-	if err != nil {
-		return false
-	}
+// upwards describes the folder at p and all that it is in, or nothing if it is
+// not there. It must be called through patiently. (On Windows os.SameFile asks
+// the drive the first time, so that is done here as well.)
+func upwards(p string) (out []os.FileInfo) {
 	for dir := p; ; dir = filepath.Dir(dir) {
-		if st, err := os.Stat(dir); err == nil && os.SameFile(st, at) {
-			return true
+		if st, err := os.Stat(dir); err == nil {
+			os.SameFile(st, st)
+			out = append(out, st)
+		} else if dir == p {
+			return nil
 		}
 		if filepath.Dir(dir) == dir {
-			return false
+			return out
 		}
 	}
 }
@@ -466,10 +494,7 @@ func MoveToWith(ctx context.Context, d *sql.DB, id, folder string, anyway bool, 
 		case c.Found*2 < c.Known && !anyway:
 			return ErrFewFound
 		}
-		name := f.Name
-		if name == nameOf(f.Path) {
-			name = nameOf(p)
-		}
+		name := f.nameAt(p)
 		return change(func() error {
 			if err := unchanged(d, among); err != nil {
 				return err

@@ -564,7 +564,7 @@ func (s *storing) placeAll() error {
 func (s *storing) placeMoved(t *tree, sp *spot) error {
 	e := sp.from
 	s.touched[e.item] = true
-	if o := sp.over; o != nil {
+	if o := sp.over; o != nil && slices.Contains(s.files[o.item], o) { // (it may have made room already: see retire)
 		was := printed{print: o.print, at: o.at}
 		elsewhere := sp.swap || s.twin(o) != nil || slices.ContainsFunc(s.others(o.item, o), func(e *entry) bool { return e.is(was) })
 		renamed, err := s.goesByAnotherName(o)
@@ -669,9 +669,13 @@ func (s *storing) placeBack(t *tree, sp *spot) error {
 }
 
 // renumbered reports whether a file that was moved was an episode, and is
-// another one by its new name.
+// another one of the same season by its new name. (If the show or the season is
+// another as well, a wrong name has been put right: then it is a better copy of
+// the episode whose name it has now.)
 func renumbered(e *entry) bool {
-	return e.was.Kind == naming.Episode && label(e.was) != label(e.name())
+	is := e.name()
+	return e.was.Kind == naming.Episode && is.Kind == naming.Episode && label(e.was) != label(is) &&
+		naming.Fold(e.was.Title) == naming.Fold(is.Title) && e.was.Season == is.Season
 }
 
 func (s *storing) older(a, b string) bool {
@@ -876,7 +880,8 @@ func (s *storing) placeNew(t *tree, sp *spot) error {
 // the same title and year in another library folder, and a new episode what
 // they have watched of the one with its number. It is a better copy on the
 // new drive, and next the old one is deleted to make room for others.
-// (Until then both are listed, each with its own folder.)
+// (Until then both are listed, each with its own folder.) Two shows of one name
+// that began in different years have nothing to do with each other.
 func (s *storing) fromNamesakes(e *entry) error {
 	for _, lib := range slices.Sorted(maps.Keys(s.folders)) {
 		if lib == s.folder.ID {
@@ -892,6 +897,15 @@ func (s *storing) fromNamesakes(e *entry) error {
 		}
 		if there == "" {
 			continue
+		}
+		if name := e.name(); name.Kind == naming.Episode && name.Year != 0 {
+			var began int
+			if err := s.tx.QueryRow(`SELECT COALESCE((SELECT year FROM items show WHERE show.id=items.show_id), 0) FROM items WHERE id=?`, there).Scan(&began); err != nil {
+				return err
+			}
+			if began != 0 && max(began, name.Year)-min(began, name.Year) > 1 { // (a year more or less is a matter of opinion)
+				continue
+			}
 		}
 		if err := s.pass(there, nil, e.item, func(user string, m Mark) error { return s.learn(e, user, m) }); err != nil {
 			return err

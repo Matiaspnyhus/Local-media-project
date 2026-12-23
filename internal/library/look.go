@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -204,6 +205,9 @@ func Scan(d *sql.DB, libraryID string) (ScanResult, error) {
 	return Look(context.Background(), d, libraryID)
 }
 
+// ErrTakenOut is what Look says of a library folder that is one no longer.
+var ErrTakenOut = fmt.Errorf("that library folder has been taken out: %w", sql.ErrNoRows)
+
 // Look looks through one library folder. A folder that cannot be reached is
 // not an error: the result says so, and everything stays as it was, apart
 // from the note that it cannot be reached now.
@@ -214,7 +218,7 @@ func Look(ctx context.Context, d *sql.DB, libraryID string) (ScanResult, error) 
 	}
 	l := &look{ctx: ctx, d: d, folders: folders, folder: folders[libraryID]}
 	if l.folder == nil {
-		return ScanResult{}, sql.ErrNoRows
+		return ScanResult{}, ErrTakenOut
 	}
 	list, err := entriesWhere(d, `f.library_id=?`, libraryID)
 	if err != nil {
