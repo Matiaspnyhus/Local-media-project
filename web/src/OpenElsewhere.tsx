@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { Message } from './Look'
 import { api, vlcFile, type ApiError, type Handoff } from './api'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -46,11 +47,15 @@ export function OpenElsewhere({
   position,
   onLeave,
   onSignedOut,
+  main,
+  beside,
 }: {
   id: string
   position: () => number // where the film is now, in seconds
   onLeave: () => void // the film is on its way to another player: stop it here
   onSignedOut: () => void
+  main?: boolean // this is the best way to watch the film, so the button says so
+  beside?: ReactNode // another button, placed next to it
 }) {
   const [said, setSaid] = useState('') // what happened, when it went well
   const [problem, setProblem] = useState('')
@@ -184,19 +189,21 @@ export function OpenElsewhere({
       <button
         type="button"
         data-testid="open-elsewhere"
+        className={main ? 'primary' : undefined}
         aria-expanded={onThisPC === false ? !!offer : undefined}
         onKeyDown={once}
         onClick={press}
       >
         Open in another player
       </button>
-      <div role="status" data-testid="elsewhere-said">
-        {said && <p>{said}</p>}
+      {beside}
+      <div className="elsewhere-said" role="status" data-testid="elsewhere-said">
+        {said && <Message>{said}</Message>}
       </div>
       {problem && (
-        <p className="error" role="alert" data-testid="elsewhere-problem">
+        <Message kind="error" role="alert" data-testid="elsewhere-problem">
           {problem}
-        </p>
+        </Message>
       )}
       {offer && (
         <div className="elsewhere-offer" data-testid="elsewhere-offer">
@@ -205,33 +212,41 @@ export function OpenElsewhere({
               ? 'VLC is a free video player that plays almost anything. With VLC on this PC, press the button again, or download the file below and open it with VLC. The link is for a video player on another device at home.'
               : 'A video player such as VLC, which is free, can play this film straight from the PC: the original file, at full quality.'}
           </p>
-          <p>
-            <a
-              className="button"
-              href={vlcFile(id, at, offer.expiresAt)}
-              download
-              data-testid="elsewhere-vlc"
-              onKeyDown={downloadKey}
-              onClick={download}
-            >
-              Download a file for VLC
-            </a>
-          </p>
-          <p className="dim">
-            Open the downloaded file with VLC{at > 0 ? ', and the film starts where you left off' : ''}.
-          </p>
-          <label htmlFor={linkId}>Or copy this link into any player that can open a network address</label>
-          <textarea
-            id={linkId}
-            className="link"
-            readOnly
-            rows={5}
-            value={offer.url}
-            data-testid="elsewhere-link"
-            onFocus={(e) => selectAll(e.currentTarget)}
-            onClick={(e) => selectAll(e.currentTarget)}
-          />
-          <p className="dim" data-testid="elsewhere-terms">
+          <div className="credit">
+            <h2>With VLC</h2>
+            <div>
+              <a
+                className="button primary"
+                href={vlcFile(id, at, offer.expiresAt)}
+                download
+                data-testid="elsewhere-vlc"
+                onKeyDown={downloadKey}
+                onClick={download}
+              >
+                Download a file for VLC
+              </a>
+              <p className="dim">
+                Open the downloaded file with VLC{at > 0 ? ', and the film starts where you left off' : ''}.
+              </p>
+            </div>
+          </div>
+          <div className="credit">
+            <h2>With another player</h2>
+            <div>
+              <label htmlFor={linkId}>Or copy this link into any player that can open a network address</label>
+              <textarea
+                id={linkId}
+                className="link"
+                readOnly
+                rows={4}
+                value={offer.url}
+                data-testid="elsewhere-link"
+                onFocus={(e) => selectAll(e.currentTarget)}
+                onClick={(e) => selectAll(e.currentTarget)}
+              />
+            </div>
+          </div>
+          <p className="dim small" data-testid="elsewhere-terms">
             The link and the downloaded file play this one film without signing in. Both stop working at{' '}
             {clockInWords(new Date(ends))}, or as soon as you sign out. Until then, anyone who has them can watch the
             film with them.
