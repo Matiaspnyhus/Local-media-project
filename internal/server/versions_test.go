@@ -487,6 +487,59 @@ func TestACopyThatIsGoneFromTheDiskIsNotHandedOut(t *testing.T) {
 	}
 }
 
+// A copy is picked by what the library knows about it. When its file turns out
+// to have been replaced by one that this device cannot be shown, another copy
+// that plays is given instead. The fault: the film was said not to play, with a
+// copy that plays lying beside it, until the library was next looked over.
+func TestACopyReplacedByOneThatDoesNotPlayIsPassedOver(t *testing.T) {
+	v := twoVersions(t)
+	pretendPictures(t, v.env)
+	v.do("POST", "/api/capabilities", remote, v.c, map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "vp9": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true, "vp9": false}, "pageFullscreen": true})
+	english, norwegian := sound("dts", "eng", "", true, false), sound("dts", "nor", "", false, false)
+	v.inspected(t, "1080p", "matroska", picture("h264", 8, 1920, 1080), english, norwegian)
+	v.inspected(t, "2160p", "matroska", picture("h264", 8, 3840, 2160), english)
+	if _, play := v.answers(t, v.c); which(play.DurationMs) != "2160p" || play.Plan.Method != "audio" {
+		t.Fatalf("with both copies as the library knows them Play opens the %s copy: %+v", which(play.DurationMs), play.Plan)
+	}
+
+	// From here on the 2160p copy is another film of the same length.
+	replaced := func(codec string) {
+		t.Helper()
+		path := filepath.Join(v.media, "Films", "Two Sizes (2019)", "Two Sizes (2019) - 2160p.mkv")
+		if err := os.WriteFile(path, []byte("a film in "+codec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		v.s.ffprobe = script(t, `echo '{"format":{"format_name":"matroska,webm","duration":"3601.0"},"streams":[
+{"index":0,"codec_type":"video","codec_name":"`+codec+`","width":3840,"height":2160,"pix_fmt":"yuv420p10le","color_transfer":"smpte2084","avg_frame_rate":"24/1"},
+{"index":1,"codec_type":"audio","codec_name":"dts","channels":6,"tags":{"language":"eng"},"disposition":{"default":1}}]}'`)
+	}
+	for _, c := range []struct{ what, codec string }{
+		{"an HDR film the device does not play, which is not converted yet", "hevc"},
+		{"an HDR film the device warned about", "vp9"},
+	} {
+		replaced(c.codec)
+		_, play := v.answers(t, v.c)
+		if which(play.DurationMs) != "1080p" || play.Plan.Playable != "yes" || play.Plan.Method != "audio" {
+			t.Errorf("the 2160p copy is now %s, and Play opens the %s copy: %+v", c.what, which(play.DurationMs), play.Plan)
+		}
+	}
+	// A pick is read against the copy that was opened: only that one has a
+	// second sound track.
+	v.choose(t, v.film, map[string]any{"audioLang": "no", "subLang": "", "subsOn": false, "audioIndex": 1, "subKey": ""})
+	var index int
+	if v.s.db.QueryRow(`SELECT audio_index FROM track_memory`).Scan(&index); index != 1 {
+		t.Errorf("the pick of the 1080p copy's second sound track was remembered as track %d", index)
+	}
+
+	// Where the other copy is no better, the answer is about this one.
+	v.s.db.Exec(`UPDATE streams SET codec='hevc', bit_depth=10, color_transfer='smpte2084' WHERE file_id=? AND kind='video'`, v.file["1080p"])
+	replaced("hevc")
+	if _, play := v.answers(t, v.c); which(play.DurationMs) != "2160p" || play.Plan.Playable != "no" {
+		t.Errorf("with two copies that do not play, Play answers about the %s copy: %+v", which(play.DurationMs), play.Plan)
+	}
+}
+
 // Of two copies whose picture has to be converted either way, a device is
 // given the one that comes out better: the 1080p copy, converted at its full
 // size, not the 4K copy, which is shown at 720p and is four times the work

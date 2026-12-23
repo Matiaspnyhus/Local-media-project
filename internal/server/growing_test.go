@@ -79,6 +79,37 @@ func (g *growing) upTo(percent int) {
 	}
 }
 
+// dated gives the programme's file a date.
+func (g *growing) dated(at time.Time) {
+	g.t.Helper()
+	if err := os.Chtimes(g.path, at, at); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// date is the date its file has.
+func (g *growing) date() time.Time {
+	g.t.Helper()
+	st, err := os.Stat(g.path)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return st.ModTime()
+}
+
+// played presses Play and says what is wrong if the chunks are not as long as
+// they should be, or the programme has not been read through this many times
+// in all by then.
+func (g *growing) played(when string, chunk float64, reads int) {
+	g.t.Helper()
+	if chunks := g.play(); !begins(chunks, chunk, 2) {
+		g.t.Errorf("played %s its chunks are %v seconds long, want %v", when, chunks, chunk)
+	}
+	if n := g.reads(); n != reads {
+		g.t.Errorf("played %s it has been read through %d times in all, want %d", when, n, reads)
+	}
+}
+
 // look has the library looked over, as it is every quarter of an hour.
 func (g *growing) look() {
 	g.t.Helper()
@@ -347,6 +378,98 @@ func TestAFailedSearchOfAGrowingFilmIsNotRepeatedOnEveryPlay(t *testing.T) {
 	if chunks := g.play(); !begins(chunks, exactChunk, 2) || g.reads() != 2 {
 		t.Errorf("with twice as much of it there, it has been read through %d times in all, and its chunks are %v seconds long", g.reads(), chunks)
 	}
+}
+
+// A film that was tried while it was being copied to the disk is searched as
+// soon as it is there. The search made during the copying fails, since the part
+// that is missing has no key frames. The fault: the plain list it left was used
+// for the whole film too, until the library was next looked over. The end of
+// such a list may never be made, and then the film was closed with an error
+// just before it was over.
+func TestAFilmTriedWhileItWasBeingCopiedIsSearchedWhenItIsThere(t *testing.T) {
+	g := newGrowing(t)
+	n := 0
+	for _, c := range []struct {
+		what    string
+		percent int
+	}{
+		{"with a part of it there", 60},
+		// Windows gives the file its whole size before anything is copied.
+		{"with a file that has its size already", 100},
+	} {
+		g.s.db.Exec(`DELETE FROM cuts`)
+		g.note("fail")
+		g.upTo(c.percent)
+		n++
+		g.played(c.what, plainChunk, n)
+		g.unnote("fail")
+		// The copy is given the date of the original when it is done.
+		g.upTo(100)
+		g.dated(time.Now().AddDate(-3, 0, -c.percent))
+		n++
+		g.played("when it is there, after it was tried "+c.what, exactChunk, n)
+		g.played("once more", exactChunk, n)
+	}
+
+	// Windows may leave the date of a file as it was for as long as it is
+	// being written. That it grew then says that it is not finished.
+	g.s.db.Exec(`DELETE FROM cuts`)
+	g.note("fail")
+	begun := time.Now().Add(-10 * time.Minute)
+	g.upTo(60)
+	g.dated(begun)
+	n++
+	g.played("ten minutes after its file was made", plainChunk, n)
+	g.upTo(70)
+	g.dated(begun)
+	g.played("with more of it there and no other date", plainChunk, n)
+	g.unnote("fail")
+	g.upTo(100)
+	g.dated(begun.Add(5 * time.Minute))
+	n++
+	g.played("five minutes after the last of it was written", exactChunk, n)
+}
+
+// What is known about where to cut a film is used for as long as it is about
+// the film that is there, and no longer.
+func TestWhenAFilmIsSearchedAnew(t *testing.T) {
+	g := newGrowing(t)
+	noted := g.date()
+	g.upTo(40)
+	g.played("the first time", exactChunk, 1)
+	// The file has the date the library noted, and is not finished all the
+	// same: its size is another. (Windows, see above.)
+	g.upTo(50)
+	g.dated(noted)
+	g.played("with more of it there, and the date the library noted", exactChunk, 1)
+	// A file that has become smaller has not grown.
+	g.upTo(35)
+	g.played("with less of it there than when it was searched", exactChunk, 2)
+
+	// A search that failed is forgotten when a later one has not.
+	g.note("fail")
+	g.upTo(75)
+	g.played("with a search that fails", plainChunk, 3)
+	g.unnote("fail")
+	g.upTo(80)
+	g.look()
+	g.played("when the library has seen that it is finished", exactChunk, 4)
+	g.upTo(90)
+	g.played("when it goes on after all", exactChunk, 4)
+
+	// Another film of exactly the same size. (play compares its length with
+	// what is there.)
+	g.look()
+	size := len(g.whole) * 90 / 100
+	another := recorded(t, filepath.Join(t.TempDir(), "another.ts"), "10")
+	if len(another) < size {
+		t.Fatalf("the other film has %d bytes, and should have %d at least", len(another), size)
+	}
+	if err := os.WriteFile(g.path, another[:size], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.dated(noted.Add(-time.Hour))
+	g.played("with another film of the same size in its place", 6, 5)
 }
 
 // Another film of the same name, a little larger, is not the first one

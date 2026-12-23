@@ -81,6 +81,8 @@ type helpers struct {
 	// the rest of what the server holds in memory about films being played
 	// (see playerClocks).
 	clocks playerClocks
+	// offers neither (see playOffers).
+	offers playOffers
 
 	// convert is what the converter on this PC can do (see convert.go).
 	convert *conversion
@@ -313,7 +315,11 @@ func (s *Server) runSubtitleJob(ctx context.Context, job *subtitleJob, path stri
 	from := path
 	var text []byte
 	if beside {
-		if text = twoByteText(path); text != nil {
+		text, _ = orLeave(ctx, func() ([]byte, error) { return twoByteText(path), nil })
+		if ctx.Err() != nil {
+			return
+		}
+		if text != nil {
 			from = "pipe:0"
 		}
 	}
@@ -504,10 +510,13 @@ type cutFailure struct {
 //     made longer by what has been added since (see longer). Only when there
 //     is twice as much of the film as there was then is it searched anew.
 //     All these searches together then read at most twice what one of the
-//     finished film does, however often it is played.
+//     finished film does, however often it is played;
+//   - what a search that failed left is used in this way only while the file
+//     goes on being written (see beingWritten).
 type cutFilm struct {
-	Head string `json:"head,omitempty"` // what its file begins with (see headOf)
-	Size int64  `json:"size,omitempty"`
+	Head  string `json:"head,omitempty"` // what its file begins with (see headOf)
+	Size  int64  `json:"size,omitempty"`
+	mtime int64  // the date of its file
 }
 
 // grewFrom says that this is the film it was, with more of it there, and not
@@ -516,20 +525,65 @@ func (f cutFilm) grewFrom(was cutFilm) bool {
 	return f.Head != "" && f.Head == was.Head && f.Size >= was.Size && f.Size < 2*was.Size
 }
 
+// beingWritten says that the film's file, which has changed since it was as
+// it was then, is still being written. A film that is being copied to the disk
+// cannot be searched, because the part that is missing has no key frames. Once
+// it is there, it can. The fault: the plain list that was left by a search
+// during the copying was used for the whole film as well, until the library
+// was next looked over. Such a list can end in chunks that are never made, and
+// then the film was closed with an error just before its end.
+//
+// Writing to a file moves its date on, and a program that copies one gives it
+// the original's date when it is done. So a date from before the last minute
+// says that the file is finished. Windows, though, may leave the date where it
+// was for as long as a program has the file open to write to it: a file that
+// has grown and kept its date is not finished either.
+func (f cutFilm) beingWritten(was cutFilm) bool {
+	return f.mtime == was.mtime || time.Since(time.Unix(f.mtime, 0)) < time.Minute
+}
+
 // headOf stands for what a file begins with. That stays the same while the
 // rest is being written, and is another in every film. It is "" for a file
 // that is too short to tell, or cannot be read.
+func headOf(closing context.Context, path string) string {
+	head, _ := orLeave(closing, func() (string, error) { return readHead(path), nil })
+	return head
+}
+
+// orLeave does something that waits for the disk a film is on. A read that
+// the program makes itself cannot be called off: on a disk that does not
+// answer it does not end. ffprobe can be stopped, but there are disks on which
+// even that has to wait for the read it is at. So when the program closes
+// (when closing ends), do is given a moment to end, and is then left to
+// itself. Otherwise the program could not be closed, nor be updated, until the
+// disk answered.
 //
-// A read on a disk that does not answer cannot be called off. When ctx ends
-// it is left to itself, so that the program can be closed all the same.
-func headOf(ctx context.Context, path string) string {
-	head := make(chan string, 1)
-	go func() { head <- readHead(path) }()
+// What is left may still go on for a while. It must not touch anything of the
+// server's.
+func orLeave[T any](closing context.Context, do func() (T, error)) (T, error) {
+	var none T
+	if closing.Err() != nil {
+		return none, closing.Err() // nothing new is begun
+	}
+	type answer struct {
+		what T
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		what, err := do()
+		done <- answer{what, err}
+	}()
 	select {
-	case h := <-head:
-		return h
-	case <-ctx.Done():
-		return ""
+	case a := <-done:
+		return a.what, a.err
+	case <-closing.Done():
+	}
+	select {
+	case a := <-done:
+		return a.what, a.err
+	case <-time.After(2 * time.Second):
+		return none, closing.Err()
 	}
 }
 
@@ -645,7 +699,7 @@ func (s *Server) grid(ctx context.Context, fileID, path string, size, mtime, dur
 			h.cutMu.Unlock()
 			return hls.Uniform(durationMs)
 		}
-		run = &cutSearch{asked: time.Now(), film: cutFilm{Size: size}, done: make(chan struct{})}
+		run = &cutSearch{asked: time.Now(), film: cutFilm{Size: size, mtime: mtime}, done: make(chan struct{})}
 		h.cutRuns[key] = run
 		s.background.Add(1)
 		go s.findCuts(run, key, fileID, stamp, path, mtime, durationMs)
@@ -675,7 +729,9 @@ func (s *Server) grid(ctx context.Context, fileID, path string, size, mtime, dur
 func (s *Server) plainCuts(ctx context.Context, path string, durationMs int64) hls.Grid {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return plainGrid(hls.PlainCuts(ctx, s.ffprobe, path, durationMs), durationMs)
+	ffprobe := s.ffprobe
+	g, _ := orLeave(s.ctx, func() (hls.Grid, error) { return hls.PlainCuts(ctx, ffprobe, path, durationMs), nil })
+	return plainGrid(g, durationMs)
 }
 
 // findCuts finds the cuts for one state of a file: by the list there is of
@@ -743,14 +799,14 @@ func (h *helpers) aloneAt(ctx context.Context, fileID string, run *cutSearch) bo
 
 // cutsSoFar is the list of cuts for a film whose file is still being
 // written, if there is a list from when there was less of it. After a search
-// that failed that is the plain one, for as long as the failure is
-// remembered.
+// that failed that is the plain one, for as long as the failure is remembered
+// and the file goes on being written.
 func (s *Server) cutsSoFar(fileID string, film cutFilm, durationMs int64) (hls.Grid, bool) {
 	h := s.helpers
 	h.cutMu.Lock()
 	f, failed := h.cutFails[fileID]
 	h.cutMu.Unlock()
-	if failed && film.grewFrom(f.film) && time.Since(f.at) < cutRetryAfter {
+	if failed && film.grewFrom(f.film) && film.beingWritten(f.film) && time.Since(f.at) < cutRetryAfter {
 		return longer(f.plain, durationMs), true
 	}
 	var text string
@@ -772,7 +828,8 @@ func (s *Server) searchCuts(fileID, library, stamp, path string, film cutFilm, d
 	select {
 	case places <- struct{}{}:
 		ctx, cancel := context.WithTimeout(s.ctx, cutSearchLimit)
-		g, err = hls.FindCuts(ctx, s.ffprobe, path, durationMs)
+		ffprobe := s.ffprobe
+		g, err = orLeave(s.ctx, func() (hls.Grid, error) { return hls.FindCuts(ctx, ffprobe, path, durationMs) })
 		cancel()
 		<-places
 		if err == nil && !usableGrid(g) {
