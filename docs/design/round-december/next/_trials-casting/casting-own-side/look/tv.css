@@ -1,0 +1,60 @@
+/* What sending a film to a TV would add to styles.css (a drawing, not the program). */
+
+/* --- a TV: the list of them, the remote control, the strip ---------------- */
+
+.tvs { flex: 1 1 100%; min-width: 0; padding: 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.tvs h2 { font-size: 1.25rem; }
+.tvs ul { list-style: none; margin: .9rem 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: .6rem; }
+.tvs li button { width: 100%; min-height: 3.6rem; justify-content: flex-start; text-align: left; gap: .9rem; }
+.tvs li small { display: block; font-size: .85rem; font-weight: 400; color: var(--dim); }
+.tvs-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; margin: 0; padding-top: .9rem; border-top: 1px solid var(--line); font-size: .9rem; }
+.tvs-foot span { flex: 1 1 15rem; }
+.set { flex: none; width: 1.9rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+
+/* The remote: the film stands on a shelf, and everything a thumb needs is
+   below it. On a wide window the buttons stand beside the cover. */
+.remote { max-width: 60rem; }
+.remote-film { display: flex; flex-direction: column; align-items: center; }
+.remote-film .cover { width: var(--poster); padding-top: calc(var(--poster) * 1.5); box-shadow: .3rem 0 .8rem -.1rem var(--cover-shadow); }
+.remote-film::after { content: ''; align-self: stretch; height: var(--board-height); background: var(--plank); }
+.remote { --poster: 15rem; }
+.on-tv { display: flex; align-items: center; gap: .6rem; margin: 0 0 .35rem; font-weight: 600; color: var(--accent); }
+.remote h1 { --size: 1.7rem; font-size: min(var(--size), calc((100vw - 2 * var(--side)) / var(--longest, 1) / 1.03)); }
+.line { display: block; width: 100%; height: 2.75rem; margin: 1rem 0 0; accent-color: var(--accent); }
+.times { display: flex; justify-content: space-between; color: var(--dim); font-size: .95rem; font-variant-numeric: tabular-nums; }
+.keys { display: flex; align-items: center; justify-content: center; gap: 1.5rem; margin: 1rem 0 1.5rem; }
+.keys button { width: 3.6rem; height: 3.6rem; padding: 0; border-radius: 50%; }
+.keys .primary { width: 4.6rem; height: 4.6rem; }
+.keys svg { width: 1.7rem; height: 1.7rem; fill: currentColor; }
+.keys text { font: 700 8px system-ui, sans-serif; }
+.loud { display: flex; align-items: center; gap: .9rem; margin: 1rem 0; }
+.loud .line { margin: 0; }
+.loud svg { flex: none; width: 1.5rem; height: 1.5rem; fill: var(--dim); }
+.remote .buttons { gap: .75rem; margin-top: 1.25rem; }
+.remote .buttons button { flex: 1 1 10rem; }
+
+/* The strip: on every other page while something of yours is on a TV. */
+.strip { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; padding: 0 max(var(--side), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--side), env(safe-area-inset-left)); background: var(--card); border-top: var(--board-height) solid var(--board); box-shadow: 0 -.4rem 1.2rem -.4rem var(--cover-shadow); }
+.strip-in { max-width: 75rem; margin: 0 auto; display: flex; align-items: center; gap: .9rem; }
+.strip-open { flex: 1; min-width: 0; justify-content: flex-start; gap: .9rem; padding: .5rem 0; border: 0; background: none; text-align: left; font-weight: 400; }
+.strip .cover { flex: none; width: 2.2rem; padding-top: 3.3rem; border-radius: 2px; }
+.strip b, .strip small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip b { font-family: var(--serif); font-size: 1.1rem; }
+.strip small { color: var(--dim); font-size: .85rem; }
+.strip-words { min-width: 0; }
+.strip-key { flex: none; width: 2.9rem; height: 2.9rem; padding: 0; border-radius: 50%; }
+.strip-key svg { width: 1.3rem; height: 1.3rem; fill: currentColor; }
+.has-strip main { padding-bottom: 7rem; }
+
+@media (min-width: 720px) {
+  .remote-in { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 0 3rem; align-items: end; }
+  .remote-film { align-self: start; }
+  .keys { justify-content: flex-start; }
+}
+@media (max-width: 719px) {
+  .remote { --poster: min(11rem, 26vh); }
+  .remote-film { margin: 0 calc(var(--side) * -1) 1rem; }
+  .remote h1 { --size: 1.4rem; }
+  .tvs { margin-bottom: .9rem; padding: min(1rem, 4vw); }
+  .strip b { font-size: 1rem; }
+}

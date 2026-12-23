@@ -1,0 +1,204 @@
+{
+ "build:picture": {
+  "head": "8981f2436b36c09f6d7f7adb9be27db8ecaf4638",
+  "summary": "Slice 3 is built in internal/hls: 13 local commits on prog/picture (03309ec..8981f24). Nothing is pushed and hls.go is untouched. Viewers get HDR conversion only once the server is switched over (see for_others).\n\nWHAT IT DOES NOW\n- HDR: HDR10, HDR10+ (treated as HDR10), HLG and Dolby Vision 7, 8.1 and 8.4 become normal colour, through tonemapx or through zscale and tonemap. Dolby Vision 5 needs tonemapx. An ffmpeg that can do neither gets a clear refusal, never a grey picture. HDR is found whether the file, the frames or only the HDR10 notes say so.\n- TV pictures: half-pictures become whole frames before any other change. Whole frames pass untouched to the last bit.\n- Sizes: 1080x1920 stays 1080x1920, and 1920x1088 and 1920x1090 are left alone. The rule is exported.\n- Colours: always limited-range BT.709, stated in the header. 13 kinds of ordinary film come out within 3.3 steps of 255. HDR10 is within 0.9 for greys and 2.5 for colours.\n- Facts: FactsVersion = 1. The late-starting Matroska end and the missing picture start are repaired.\n- One place decides: Foresee and Prepare.\n\nFOUND ON THE WAY AND FIXED\n- A recording whose picture size changes in the middle (with 8.1.3 also its colours) came out one frame off after the change, so a chunk played through to and the same chunk jumped to differed.\n- With 8.1.3, a file that marks its black bars as not to be seen was stretched back over the bars.\n\nCOST (whole conversion, processor time, before to now)\n- Full HD: +3 % with 8.1.3, no more with 6.1.1.\n- 1080i: +6 to 8 %.\n- DVD-size film with its colours changed: +31 to 36 %.\n- 4K HDR10 to 1080p: +18 % with tonemapx, +45 to 48 % with zscale.\n- 4K HLG: +10 % with tonemapx, +39 % with zscale.\n- Per 1080p frame: whole frames 3.3 to 3.8 ms, colour change 8 to 9 ms, tonemapx 12 ms, zscale 31 ms.\n- The two steps added for recordings that change: nothing measurable.\n\npackaging/speed-probe.sh now measures what is really run, and a test compares the two.",
+  "tests": "- go test ./... once with each converter, on ff7fdd1: 377 passed, 0 failed, 5 skipped each time. The five need the internet, Windows or a switch; none is mine.\n- The last commit, 8981f24, only lets seven of my tests run side by side. internal/hls in full on it:\n  - 8.1.3: 90 passed, none failed.\n  - 6.1.1: one failure, TestAStormOfJumpsOnAConvertedFilm (an older test, not changed here), which handed over 0 chunks at a load of about 25 on 4 processors. Run alone, in turns with the old code and on both converters, it passed 8 of 8 times with the new code (2 to 16 chunks) and 8 of 8 with the old (2 to 13). It depends on luck when the machine is this busy.\n- gofmt is clean, and go vet ./... is clean for linux, windows and darwin.\n- The lattice test now includes tv50i, hdr10, hlg, dolby5 (8.1.3 only) and a recording that changes size, colours and half-pictures in the middle. It passes on both converters. I also ran it by hand on seven more changing recordings.\n- I checked that the new tests fail when the fix for changing recordings, the bars fix or the notes rule is taken out.\n- packaging/speed-probe.sh runs through with both converters on 2-second films.\n- Tried in scratch copies, with both converters:\n  - Merged with prog/converter (3e722e6): the converting tests pass.\n  - Merged with prog/play (cd3653c), with the server and planner switched over: their tests pass once the rows listed in for_others are changed. An HDR film and a TV recording also played through the whole server.",
+  "not_done": [
+   "The server is not switched over (not mine to edit). Until it is, HDR films are refused, TV pictures keep their comb lines, and ordinary films already get true colours.",
+   "Time of the package's tests: the half-minute limit is not shown to be kept. At a load of 20 to 25 on 4 processors, 8.1.3 went from 255 to 302 s and 6.1.1 from 456 to 591 s (processor time 154 to 196 s and 242 to 315 s). The 8.1.3 pair was timed before I let seven tests run side by side; the old 6.1.1 run was slowed by other tests of mine. A final 8.1.3 run took 408 s at a similar load, so the clock says little here. I expect about half a minute more on a quiet machine, but have not measured it.",
+   "No real Dolby Vision, HDR10+ or iPhone recording was tested. The test films carry notes made by hand.",
+   "Converted colours were looked at on screen only in Chromium 158, not in Safari, on an iPhone or on a TV. Windows, macOS and ARM were only vetted, not run.",
+   "Dolby Vision 5: greys are right within 0.6 steps, but strong colours drift by up to 23 of 255 (a red of 174 65 70 is shown as 197 65 68). That comes from the filter.",
+   "HLG with the shipped converter comes out up to 13 steps lighter in dark greys and up to 16 off in colours. With zscale it is within 1.5.",
+   "Not detected: films marked as whole frames that really have comb lines.",
+   "A recording whose pixel shape changes in the middle (4:3 to 16:9) keeps the shape of its beginning, so the other part is stretched.",
+   "The speed job at GitHub was not started, so the speed table in M4.md is out of date. My figures come from a busy 4-processor machine."
+  ],
+  "for_others": [
+   "LEAD, merging: do not use a plain `git merge prog/picture`. The working branch already holds my commits up to ff7fdd1 in its history as 'kept safe, not applied', so a merge conflicts and leaves out plan.go, size.go and others. Its internal/hls is still as it was at 03309ec, so `git checkout prog/picture -- internal/hls packaging/speed-probe.sh` brings everything. If prog/converter goes in first, use `git diff 03309ec prog/picture | git apply --3way` instead.",
+   "LEAD, together with prog/converter (tried at 3e722e6): three small conflicts. In convert.go keep my lines, but end with `a = append(a, \"-i\", spec.Path)`, without the two -readrate options. In convert_test.go (two places) keep my lines without ` -readrate 8 -readrate_initial_burst 60`. Then drop the last two arguments from every `args(spec, ..., 8, 60)` in whole_test.go (2), dolby_test.go, patches_test.go and convert_test.go.",
+   "SERVER, the deciding function: `hls.Prepare(facts PictureFacts, abilities Abilities, hls.Setting{Lines, Preset, MaxRateK, HalveFast}) (Grid, Convert, error)`. In convertSpec: `preset, err := hls.ParsePreset(rung.Preset)`, then `g, c, err := hls.Prepare(facts, can, hls.Setting{Lines: rung.Height, Preset: preset, MaxRateK: rung.MaxRate / 1000, HalveFast: rung.HalveFast})`, and g and &c go into the Spec. This replaces convertSpec's own halving, the call to facts.Lattice(), sizeFor and the switch over presets. Errors: ErrCannotConvert, ErrHDR, ErrDolbyVision, ErrNoTiming, or what is wrong with the setting.",
+   "SERVER, switching HDR on: in withConverter add `l.ToneMap, l.DoViTone = can.ToneMaps(), can.ToneMapsDolbyVision()`. In the play route, after the look at the film and before the second decision, set `ft.media.Video[0].Transfer, ft.media.Video[0].DoVi = transferOf(facts.Transfer), facts.DoVi`, because HDR is sometimes stated only where the library does not look. Pass the abilities to convertSpec.",
+   "SERVER, keeping the facts: store PictureFacts (plain JSON) together with hls.FactsVersion (now 1) and the file's size and date, and look the film up again when any of them differs. Nothing keeps them in the database yet.",
+   "SERVER, its tests: convertSpec gets the abilities (2 calls), and the row 'a 4K HDR film on a device that does not' in TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer now has to wait, as its own comment foresees.",
+   "PLANNER, asking beforehand: `hls.Foresee(facts, abilities, setting) (Outcome, error)`. Outcome is W, H, Smaller, HDR, DolbyVision, Halved (every second picture left out) and Combed (comb lines stay; only without bwdif, so never with the shipped converter). The error is only ErrCannotConvert, ErrHDR or ErrDolbyVision. It also works before the look, with a PictureFacts holding just Width, Height, SarNum, SarDen, Rotation, RateNum, RateDen, Transfer and DoVi. Ask again once the facts are there. It also knows that Dolby Vision 7 or 8 without a stated transfer is HDR, which isHDR does not.",
+   "PLANNER, sizes: let fits return hls.Fits(w, h, 1, 1, lines) and fit return hls.Fit(w, h, 1, 1, lines), but handle an unknown width before that, since Fit then gives 0 by 0. Rows that change: 3840x2160 at 480 gives 854x480; 1920x800 at 720 gives 1280x534; 3840x1600 HDR gives 534 lines; 1920x1090 and 1922x1088 stay as they are at 1080. 'Two lines more' must become eight (1096), and the loop in TestASmallerPictureIsSaidToBeSmaller should start at 40 lines.",
+   "SERVER AND PLANNER, ready patch: the four server items (except keeping the facts) and the sizes, with the test rows, are in /tmp/claude-0/s/468649698126/scratchpad/picture-work/server-and-planner.patch. It was made on cd3653c. On prog/play as it is now (4344ac7) one place in convert.go and one in routes_play.go must be put in by hand.",
+   "PAGE: the planner already has sentences for lost HDR, Dolby Vision, size and motion and for both refusals. Only one is new, for Outcome.Combed, for example: 'Moving edges may show fine lines.'",
+   "LIBRARY (internal/probe): it reads only what the stream says. With ffprobe 6.1.1, HDR stated only on the file is not seen there; ProbePicture asks a second time with -nofind_stream_info for that. This affects only what the lists say beforehand.",
+   "CONVERTER HELPER: TestAStormOfJumpsOnAConvertedFilm can come to 0 chunks on a very busy machine, with the old code nearly as easily. Giving some of its requests more patience would make it certain.",
+   "DOCUMENTS, M4.md section 3, the command: `-map 0:v:0 -vf ...` is now `-filter_complex \"[0:v:0]...[v]\" -map \"[v]\"`, with `-reinit_filter:v 0` before -i (left out for turned clips and RGB). Every film that is not RGB starts with `setparams=color_primaries=P:color_trc=T:colorspace=M:range=tv|pc,scale=W0:H0:flags=bicubic:interl=-1` (W0 and H0 are the film's own size; no such scale for turned clips), then bwdif, fps and trim.",
+   "DOCUMENTS, M4.md section 3, ordinary films: `scale=W:H:flags=bicubic` (full range adds `:in_range=pc:out_range=tv`), then only if matrix or primaries are not BT.709 `format=yuv420p,colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p`, then `sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv`.",
+   "DOCUMENTS, M4.md section 3, HDR: `scale=W:H:flags=bicubic,format=yuv420p10le`, then `tonemapx=tonemap=mobius:desat=0:peak=1000:t=bt709:m=bt709:p=bt709:r=tv:apply_dovi=0:format=yuv420p` (HLG: `tonemap=reinhard:param=0.7:desat=0:peak=40`; Dolby Vision 5: `apply_dovi=1`) or `zscale=t=linear:npl=203,format=gbrpf32le,tonemap=tonemap=mobius:desat=0:peak=49.26,zscale=p=bt709:t=bt709:m=bt709:r=tv`, then `sidedata=mode=delete,setsar=1,format=yuv420p` and the same last setparams. The design's bt2390 with peak=100 is wrong: a lamp of 4,000 nits came out darker (224) than one of 1,000.",
+   "DOCUMENTS, M4.md section 8: somebody has to start the speed job at GitHub (a commit message with the speed-probe tag) and replace the table. The script's films and lines have changed. The open question in M4-hardware.md about the HDR film's tags is settled: they are now put on the frames before encoding.",
+   "GRAPHICS CARDS (M4-hardware.md 1.2 and 1.3): its copy of my steps is out of date. FILM now stands at the very front, for ordinary films too, followed by `scale=W0:H0:flags=bicubic:interl=-1`. That scale and `-reinit_filter:v 0` are for the processor's path only, since card frames cannot pass it. Recordings that change size in the middle should therefore be decoded on the processor. PictureFacts already holds Codec, Pixels, Range, Matrix, Primaries, FieldOrder and Format.",
+   "DOCUMENTS, decisions to record: unlabelled films count as BT.709 from 720 stored lines and BT.601 below, as in browsers, so 1280x534 counts as small. The steep gamma label of European DVDs is ignored. Half-pictures are made whole wherever frames are marked so, which includes films on European DVDs marked that way. HEVC half-pictures and turned clips are left alone. HDR10 notes alone make a 10- or 12-bit film HDR. A picture up to an eightieth larger than its setting is left alone (1920x1090 needs H.264 level 4.2). An ffmpeg without colorspace, setparams or sidedata counts as unable to convert.",
+   "DOCUMENTS, status in CLAUDE.md and PLAN.md: HDR as normal colour, whole TV frames, upright sizes and true colours are built and tested in internal/hls, and reach the viewer once the server is switched over."
+  ]
+ },
+ "check1:colour": {
+  "findings": [
+   {
+    "severity": "should",
+    "where": "internal/hls/colour.go:360 (sizeAndColour) and :292 (says), only with the converter that ships (8.1.3)",
+    "problem": "Black-and-white films stored without any colour (HEVC 4:0:0, AV1 monochrome, FFV1 grey) come out washed out: black is dark grey and white is light grey. The scaler of 8.1.3 takes such a picture for full range whatever it is told, and squeezes it a second time. The code before this branch did the same, so it is not new. But true colours are what this slice is for, and no test has such a film. These files are uncommon. Black-and-white films stored the usual way (4:2:0) and H.264 monochrome are fine.",
+    "evidence": "A row of greys 0 16 60 110 128 180 235 255 (HEVC 8/10/12 bit, AV1 8/10 bit, FFV1) converted by the real code on 8.1.3 shows 16 30 68 110 126 171 218 235. On 6.1.1 it shows 0 16 60 110 128 180 235 255. In Chromium a 1280x720 AV1 monochrome film shows 0 to 255 itself, and its conversion shows 13 to 232. Telling the scaler in_range=tv changes nothing. Picture: /tmp/claude-0/s/468649698126/scratchpad/picture-eyes/png/gray_scene.png",
+    "fix": "For pixel formats beginning with 'gray' that are not full range: say range=pc in the first setparams, scale with in_range=pc:out_range=pc, then setparams=range=tv, and leave out the colour step. Tried in my own copy: greys are then within 1.5 on both converters (HDR in grey not tried). The film tests and every-chunk tests pass on both. Only the two tests that spell out the command (TestTheStepsForEachKindOfFilm, TestTheSpeedScriptMeasuresWhatIsRun) need new text. Ready to read: /tmp/claude-0/s/468649698126/scratchpad/picture-eyes/trial-repair.patch. Add a grey HEVC or AV1 row to the patch tests."
+   },
+   {
+    "severity": "should",
+    "where": "internal/hls/convert.go:209 (the fps step)",
+    "problem": "A film from an American DVD kept in Matroska (24 pictures a second with the DVD's 'repeat a field' marks) loses about one picture in eleven, and a neighbour stays twice as long, about twice a second. Movement is uneven. Its frames come at 1.5, 2.5, 6.5, 7.5 ticks and so on, rounded to whole milliseconds, so two of them often land on the same tick. This is as old as the converter: the old code gives the same result. The same film as .mpg is fine.",
+    "evidence": "A 96-picture film with the DVD marks, copied to .mkv by ffmpeg: 87 of 96 pictures shown on both converters with old and new code. Missing are 5, 9, 29, 33, 53, 57, 77, 81 and 95. How long each stays: 1 1 2 1 2 2 1 2 2 1 2 1 1 1 1 2. As .mpg all 96 are shown. No test has such a film.",
+    "fix": "Put setpts=PTS+DEN/NUM/4/TB in front of fps, so that frames are a quarter of a tick late when they are put on their ticks. The ticks stay where they are. Tried on both converters: all 96 pictures shown. On 8.1.3, 12 other films gave the very same frames at the same times, in 16 runs from the top and from the middle. On 6.1.1 the 7 of them compared before my time ran out were the same. The every-chunk tests pass on both. It is in the trial patch named above."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go:144 (mayInterlace), plan.go:128 (deinterlace)",
+    "problem": "Films of only a few pixels no longer convert, because bwdif is now in the chain for them and refuses them. The old code converted them all. Nobody is likely to own such a film, so I do not call it a must.",
+    "evidence": "8.1.3 fails (exit 234) for 1x1, 2x2, 4x2, 4x4, 6x6 and 8x6 in 4:2:0; 6.1.1 fails for 1x1, 2x2 and 4x2. The message is '[Parsed_bwdif_2] Video of less than 3 columns or lines is not supported'. 6x8, 8x8 and 16x16 work.",
+    "fix": "Leave bwdif out when the known width or height is under 16. In the trial patch all of these convert on both converters."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go:144 (mayInterlace), only with ffmpeg 6.1.1",
+    "problem": "A 10-bit grey film that is not HEVC or AV1 (tried: FFV1 gray10le) now fails on 6.1.1. The old code converted it. bwdif does not take that format, a scaler put in by ffmpeg turns it into RGB, and the colour step then stops. The shipped converter does convert it.",
+    "evidence": "Exit 234: '[Parsed_colorspace_6] Unsupported input colorspace 2 (unknown)'.",
+    "fix": "Leave bwdif out for formats beginning with 'gray1'. It is in the trial patch, and the film then converts on both converters."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/colour.go:368 (case k.RGB), only with ffmpeg 6.1.1",
+    "problem": "Films stored with a palette (old Microsoft RLE AVI, QuickTime SMC, palette PNG) keep wrong colours on 6.1.1, because its scaler ignores out_color_matrix for them. The old code did the same, and the shipped converter is right.",
+    "evidence": "On 6.1.1: 200,30,30 comes out as 215,46,28, and 30,160,40 as 19,140,37. Flat areas are 25 of 255 off on average, against 1.5 on 8.1.3.",
+    "fix": "Put format=bgr0 in front of the scale step for pal8. Tried on the command line: 1.5 off on average on 6.1.1, and still 1.5 on 8.1.3."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/dolby_test.go:300-302 and the author's report (Dolby Vision 5)",
+    "problem": "The stated limit for Dolby Vision 5, 'strong colours drift by up to 23 of 255', holds only for the colours that test uses. Pure colours go much further: blue turns azure, yellow turns greenish. Greys, skin, a dim room, a lamp and a sky are right.",
+    "evidence": "I made a Dolby Vision 5 film of my own scene, with colour arithmetic from the published matrices and the author's note writer, and compared it with the same scene in HDR10, both by tonemapx. The natural half of the picture differs by 1.0 on average, 99 % within 5.4. All 16 greys are within 1 and neutral. Pure blue comes out 0,82,222 for 1,4,219; cyan 88,216,214 for 0,214,213; magenta 242,69,218 for 219,6,218; yellow 189,221,45 for 213,215,0. Picture: /tmp/claude-0/s/468649698126/scratchpad/picture-eyes/png/dv5_over_hdr10.png",
+    "fix": "I know of no repair: tonemapx is the only filter here that does this on the processor. Write the true limit into M4.md, and prefer another copy of the film where there is one."
+   },
+   {
+    "severity": "minor",
+    "where": "Makefile:15 and .github/workflows/checks.yml:116, 189, 349, 377 (plain 'go test ./...')",
+    "problem": "The tests of internal/hls have come close to Go's own limit of ten minutes per package, and on a busy machine they pass it. 'make verify' would then be cut off although nothing is wrong. This branch adds about a quarter to their processor time (the author's own figures).",
+    "evidence": "With the limit raised to 90 minutes, internal/hls took 957 s with 8.1.3 (load 57 to 99 on 4 processors) and 959 s with 6.1.1 (load 32 to 57). The author measured 591 s with 6.1.1 at a load of about 25. I did not measure a quiet machine or GitHub.",
+    "fix": "Give the test runs a limit of their own, for example 'go test -timeout 30m ./...', in the Makefile and in the workflow."
+   }
+  ],
+  "held": "No fault of the 'must' kind was found. I used films of my own making, the real code and both converters, and looked at the pictures as well as measuring them.\n\n**HDR**\n- 15 films in PQ and HLG, tagged on the file only, on the frames only, on both, not at all, or wrongly. All were recognised except two documented cases: no tags and no notes at all, and frames that say BT.709 against a file that says PQ.\n- Dark is dark, 203 nits is 213, 1,000 nits is 246 and 4,000 nits is 254. Greys are neutral and skin is skin.\n- PQ agrees between the two converters to about 1 step on average.\n- HLG by tonemapx is visibly flatter: 1 nit is 38 against 28, 203 nits is 200 against 213. This was disclosed, and nobody would call the picture wrong. For a full HD phone clip I measured +15 % processor time with tonemapx and +82 % with zscale.\n- An HDR10+ film with notes I wrote by hand gives exactly the same picture as without them.\n- Also right: HDR in ProRes, H.264, 4:2:2, 4:4:4, full range and RGB, and HLG phone clips turned by 90, 180 and 270 degrees.\n- Dolby Vision 5 is refused clearly on 6.1.1.\n\n**Television**\n- Both field orders in MPEG-2, H.264, MPEG-4 and DV: comb lines are gone, still parts are kept, one frame out per frame in.\n- Hard telecine, and soft telecine in .mpg, show all 96 film pictures.\n- Half-pictures that are not marked as such stay combed, as disclosed.\n\n**Sizes**\n- 31 shapes, from 16x16 to 8K, upright, wide pixels, 1088 and 1090 lines: round things stay round, pixels are square, nothing is enlarged.\n\n**Colours**\n- In Chromium, the film and its conversion are the same for tagged and ordinary HD, and within 8 for nearly all others. The PAL label with the steep curve differs by up to 28, on purpose.\n- 88 films in old and odd formats keep their number of frames. The only new failure is the grey one listed.\n- 384 films with every colour label H.264 has a number for all convert without a word, and every header is true.\n\n**Lattice and clocks**\n- Every chunk played through and jumped to was compared for 16 of my own films, including recordings that change size, shape, bit depth and half-pictures. All agree.\n- The late Matroska end is right.\n- Five ordinary films, full HD, 4K and 720p, reach the encoder bit for bit as before.\n- Jumps take the same time as before to within about 0.2 s on this busy machine.\n\n**Cost (processor time, my measurement)**\n- Full HD 0 %, DVD size +28 to 31 %, 1080i +7 to 19 %.\n- 4K HDR10 with tonemapx +11 %, with zscale +45 %. This fits the author's figures except 1080i on 8.1.3, where I got more (+19 against 6 to 8).\n\n**Tests**\n- I broke 28 rules one at a time, and each was noticed by at least one test.\n- gofmt is clean. go vet is clean for Linux, Windows and macOS.\n- go test ./... with 8.1.3: 501 passed. TestEveryConvertedChunkBeginsWhereTheListSays failed because two of its films ran into the 30 s limit at a load of 57 to 99. Alone those two passed 3 of 3 times.\n- go test ./... with 6.1.1: 502 passed. TestAStormOfJumpsOnAConvertedFilm failed with no chunk handed over at a load near 48. Alone it passed 3 of 3 times with 1 to 3 chunks. The author had reported the same.\n- speed-probe.sh runs through on both converters. On 6.1.1 its nine tonemapx rows say that the filter is missing.\n\n**For the lead**\n- The server patch still applies cleanly to cd3653c.\n- The branch and its worktree are untouched.\n- Three detached worktrees of mine remain under /tmp/claude-0/s/468649698126/scratchpad/picture-eyes (src, base, mut). The trial repair is there and applied nowhere else.",
+  "not_checked": [
+   "Real files: no Dolby Vision, HDR10+, iPhone or camera recording was at hand. The notes in my films and the author's were written by hand.",
+   "Dolby Vision 7, 8.1 and 8.4 were only read through and covered by the author's tests. I made no film of my own for them.",
+   "VC-1, and H.264 or HEVC that stores half-pictures one by one: nothing here can make the first two. One HEVC stream marked as half-pictures was tried; it is not made whole, and the outcome says so.",
+   "Safari, an iPhone or a TV. Only Chromium was looked at.",
+   "Windows, macOS and ARM were vetted, not run. Nothing was run at GitHub.",
+   "Speeds on a quiet machine or on the owner's PC. My figures are processor time on a machine at a load of 40 to 95.",
+   "The server and planner patch was only tried for whether it applies. I did not build it, run it, or play a film through the server.",
+   "How the old test package compares in time at the same load.",
+   "For the suggested setpts repair on 6.1.1, five of the twelve comparison films (DV, MPEG-4 AVI, WMV, PQ in Matroska, HLG in TS) were not compared with the real clock kept. The run was cut off by my own time limit."
+  ]
+ },
+ "check1:timing": {
+  "findings": [
+   {
+    "severity": "should",
+    "where": "/home/user/Local-media-project/.claude/worktrees/picture/internal/hls/colour.go, sizeAndColour (360-410) and Colour (151-183)",
+    "problem": "Black-and-white films stored with no colour at all (HEVC or AV1 \"4:0:0\", limited range) come out washed out with the converter that ships: black is grey, white is dull. This is a rare kind of film and the version before did the same with 8.1.3, so nothing got worse. But point 4 of the order (look as unconverted, within a few steps) is not met for it, and no test has such a film.",
+    "evidence": "HEVC in 8, 10 and 12 bits and AV1 4:0:0 in 8 and 10 bits, converted with 8.1.3: brightness 16,30,50,93,126,171,218,235 comes out as 30,42,59,96,124,163,203,218 at 360 lines and 29,41,58,95,124,162,203,217 at 720. On screen in Chrome (AV1, 360 lines), film against converted: 0 -> 16, 16 -> 30, 40 -> 50, 235 -> 218, 255 -> 235. ffmpeg 6.1.1 is right within 1. Cause: the scaler of 8.1.3 takes grey-only pictures for full range whatever it is told, and small films go through the colorspace step as well. H.264 black-and-white films are decoded as 4:2:0 and are not affected.",
+    "fix": "Let Colour know that the picture is grey-only (Pixels begins with \"gray\" or \"ya\"). For such a film leave out the colorspace step and, unless it is full range, give the size step \":in_range=pc:out_range=pc\". Tried by hand on both converters: the film's numbers come out unchanged within 1 at 360 and 720 lines. Add a 4:0:0 film to TestAConvertedFilmHasTheColoursOfTheFilm."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go mayInterlace (144-150), plan.go deinterlace (128)",
+    "problem": "New with this branch and not among the author's stated limits: a film stored as whole pictures but marked as half-pictures goes through the deinterlacer and loses fine detail where things move. The version before had no such step and left it alone. European DVDs and films recorded from television are often marked like that; that is general knowledge, I did not measure how common it is.",
+    "evidence": "MPEG-2 720x576 films made of whole pictures with the interlaced mark set. With and without the bwdif step the results are 42 to 46 dB alike for an ordinary moving scene and about 34 dB for very fine detail. In credits that roll one line per picture, thin strokes of letters fade and slanted edges turn jagged; in a slow pan I could hardly see a difference. Picture, without on the left and with on the right: /tmp/claude-0/s/468649698126/scratchpad/check-picture/work/marked/scene_roll.png",
+    "fix": "Let the pictures themselves decide as well as the mark. ffmpeg's idet filter called 97 to 100 of 100 pictures progressive in three such films, and 300 of 300 top-field-first in two films with real half-pictures. A short idet look at a few places could be kept as one more fact, with the deinterlacer left on whenever the answer is unclear. Otherwise write it down as a known limit."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/colour.go rgb(), line 131",
+    "problem": "An ordinary 4:2:0 film that carries the wrong matrix label \"gbr\" is taken for an RGB film, and its colours shift. The version before showed it right.",
+    "evidence": "H.264 yuv420p labelled gbr, seen in Chrome 158: up to 14 off in ordinary colours and 25 in strong ones, for example (190,85,95) becomes (177,73,92). The version before: 0. The same with both converters.",
+    "fix": "Let the label count only when the pixel format is not known to be YUV: decide by Pixels first and look at Matrix == \"gbr\" only when Pixels is empty."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/colour.go Colour() (151-183)",
+    "problem": "HD films in VP8 change colour. ffmpeg says \"bt470bg\" for every VP8 film, whatever it is; the code believes it, while Chrome shows such a film as BT.709. The version before was exact.",
+    "evidence": "1280x720 VP8 in Chrome 158: up to 11 off in ordinary colours and 39 in strong ones with both converters, for example (179,66,58) becomes (169,55,58). The version before: 0.",
+    "fix": "For codec vp8, treat the matrix and primaries that ffmpeg reports as nothing said, so that the rule by lines applies. Checked only in Chrome."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/colour.go, the colorspace step in sizeAndColour (about line 393)",
+    "problem": "Small grey films of 9 to 14 bits, and grey with transparency, are refused by ffmpeg 6.1.1, where the version before converted them. The shipped 8.1.3 converts them, and films in H.264, HEVC and AV1 are not affected.",
+    "evidence": "gray9, gray10, gray12 and gray14 (le and be) and ya8 at 48x32 on 6.1.1: exit 234, 0 bytes, \"[Parsed_colorspace_6] Unsupported input colorspace 2 (unknown)\". The old command gives 2185 bytes. All 182 pixel formats convert on 8.1.3.",
+    "fix": "The fix of the first finding, with no bwdif step for these formats either. Test one small gray10 film on 6.1.1."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go FactsVersion (14-18) and plan.go Prepare (96)",
+    "problem": "Facts kept from the version before turn an HDR film grey without a word, and facts taken with one ffprobe can stretch a film that is converted by another. FactsVersion is only a constant beside the facts; Prepare cannot tell old facts from new ones, and the number does not cover which ffprobe was used. This cannot hurt today, because the server keeps facts only in memory until it is restarted. It will once they are stored.",
+    "evidence": "Facts in the old form (no codec, pixels or transfer) put through Prepare: HDR10 and HLG films are taken for ordinary video and no error is given. A Matroska film with a note to crop its bars, with facts from 6.1.1 and converted by 8.1.3: a 1280x534 picture is stretched to 1280x720, about a third too tall.",
+    "fix": "Whoever stores the facts must store FactsVersion and the converter's version with them and look again when either differs. In addition, let Prepare and Foresee say when Codec and Pixels are empty, so that a forgotten check shows up."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/colour.go line 271 (hlgTonemapx)",
+    "problem": "HLG, the kind of HDR that iPhones record, comes out flatter with the shipped converter than it need be. The author says so. I list it because the household's phone is an iPhone, so this may be its most common HDR film.",
+    "evidence": "Chrome 158, known colours, greys 0,16,40,90,128,180,235,255. The tonemapx way on 8.1.3 shows 0,40,64,109,137,168,192,200. The zscale way shows 0,28,51,98,134,179,206,213, the same as HDR10 gives. Processor time for 3 seconds of Full HD HLG on 8.1.3: 5.6 to 6.3 s with tonemapx, 8.1 to 8.7 s with zscale, 4.5 to 5.0 s with neither.",
+    "fix": "The shipped converter has zscale and tonemap too, and the lattice holds for that way as well. Use it for HLG where the PC is fast enough, for instance once speeds are measured. Otherwise leave it as a stated limit."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go line 433 (said(frame.Transfer, s.Transfer))",
+    "problem": "With ffmpeg 6.1.1 only: a television recording in HLG that begins in the middle of a group of pictures is not recognised as HDR and is converted as ordinary video, so it looks flat. The shipped converter gets it right.",
+    "evidence": "A recording that says BT.2020 and carries the \"really HLG\" note the way DVB sends it, with its beginning cut off (/tmp/claude-0/s/468649698126/scratchpad/check-picture/films/mid/hlg_atc_cut.ts). ffprobe 6.1.1 says arib-std-b67 for the stream but bt2020-10 for the first frame, and the frame wins: Transfer bt2020-10, HDR false. ffprobe 8.1.3 says arib-std-b67 in both places: HDR true. The uncut recording is right on both.",
+    "fix": "When the stream says arib-std-b67 and the frame says bt2020-10, bt2020-12 or nothing, take HLG."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/abilities.go line 67 (basicFilters)",
+    "problem": "No test compares the list of filters that must be there with the filters the commands really use.",
+    "evidence": "Planted fault: \"sidedata\" taken out of the list. Every test I ran passes on both converters. The only test that looks at the list goes through the list itself (abilities_test.go:86). An ffmpeg without that filter would be said to convert, and every conversion would then fail.",
+    "fix": "In the test that lists the steps for each kind of film, check that every filter name in a chain is in basicFilters or belongs to one of the abilities (bwdif, zscale, tonemap, tonemapx)."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/hard_test.go:116 (TestAStormOfJumpsOnAConvertedFilm)",
+    "problem": "An older test that fails by chance on a busy machine. The author met this on 6.1.1; I met it on 8.1.3. It is not a fault of the branch.",
+    "evidence": "Full run on 8.1.3 at a load of 25 to 50: 89 passed and this one failed, with 0 chunks handed over and ffmpeg started 190 times. Run alone at a load of 68 to 97: the new code passed 3 of 3 (3, 2 and 3 chunks), the old code 3 of 3 (3, 6 and 1). Full run on 6.1.1: 90 passed.",
+    "fix": "Let the storm go on until at least one chunk has been handed over, with an upper limit, instead of for exactly 8 seconds."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go lines 470-477 (where the picture starts)",
+    "problem": "Was there before: a television recording that begins shortly before the broadcast clock starts again from nothing (once in about 26.5 hours) loses its first seconds, and jumps in it are one frame off.",
+    "evidence": "A recording that begins about 6 seconds before the clock restarts (StartMs -5818): old and new code show 206 of its 350 pictures, and all 180 pictures after a jump differ from those played through. One that begins 73 seconds before the restart is right on both. By my reckoning it hits about one recording in 1,600.",
+    "fix": "Do not accept a start below zero as it stands: either give ErrNoTiming, or move the clock forward by the amount before the lattice is laid."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/facts.go snapRate (204)",
+    "problem": "Was there before: copies of American DVDs of cinema films in Matroska (24 pictures a second, marked to be shown as 30) are converted at 29.97 instead of 23.976, and one picture in twelve is never shown, so motion is slightly uneven.",
+    "evidence": "Generated MPEG-2 film with 288 pictures: old and new code both show 264 different pictures in 360. With the same command and only the rate changed to 24000/1001, all 288 are shown.",
+    "fix": "When the stated rate is 29.97 but the packets' own distances average 23.976, take 23.976. ProbePicture's look at the packets already holds the times."
+   }
+  ],
+  "held": "No \"must\": nothing that worked before was found broken.\n\nTHE EVEN LATTICE. More than 76 films of my own on both converters, every jump compared with playing through, picture by picture: no difference in any undamaged film, except the clock-restart case listed above.\n- Kinds: 23.976, 25, 29.97 interlaced, 50i, 50, 59.94, variable timing, a late first frame, long still stretches, recordings ten hours in, HDR10 and HLG in five kinds of file, turned clips, RGB, grey, odd sizes, hard and soft telecine, old AVI kinds.\n- Also half rate, 240 lines, recordings that change size, range, bit depth, rate or half-pictures in the middle, recordings that begin in the middle of things, and files with a cover picture.\n- Recordings damaged on purpose do differ a little after a jump, but the version before differs at the same places.\n- Through the real Manager, about 20 films passed on both converters, with sound converted and, outside transport streams, also passed through.\n\nDID ORDINARY FILMS STAY AS THEY WERE?\n- The same to the last bit as before, on both converters: HD with and without colour labels, 10-bit HEVC and H.264 at 720 lines, 4K and 3840x1600 made into 1080.\n- In Chrome 158, drawing as on a real PC, small, wide and full-range films are within 3 steps of the unconverted film in 24 ordinary colours. Small films without labels were already exact there; their gain is only that the header now says what they are.\n- Improvements that can be shown: an HD film without labels at the 480 setting was up to 14 off and is now exact; RGB films were 11 off (40 in strong colours) and are now within 1 to 3; 1920x1088 stays 1920x1088.\n- Limits: a European DVD with the steep curve label comes out up to 26 lighter than Chrome shows it (declared, with a reason); pure red of wide-colour films that are not HDR is 16 (P3) and 28 (BT.2020) darker.\n- HDR10 gives the same greys with both ways of converting.\n\nCOST. DVD-size films take roughly 30 to 60 % more processor time on a busy machine (the author says 31 to 36 %). Full HD is about the same.\n\nCOMMANDS. 164 label combinations are accepted by both converters. The longest command I could build is 25,627 characters (Windows allows 32,767). Only numbers, names from fixed lists and the file's path reach it.\n\nPLANTED FAULTS. 54 of 55 noticed, including every one named in the order. Dropping the deinterlacer, swapping the matrix and moving the anchor half a frame are noticed by tests that look at pictures. A forgotten range tag, the deinterlacer moved behind the tick step, and HDR notes left in are noticed only because the wording of the command is compared.\n\nOTHER. gofmt is clean; go vet of internal/hls is clean for Linux, Windows and macOS. packaging/speed-probe.sh runs through with both converters. The branch's internal/hls and speed-probe.sh laid over the working branch build and vet. The warning not to use a plain git merge is right. The author's ready patch for server and planner no longer fits the working branch; it fits cd3653c, where it builds and vets.\n\nThe branch is as I found it (8981f24). My copies and scripts are in /tmp/claude-0/s/468649698126/scratchpad/check-picture.",
+  "not_checked": [
+   "Windows, macOS and ARM: only vetted for Windows and macOS, never run; ARM not at all.",
+   "Safari, an iPhone or a television: colours were seen only in Chrome 158.",
+   "Real recordings of Dolby Vision, HDR10+ or an iPhone: only generated films with hand-made notes.",
+   "Interlaced films stored as separate half-pictures (H.264 PAFF, MPEG-2 field pictures) and interlaced VC-1: I had no way to generate them here.",
+   "The author's cost figures for 4K HDR10, 4K HLG and 1080i. I measured only DVD size, Full HD and Full HD HLG, on a busy machine.",
+   "Whether real Full HD or 4K films keep up at full speed while someone watches.",
+   "Films longer than 84 seconds played through. Large clock values were covered by recordings that start ten hours in, and long lists only by building the command.",
+   "The server and planner with the author's patch: built and vetted on cd3653c, their tests not run, because the rules allow only internal/hls to be tested.",
+   "How common it is for films made of whole pictures to be marked as half-pictures."
+  ]
+ }
+}
