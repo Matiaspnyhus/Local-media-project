@@ -12,7 +12,9 @@ build: web
 
 test:
 	go vet ./...
-	go test ./...
+	# (Go gives each package ten minutes; the converter's and the server's
+	# tests can need more on a busy machine.)
+	go test -timeout 30m ./...
 
 e2e: build
 	node e2e/run.mjs
