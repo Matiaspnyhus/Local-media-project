@@ -73,6 +73,10 @@ type wrongTry struct {
 	at   time.Time
 	whom string
 	mark tryMark
+	// again says that the next time it comes it is looked at once more,
+	// slowly, as if it had not been known (see forgetFor). It goes on
+	// counting all the same.
+	again bool
 }
 
 func newLoginLimiter() *loginLimiter {
@@ -137,11 +141,13 @@ func (l *loginLimiter) known(from string, mark tryMark) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p := l.tidy(from)
-	return len(p.wrong) < loginMaxFails && p.has(mark)
+	i := p.find(mark)
+	return len(p.wrong) < loginMaxFails && i >= 0 && !p.wrong[i].again
 }
 
-func (p *triesOf) has(mark tryMark) bool {
-	return slices.ContainsFunc(p.wrong, func(t wrongTry) bool { return t.mark == mark })
+// find says where among the wrong tries the one with this mark is, or -1.
+func (p *triesOf) find(mark tryMark) int {
+	return slices.IndexFunc(p.wrong, func(t wrongTry) bool { return t.mark == mark })
 }
 
 // begin asks whether a password may be tried from a place now. If so, the
@@ -176,7 +182,9 @@ func (l *loginLimiter) wrong(from, whom string, mark tryMark) {
 	defer l.mu.Unlock()
 	p := l.places[from]
 	p.open--
-	if !p.has(mark) {
+	if i := p.find(mark); i >= 0 {
+		p.wrong[i].again = false
+	} else {
 		p.wrong = append(p.wrong, wrongTry{at: l.now(), whom: whom, mark: mark})
 	}
 }
@@ -218,11 +226,23 @@ func (l *loginLimiter) unchecked(from string) {
 // the owner, the others' passwords can be set as often as one likes, and
 // whoever finds that phone must not get five new guesses at the owner's own
 // each time.
+//
+// But each of them is looked at once more before it is answered at once
+// again. Otherwise the same tries, sent before and after, would be slow for
+// the names whose tries are forgotten here and quick for the others, and
+// that would tell the names that somebody has from those that nobody has.
+//
+// How many tries are left does differ between the two from then on. That
+// cannot be helped: a mistyped name is to be forgiven, and nobody is to get
+// new guesses at somebody else's password.
 func (l *loginLimiter) forgetFor(whom string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for from, p := range l.places {
 		p.wrong = slices.DeleteFunc(p.wrong, func(t wrongTry) bool { return t.whom == whom })
+		for i := range p.wrong {
+			p.wrong[i].again = true
+		}
 		l.tidy(from)
 	}
 }

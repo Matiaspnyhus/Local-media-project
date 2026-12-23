@@ -119,12 +119,17 @@ func TestTheQueueForATurnIsShort(t *testing.T) {
 		t.Errorf("a second one stopped waiting while the first has the turn (%v)", ok)
 	case <-time.After(50 * time.Millisecond):
 	}
-	// Whoever hangs up stops waiting.
+	// Whoever hangs up stops waiting, and at once: their place in the queue
+	// is for somebody who is still there.
 	leave()
+	left := time.Now()
 	for i := 1; i < turnsWaiting; i++ {
 		if <-got {
 			t.Error("a turn was given to somebody who has left, while another still has it")
 		}
+	}
+	if took := time.Since(left); took > 20*time.Second {
+		t.Errorf("those who had left kept their places for %v", took)
 	}
 	turn.give()
 	if !turn.take(context.Background()) {
@@ -474,4 +479,81 @@ func TestAWrongPasswordIsNotHeldAgainstItForLong(t *testing.T) {
 		t.Errorf("the log tells of %d wrong passwords in ten minutes and a second, want %d", n, 1+loginMaxFails)
 	}
 	e.want("a sixth", 429, guess(loginMaxFails))
+}
+
+// looksAtIt reports whether a password was checked while something was done.
+// How long that takes cannot be told on a busy machine, but every check takes
+// 19 MB of memory.
+func looksAtIt(do func()) bool {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	do()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc-before.TotalAlloc > 19<<20
+}
+
+// A new password for one person, or a new person, forgives the tries with
+// mistyped names. The next time each of the tries made before then comes, it
+// must take as long for a name that somebody has as for one that nobody has:
+// otherwise that would tell the names of those who live here.
+func TestANewPasswordDoesNotTellWhoLivesHere(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	kim := e.add(owner, "Kim", "the first password")
+	e.add(owner, "Signe", "signes password")
+	names := []string{"owner", "Signe", "Kim", "Ola", "Kari"}
+	from := func(i int) string { return fmt.Sprintf("192.168.1.%d:1", 60+i) }
+	tries := func(when string, looked bool) {
+		t.Helper()
+		for i, name := range names {
+			if got := looksAtIt(func() { e.want("a wrong password for "+name, 401, e.login(from(i), name, "a guess")) }); got != looked {
+				t.Errorf("%s: the password tried for %s was looked at: %v, want %v", when, name, got, looked)
+			}
+		}
+	}
+	tries("the first time", true)
+	tries("the same again", false)
+	e.want("a new password for Kim", 200, e.do("PUT", "/api/people/"+kim+"/password", local, owner, map[string]string{"password": "the second password"}))
+	tries("after a new password for Kim", true)
+	tries("the same again after that", false)
+	e.add(owner, "Robin", "robins password")
+	tries("after somebody was added", true)
+	tries("the same again after that", false)
+
+	// All of this was one try each. Four more are looked at where the name is
+	// somebody's: being looked at once more does not count twice, and does
+	// not count for nothing.
+	for n := 2; n <= loginMaxFails; n++ {
+		e.want("another guess at Signe's", 401, e.login(from(1), "Signe", fmt.Sprintf("guess %d", n)))
+	}
+	e.want("one too many", 429, e.login(from(1), "Signe", "signes password"))
+}
+
+// A password is set for somebody at the very moment they try one. That try
+// finds its place as it left it.
+func TestAPasswordIsSetWhileOneIsBeingTried(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	kim := e.add(owner, "Kim", "the first password")
+	waitsAtMost(t, time.Minute)
+	turn := e.s.limiter.elsewhere
+	if !turn.take(context.Background()) {
+		t.Fatal("no turn")
+	}
+	tried := make(chan *httptest.ResponseRecorder)
+	go func() { tried <- e.login(remote, "Kim", "a half remembered one") }()
+	for i := 0; len(turn.waiting) == 0; i++ {
+		if i > 1000 {
+			t.Fatal("the try does not wait for its turn")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// (On the PC, which has a turn of its own.)
+	e.want("a new password for Kim", 200, e.do("PUT", "/api/people/"+kim+"/password", local, owner, map[string]string{"password": "the second password"}))
+	turn.give()
+	e.want("the try that was under way", 401, <-tried)
+	e.want("the new password", 200, e.login(remote, "Kim", "the second password"))
+	if n := len(e.s.limiter.places); n != 0 {
+		t.Errorf("%d places are still remembered: %+v", n, e.s.limiter.places)
+	}
 }
