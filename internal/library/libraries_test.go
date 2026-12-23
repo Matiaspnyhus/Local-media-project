@@ -384,7 +384,7 @@ func TestADriveWithAnotherLetter(t *testing.T) {
 		h.look()
 		h.shows(away)
 	}
-	if at() != "E/Media/Films 0A1B2C3D gone" {
+	if at() != "E/Media/Films 0A1B2C3D "+Another {
 		t.Errorf("with another drive under its letter: %s", at())
 	}
 

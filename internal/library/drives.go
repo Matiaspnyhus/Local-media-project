@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,12 +36,22 @@ var (
 	}
 )
 
+// compared remembers, by library folder, the serial number of the drive that
+// has its drive's letter now and was gone through in vain for its films. To
+// go through a whole folder takes a while, and whether a drive is back is
+// asked every few seconds.
+var (
+	comparedMu sync.Mutex
+	compared   = map[string]string{}
+)
+
 // locate makes sure that the drive under the folder's letter is the one the
 // folder was on, and otherwise looks for that drive under other letters.
-// known are the files of the folder. If the folder is found elsewhere, that
-// is its path from now on. It returns why the folder is away, if it is
-// already known here.
-func (f *Folder) locate(ctx context.Context, d *sql.DB, known []*entry) (why string, err error) {
+// folders are all library folders, and known returns the files of this one.
+// If the folder is found elsewhere, that is its path from now on. It returns
+// why the folder is away, if it is already known here. Unless it is to be
+// thorough, it does not do again what takes long and was in vain.
+func (f *Folder) locate(ctx context.Context, d *sql.DB, folders map[string]*Folder, thorough bool, known func() ([]*entry, error)) (why string, err error) {
 	root := driveOf(f.Path)
 	if root == "" {
 		return "", nil
@@ -49,52 +60,140 @@ func (f *Folder) locate(ctx context.Context, d *sql.DB, known []*entry) (why str
 	if err != nil {
 		return "", ctx.Err() // it goes by its letter then, as before
 	}
-	now := ""
+	now := ""        // which drive has the letter
+	var own []string // where the folder would be on its own drive, if that has another
 	for _, v := range list {
 		if strings.EqualFold(v.root, root) {
 			now = v.serial
+		} else if f.serial != "" && v.serial == f.serial {
+			own = append(own, filepath.Join(v.root, f.Path[len(root):]))
 		}
 	}
-	if now != "" && (f.serial == "" || now == f.serial) {
+	switch {
+	case now != "" && (f.serial == "" || now == f.serial):
 		f.serialNow = now
 		return "", nil
-	}
-	if f.serial == "" {
+	case f.serial == "":
 		return "", nil
+	case now == "" && len(own) == 0:
+		return Gone, nil
+	}
+	files, err := known()
+	if err != nil {
+		return "", err
 	}
 	// Another drive has the letter now, or none. A new drive may have been
 	// given the films and the letter of the old one, though.
-	if now != "" && holdsSome(ctx, f.Path, known) {
+	if now != "" && holdsSome(ctx, f.Path, files) {
 		f.serialNow = now
 		return "", nil
 	}
-	rest := f.Path[len(root):]
-	for _, v := range list {
-		if v.serial != f.serial || strings.EqualFold(v.root, root) {
-			continue
+	// Its own drive, wherever it is, holds the folder: with the films that
+	// are known, or, if they have all been replaced by others somewhere
+	// else, at least under the same name. (Under its old letter that is
+	// enough as well.)
+	for _, is := range []func(p string) bool{
+		func(p string) bool { return holdsSome(ctx, p, files) },
+		func(p string) bool { return canBeRead(ctx, p) },
+	} {
+		for _, p := range own {
+			if !is(p) || ctx.Err() != nil {
+				continue
+			}
+			if err := f.takePath(d, folders, p); err != nil {
+				// The folder has been added again under its new letter.
+				continue
+			}
+			f.serialNow = f.serial
+			return "", nil
 		}
-		p := filepath.Join(v.root, rest)
-		if len(known) > 0 && !holdsSome(ctx, p, known) {
-			continue
-		}
-		if _, err := d.Exec(`UPDATE libraries SET path=? WHERE id=?`, p, f.ID); err != nil {
-			// The folder has been added again under its new letter.
-			continue
-		}
-		f.Path, f.serialNow = p, v.serial
-		return "", nil
 	}
-	return Gone, ctx.Err()
+	if now == "" {
+		return Gone, ctx.Err()
+	}
+	// The new drive may hold the same films, but put in order on the way:
+	// each in a folder of its own, say. Then they are not where they were.
+	comparedMu.Lock()
+	again := compared[f.ID] == now
+	comparedMu.Unlock()
+	if thorough || !again {
+		there, err := patiently(ctx, f.Path, drivePatience, func(ctx context.Context, beat func()) (*found, error) { return walk(ctx, beat, f.Path, ownFolder(d)) })
+		if err == nil {
+			if c := there.compare(files); c.Found*2 >= c.Known { // (or there is nothing that could be lost)
+				f.serialNow = now
+				return "", nil
+			}
+		}
+		if ctx.Err() == nil {
+			comparedMu.Lock()
+			compared[f.ID] = now
+			comparedMu.Unlock()
+		}
+	}
+	return Another, ctx.Err()
+}
+
+// takePath writes down where the folder is now. Another library folder may
+// still be written down for that place, although its own drive is not the one
+// that is there: the two drives have exchanged their letters, or that one is
+// in the drawer. It is looked for by its drive's serial number, wherever it is
+// said to be, so it gets the path that this one had. (No two may have the
+// same.)
+func (f *Folder) takePath(d *sql.DB, folders map[string]*Folder, p string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var other *Folder
+	for _, o := range folders {
+		if o.ID != f.ID && o.Path == p && o.serial != "" && o.serial != f.serial {
+			other = o
+		}
+	}
+	if other != nil {
+		if _, err := tx.Exec(`UPDATE libraries SET path='exchanged/'||id WHERE id=?`, other.ID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE libraries SET path=? WHERE id=?`, p, f.ID); err != nil {
+		return err
+	}
+	if other != nil {
+		if _, err := tx.Exec(`UPDATE libraries SET path=? WHERE id=?`, f.Path, other.ID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if other != nil {
+		other.Path = f.Path
+	}
+	f.Path = p
+	return nil
+}
+
+// canBeRead reports whether there is a folder at p that can be read.
+func canBeRead(ctx context.Context, p string) bool {
+	_, err := patiently(ctx, p, drivePatience, func(context.Context, func()) (bool, error) {
+		_, err := readFolder(p)
+		return true, err
+	})
+	return err == nil
 }
 
 // holdsSome reports whether some of the known files are in a folder: it
 // looks for a few of them.
 func holdsSome(ctx context.Context, root string, known []*entry) bool {
-	var some []*entry
-	for i := 0; i < len(known); i += max(1, len(known)/20) {
-		if !known[i].missing {
-			some = append(some, known[i])
+	var there, some []*entry
+	for _, e := range known {
+		if !e.missing {
+			there = append(there, e)
 		}
+	}
+	for i := 0; i < len(there); i += max(1, len(there)/20) {
+		some = append(some, there[i])
 	}
 	yes, err := patiently(ctx, root, drivePatience, func(ctx context.Context, beat func()) (bool, error) {
 		for _, e := range some {
