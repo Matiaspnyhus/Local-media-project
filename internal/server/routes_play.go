@@ -507,12 +507,15 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	// How long this request waits for the helper programs, in all.
 	patience, cancel := context.WithTimeout(r.Context(), playWait)
 	defer cancel()
-	s.play(patience, w, r, itemID, in, nil)
+	s.play(patience, w, r, itemID, in, nil, 0)
 }
 
 // play answers a Play. passed are the copies of the film that it has looked at
-// already, and that another one is better than.
-func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.Request, itemID string, in playWish, passed []string) {
+// already, and that another one is better than; the best of them would take
+// this much effort (0: none was passed). When the other one turns out to be no
+// better, nothing is answered and the result is false: the one that was passed
+// is played after all.
+func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.Request, itemID string, in playWish, passed []string, effortPassed int) bool {
 	u := currentUser(r)
 	// Of several copies of the film, the one this device plays best: the
 	// same one the lists judged it by.
@@ -522,7 +525,7 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 	}
 	if err != nil || ver == nil {
 		writeErr(w, http.StatusNotFound, "That file is not available right now.")
-		return
+		return true
 	}
 	fileID, rel, libPath, size, mtime, durationMs := ver.fileID, ver.rel, ver.libPath, ver.size, ver.mtime, ver.durationMs
 	var title string
@@ -537,7 +540,7 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 	ft, err := s.loadTracks(fileID, ver.probed, container)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Could not read the file's details.")
-		return
+		return true
 	}
 
 	// Which sound and subtitles to start with.
@@ -585,7 +588,7 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 		f, st, err := openMedia(libPath, rel)
 		if err != nil {
 			writeErr(w, http.StatusNotFound, "That file is not available right now.")
-			return
+			return true
 		}
 		f.Close()
 		// What is found out about the file from here on is kept for the
@@ -602,7 +605,7 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 		case err == nil:
 			if ft, err = s.tracksIn(fileID, inside); err != nil {
 				writeErr(w, http.StatusInternalServerError, "Could not read the file's details.")
-				return
+				return true
 			}
 			container, durationMs = inside.Container, inside.DurationMs
 			decide()
@@ -611,13 +614,19 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 				// is in it now may not play. Another copy that does is better.
 				s.converterAnswers(patience) // whether one does may hang on it
 				passed = append(passed, fileID)
-				if other, err := s.playedVersion(u, itemID, passed...); err == nil && other != nil && other.effort() < effort {
-					s.play(patience, w, r, itemID, in, passed)
-					return
+				least := effort
+				if effortPassed > 0 {
+					least = min(effort, effortPassed)
+				}
+				if other, err := s.playedVersion(u, itemID, passed...); err == nil && other != nil && other.effort() < least && s.play(patience, w, r, itemID, in, passed, least) {
+					return true
+				}
+				if effortPassed > 0 && effort >= effortPassed {
+					return false
 				}
 			}
 		case r.Context().Err() != nil || s.notInTime(w, now, err):
-			return // the viewer has gone, or has been told to try again
+			return true // the viewer has gone, or has been told to try again
 		default:
 			// It is played by what was known before, which is all there is.
 			s.log.Printf("%s has changed since the library was looked over, and what is in it now could not be read: %s", filepath.Base(path), s.pathless(strings.ReplaceAll(err.Error(), path, filepath.Base(path))))
@@ -646,7 +655,7 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 		}
 		if err != nil {
 			if r.Context().Err() != nil || s.notInTime(w, now, err) {
-				return // the viewer has gone, or has been told to try again
+				return true // the viewer has gone, or has been told to try again
 			}
 			s.log.Printf("%s cannot be converted: %s", filepath.Base(path), s.pathless(strings.ReplaceAll(err.Error(), path, filepath.Base(path))))
 			plan = unplayable(plan, "This PC could not work out how to convert this film's picture.")
@@ -726,6 +735,7 @@ func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.R
 	out["audio"], out["subtitles"], out["pictureSubtitles"] = audio, subs, ft.pictures
 	s.noteOffer(u.SessionID, itemID, ft)
 	writeJSON(w, http.StatusOK, out)
+	return true
 }
 
 // hlsOwner checks a chunk address: the token must be a live session's, and

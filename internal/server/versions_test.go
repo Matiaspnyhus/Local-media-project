@@ -539,6 +539,49 @@ func TestACopyReplacedByOneThatDoesNotPlayIsPassedOver(t *testing.T) {
 	}
 }
 
+// The household tidies up, and the library has not been looked over since: the
+// copy that Play prefers was replaced by one that this device only may play,
+// and the other one is gone, or was replaced by one that does not play at all.
+// The faults: Play passed over the copy that is there and answered that the
+// file is not available, or that the film cannot be played.
+func TestACopyThatWasPassedOverIsPlayedWhenTheOtherIsNoBetter(t *testing.T) {
+	for _, other := range []string{"gone", "vp9"} {
+		v := twoVersions(t)
+		pretendPictures(t, v.env)
+		v.do("POST", "/api/capabilities", remote, v.c, map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true},
+			"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true, "hevc": false, "hevc10": false}, "pageFullscreen": true})
+		english := sound("dts", "eng", "", true, false)
+		v.inspected(t, "1080p", "matroska", picture("h264", 8, 1920, 1080), english)
+		v.inspected(t, "2160p", "matroska", picture("h264", 8, 3840, 2160), english)
+		v.s.ffprobe = script(t, `case "$*" in *2160p*) c=hevc; w=3840; h=2160; d=3601.0;; *) c=vp9; w=1920; h=1080; d=3600.0;; esac
+echo '{"format":{"format_name":"matroska,webm","duration":"'$d'"},"streams":[
+{"index":0,"codec_type":"video","codec_name":"'$c'","width":'$w',"height":'$h',"pix_fmt":"yuv420p10le","color_transfer":"smpte2084","avg_frame_rate":"24/1"},
+{"index":1,"codec_type":"audio","codec_name":"dts","channels":6,"tags":{"language":"eng"},"disposition":{"default":1}}]}'`)
+		copyOf := func(size string) string {
+			return filepath.Join(v.media, "Films", "Two Sizes (2019)", "Two Sizes (2019) - "+size+".mkv")
+		}
+		err := os.WriteFile(copyOf("2160p"), []byte("an HDR film the device warned about"), 0o644)
+		if err == nil && other == "gone" {
+			err = os.Remove(copyOf("1080p"))
+		} else if err == nil {
+			err = os.WriteFile(copyOf("1080p"), []byte("an HDR film the device does not play"), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := v.do("POST", "/api/items/"+v.film+"/play", remote, v.c, nil)
+		var play versionAnswer
+		if w.Code != http.StatusOK {
+			t.Errorf("the other copy is %s, and Play answers %d %s", other, w.Code, w.Body)
+			continue
+		}
+		decode(t, w, &play)
+		if which(play.DurationMs) != "2160p" || play.Plan.Playable == "no" {
+			t.Errorf("the other copy is %s, and Play opens the %s copy: %+v", other, which(play.DurationMs), play.Plan)
+		}
+	}
+}
+
 // Of two copies whose picture has to be converted either way, a device is
 // given the one that comes out better: the 1080p copy, converted at its full
 // size, not the 4K copy, which is shown at 720p and is four times the work

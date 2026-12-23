@@ -432,12 +432,15 @@ func (s *Server) copiesOf(itemID string) ([]*version, error) {
 // of a copy that has just been deleted while Play opens another.
 func (s *Server) playedVersion(u *User, itemID string, without ...string) (*version, error) {
 	copies, err := s.copiesOf(itemID)
-	copies = slices.DeleteFunc(copies, func(v *version) bool { return slices.Contains(without, v.fileID) })
-	if err != nil || len(copies) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	if len(copies) > 1 {
-		copies = onDisk(s.ctx, copies)
+		copies = onDisk(s.ctx, copies) // before any is left out: the only other one may be gone
+	}
+	copies = slices.DeleteFunc(copies, func(v *version) bool { return slices.Contains(without, v.fileID) })
+	if len(copies) == 0 {
+		return nil, nil
 	}
 	if err := s.judge(u, copies); err != nil {
 		return nil, err
