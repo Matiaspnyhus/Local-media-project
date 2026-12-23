@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { api, vlcFile, type ApiError, type Handoff } from './api'
+import { WarnIcon } from './icons'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -191,11 +192,12 @@ export function OpenElsewhere({
         Open in another player
       </button>
       <div role="status" data-testid="elsewhere-said">
-        {said && <p>{said}</p>}
+        {said && <p className="say">{said}</p>}
       </div>
       {problem && (
-        <p className="error" role="alert" data-testid="elsewhere-problem">
-          {problem}
+        <p className="say attention" role="alert" data-testid="elsewhere-problem">
+          <WarnIcon />
+          <span>{problem}</span>
         </p>
       )}
       {offer && (
@@ -207,7 +209,7 @@ export function OpenElsewhere({
           </p>
           <p>
             <a
-              className="button"
+              className="button primary"
               href={vlcFile(id, at, offer.expiresAt)}
               download
               data-testid="elsewhere-vlc"
@@ -220,12 +222,14 @@ export function OpenElsewhere({
           <p className="dim">
             Open the downloaded file with VLC{at > 0 ? ', and the film starts where you left off' : ''}.
           </p>
-          <label htmlFor={linkId}>Or copy this link into any player that can open a network address</label>
+          <label className="apart" htmlFor={linkId}>
+            Or copy this link into any player that can open a network address
+          </label>
           <textarea
             id={linkId}
             className="link"
             readOnly
-            rows={5}
+            rows={3}
             value={offer.url}
             data-testid="elsewhere-link"
             onFocus={(e) => selectAll(e.currentTarget)}
