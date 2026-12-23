@@ -30,8 +30,8 @@ import (
 // slow, hangs, or changes at that moment.
 var touch = func(path string) error { return nil }
 
-// errSilent says that a drive did not answer.
-var errSilent = errors.New("the drive does not answer")
+// ErrSilent says that a drive did not answer.
+var ErrSilent = errors.New("the drive does not answer")
 
 // drivePatience is how long a drive may take to answer one question (what
 // is in this folder, what does this file begin with) before it is given
@@ -60,7 +60,7 @@ func patiently[T any](ctx context.Context, root string, patience time.Duration, 
 	hangs := stuck[root] > 0
 	stuckMu.Unlock()
 	if hangs {
-		return nothing, errSilent
+		return nothing, ErrSilent
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -104,10 +104,10 @@ func patiently[T any](ctx context.Context, root string, patience time.Duration, 
 			if time.Since(last) < patience {
 				continue
 			}
-			err = errSilent
+			err = ErrSilent
 		}
 		stuckMu.Lock()
-		if !ended && err == errSilent {
+		if !ended && err == ErrSilent {
 			givenUp = true
 			stuck[root]++
 		}
@@ -153,12 +153,15 @@ type found struct {
 	// anything is set when the library folder holds something, whatever it
 	// is, apart from what a computer leaves in every folder by itself.
 	anything bool
+
+	own string // the program's own folder, which is left out
 }
 
-// walk reads a library folder and everything in it. The error is that of
-// the folder itself; what fails below it ends up in unread.
-func walk(ctx context.Context, beat func(), root string) (*found, error) {
-	f := &found{files: map[string]stamp{}, subs: map[string][]string{}, aux: map[string]names{}, infos: map[string]stamp{}, unread: map[string]bool{}}
+// walk reads a library folder and everything in it, except for own, the
+// folder this program keeps its own things in. The error is that of the
+// folder itself; what fails below it ends up in unread.
+func walk(ctx context.Context, beat func(), root, own string) (*found, error) {
+	f := &found{files: map[string]stamp{}, subs: map[string][]string{}, aux: map[string]names{}, infos: map[string]stamp{}, unread: map[string]bool{}, own: own}
 	if err := f.folder(ctx, beat, root, "."); err != nil {
 		return nil, err
 	}
@@ -199,7 +202,7 @@ func (f *found) folder(ctx context.Context, beat func(), root, dir string) error
 		name := e.Name()
 		rel := join(dir, name)
 		if e.IsDir() {
-			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "$") || leftByTheSystem[strings.ToLower(name)] {
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "$") || leftByTheSystem[strings.ToLower(name)] || f.isOwn(root, rel) {
 				continue
 			}
 			if f.folder(ctx, beat, root, rel) != nil {
@@ -250,6 +253,30 @@ func (f *found) folder(ctx context.Context, beat func(), root, dir string) error
 		}
 	}
 	return nil
+}
+
+// ownFolder is the folder this program keeps its own things in, which is
+// where the database is. If the owner chose all of a drive, or their whole
+// user folder, it is in the library: and what the converter puts into it
+// while somebody watches would turn up among the films.
+func ownFolder(q queryer) string {
+	var file string
+	if q.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&file); file == "" {
+		return ""
+	}
+	return filepath.Dir(filepath.FromSlash(file))
+}
+
+func (f *found) isOwn(root, rel string) bool {
+	if f.own == "" || !strings.EqualFold(path.Base(rel), filepath.Base(f.own)) {
+		return false
+	}
+	here, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	own, err := os.Stat(f.own)
+	return err == nil && os.SameFile(here, own)
 }
 
 // unknown reports whether the file at rel could not be asked after: it, or

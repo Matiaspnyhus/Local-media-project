@@ -230,9 +230,9 @@ func Look(ctx context.Context, d *sql.DB, libraryID string) (ScanResult, error) 
 		return ScanResult{}, err
 	}
 	if why == "" {
-		root := l.folder.Path
+		root, own := l.folder.Path, ownFolder(d)
 		l.found, err = patiently(ctx, root, drivePatience, func(ctx context.Context, beat func()) (*found, error) {
-			return walk(ctx, beat, root)
+			return walk(ctx, beat, root, own)
 		})
 		if ctx.Err() != nil {
 			return ScanResult{}, ctx.Err()
@@ -278,7 +278,7 @@ func lostDrive(err error) string {
 	if errors.As(err, &drive) {
 		return whyAway(drive.error)
 	}
-	if errors.Is(err, errSilent) {
+	if errors.Is(err, ErrSilent) {
 		return Silent
 	}
 	return ""
