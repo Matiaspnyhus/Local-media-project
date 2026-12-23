@@ -574,9 +574,7 @@ func (s *stopped) Unwrap() error { return s.err }
 // themselves what they come from: a full disk, a file that is not there or
 // may not be read, a drive that fails, or being stopped by somebody.
 //
-// ffmpeg ends with the number of what went wrong. Inside it that is a
-// negative number, of which Linux and macOS keep the lowest eight bits and
-// Windows all 32: "no space left", -28, comes out as 228 or as 4,294,967,268.
+// (What the number it ended with says is looked up in saysWhy.)
 func unexplained(err error) bool {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
@@ -591,15 +589,27 @@ func unexplained(err error) bool {
 		}
 		return false
 	}
-	code := exit.ExitCode()
+	return !saysWhy(exit.ExitCode())
+}
+
+// saysWhy says whether the number that ffmpeg ended with is one of those that
+// say of themselves what they come from, and that no film can be the cause
+// of.
+//
+// ffmpeg ends with the number of what went wrong. Inside it that is a
+// negative number, of which Linux and macOS keep the lowest eight bits and
+// Windows all 32: "no space left", -28, comes out as 228 or as 4,294,967,268.
+// If this were wrong for one of them, a full disk would be put down to the
+// film's subtitles, for good.
+func saysWhy(code int) bool {
 	// Not there, input or output error, not allowed, file too large, no
 	// space, a drive that may not be written to, and over quota.
 	for _, reason := range []int{2, 5, 13, 27, 28, 30, 122} {
 		if code == 256-reason || uint32(code) == uint32(-reason) {
-			return false
+			return true
 		}
 	}
-	return code != 255 // what it ends with when it is asked to stop
+	return code == 255 // what it ends with when it is asked to stop
 }
 
 // read has ffmpeg read the film for a job. It returns which tracks nothing
