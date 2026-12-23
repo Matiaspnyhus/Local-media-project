@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/library"
 )
 
 // row is what one person has watched of one film.
@@ -472,5 +474,69 @@ func TestAnOldFinishedFileIsNotUsed(t *testing.T) {
 	}
 	if all, _ := filepath.Glob(filepath.Join(dir, "localmedia-damaged-*.db")); len(all) != 3 {
 		t.Errorf("put aside: %v", all)
+	}
+}
+
+// The first start after an update finds a page spoilt that nobody has
+// missed, and there is no copy at all: the version before was the first one
+// here. This version has to change the database, and a damaged one cannot be
+// changed. So it begins with a new one, and fetches the accounts, the
+// folders and what was watched out of the old.
+func TestDamageWithoutACopyAtTheFirstStartAfterAnUpdate(t *testing.T) {
+	for _, spoilt := range []string{"items_library", "items", "sqlite_autoindex_files_1"} {
+		t.Run(spoilt, func(t *testing.T) {
+			films, dir := t.TempDir(), t.TempDir()
+			path := filepath.Join(dir, FileName)
+			orig := migrations
+			defer func() { migrations = orig }()
+			migrations = orig[:6]
+			d, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run(t, d, `INSERT INTO users(id,name,password_hash,role,created_at) VALUES(?,'Ane','$argon2id$a','owner',1),(?,'Bo','$argon2id$b','member',1)`, id('u', 0), id('u', 1))
+			run(t, d, `INSERT INTO libraries(id,name,path,created_at) VALUES(?,'Films',?,1)`, id('l', 0), films)
+			for i := range 40 {
+				name := fmt.Sprintf("Film %c%c (2001).mkv", 'A'+i/26, 'A'+i%26)
+				os.WriteFile(filepath.Join(films, name), bytes.Repeat([]byte{byte(i)}, 3000+i), 0o600)
+				run(t, d, `INSERT INTO items(id,library_id,kind,title,sort_title,created_at) VALUES(?,?,'movie',?,?,1)`, id('i', i), id('l', 0), name, name)
+				run(t, d, `INSERT INTO versions(id,item_id) VALUES(?,?)`, id('v', i), id('i', i))
+				run(t, d, `INSERT INTO files(id,version_id,library_id,rel_path,size,mtime) VALUES(?,?,?,?,?,1)`, id('f', i), id('v', i), id('l', 0), name, 3000+i)
+				run(t, d, `INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES(?,?,?,7000000,?,?)`, id('u', i%2), id('i', i), 600_000+i, i%3 == 0, 1_700_000_000+i)
+			}
+			var page int64
+			d.QueryRow(`SELECT rootpage FROM sqlite_schema WHERE name=?`, spoilt).Scan(&page)
+			d.Close()
+			overwrite(t, path, (page-1)*4096, make([]byte, 4096))
+			left, _ := os.ReadFile(path)
+
+			migrations = orig
+			if d, err = Open(dir); err != nil {
+				t.Fatalf("the program does not start: %v", err)
+			}
+			defer d.Close()
+			n := noteIn(d)
+			if n == nil || n.Why != "damaged" || n.CopyOf != 0 || n.Aside == "" || n.Since != ReadAll {
+				t.Fatalf("the owner is told %+v", n)
+			}
+			if kept, _ := os.ReadFile(filepath.Join(dir, n.Aside)); !bytes.Equal(kept, left) {
+				t.Error("the old file is not kept as it was")
+			}
+			if _, err := library.Scan(d, id('l', 0)); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 40 {
+				var m row
+				name := fmt.Sprintf("Film %c%c (2001).mkv", 'A'+i/26, 'A'+i%26)
+				err := d.QueryRow(`SELECT p.position_ms, p.duration_ms, p.played, p.updated_at FROM files f JOIN versions v ON v.id=f.version_id JOIN progress p ON p.item_id=v.item_id
+					WHERE f.rel_path=? AND p.user_id=?`, name, id('u', i%2)).Scan(&m.place, &m.length, &m.watched, &m.at)
+				if want := (row{int64(600_000 + i), 7_000_000, int64(1_700_000_000 + i), i%3 == 0}); err != nil || m != want {
+					t.Errorf("%s: %+v %v, want %+v", name, m, err, want)
+				}
+			}
+			if all := marksIn(t, d); len(all) != 40 {
+				t.Errorf("%d marks, want 40", len(all))
+			}
+		})
 	}
 }
