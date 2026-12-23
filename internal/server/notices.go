@@ -73,6 +73,24 @@ func (s *Server) saved(err error) string {
 	return "This could not be saved: " + cannotSave[cause] + "."
 }
 
+// because is saved for something other than what a viewer watches: it returns
+// "Could not do this, because the disk is full."
+func (s *Server) because(what string, err error) string {
+	s.troubled(err)
+	return what + ", because " + cannotSave[db.Cause(err)] + "."
+}
+
+// troubled is told of anything else that could not be written to the
+// database. If the reason is one that keeps everything else from being saved
+// too, the owner is told of it now, and not only when the first place of a
+// viewer has been lost.
+func (s *Server) troubled(err error) {
+	switch db.Cause(err) {
+	case db.Full, db.ReadOnly, db.Damaged, db.Failing:
+		s.saved(err)
+	}
+}
+
 // saveIfDue finds out whether saving works again. (Nobody may be watching
 // any more, and what the owner is told has to be true.)
 func (s *Server) saveIfDue() {

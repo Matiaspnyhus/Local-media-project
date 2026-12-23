@@ -28,13 +28,33 @@ var ( // (variables, so that tests need not wait)
 	againFrom = 30 * time.Second // for one that a look could not finish; twice as long each time
 	copyEvery = time.Hour        // to see whether the day's copy is due
 	saveEvery = time.Minute      // while nothing can be saved: to see whether it can be again
+
+	look = library.Look // (so that a look can take as long as a test wants)
 )
+
+// turn is a lock that nobody has to wait for for ever: whoever waits for it
+// can give up, and does when the program is being closed.
+type turn chan struct{}
+
+func (t turn) take(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case t <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (t turn) leave() { <-t }
 
 // keeper is what the server remembers for that.
 type keeper struct {
 	// A look can take minutes. An owner who changes the library folders
 	// does not wait for it: see looking and changing.
-	door sync.Mutex
+	door turn
 	stop atomic.Pointer[context.CancelFunc]
 
 	wake chan struct{}    // something is due now
@@ -57,7 +77,7 @@ type lookOnce struct {
 }
 
 func newKeeper() *keeper {
-	return &keeper{wake: make(chan struct{}, 1), now: time.Now, unread: map[string]*lookOnce{}, looked: map[string]time.Time{}, state: map[string]string{}, leftOut: map[string]bool{}}
+	return &keeper{door: make(turn, 1), wake: make(chan struct{}, 1), now: time.Now, unread: map[string]*lookOnce{}, looked: map[string]time.Time{}, state: map[string]string{}, leftOut: map[string]bool{}}
 }
 
 // KeepLooking looks after the library for as long as the server runs. It
@@ -143,7 +163,7 @@ func (s *Server) lookIfDue() {
 			}
 		}
 		if len(ids) > 0 {
-			s.lookAt(ctx, ids)
+			s.lookAt(ctx, ids) // (what fails is noted there)
 		}
 		return nil
 	})
@@ -193,8 +213,8 @@ func (s *Server) lookAtAll() (library.ScanResult, error) {
 		for _, f := range folders {
 			ids = append(ids, f.ID)
 		}
-		res = s.lookAt(ctx, ids)
-		return nil
+		res, err = s.lookAt(ctx, ids)
+		return err
 	})
 	if err != nil {
 		s.cannot("look for new films", err)
@@ -206,16 +226,23 @@ var errGaveWay = errors.New("the library folders are being changed")
 
 // looking runs something that reads the library folders and may take a
 // while. One such thing goes at a time. If the owner changes the folders
-// meanwhile, it gives way (its ctx ends), and starts over after that.
+// meanwhile, it gives way (its ctx ends), and starts over after that. When the
+// program is being closed it ends, or is not begun any more.
 func (s *Server) looking(do func(ctx context.Context) error) error {
 	for {
-		s.keep.door.Lock() // a change that is waiting goes first
-		s.scanMu.Lock()
+		if err := s.keep.door.take(s.ctx); err != nil { // a change that is waiting goes first
+			return err
+		}
+		err := s.folders.take(s.ctx)
+		if err != nil {
+			s.keep.door.leave()
+			return err
+		}
 		ctx, stop := context.WithCancel(s.ctx)
 		s.keep.stop.Store(&stop)
-		s.keep.door.Unlock()
-		err := func() error {
-			defer s.scanMu.Unlock()
+		s.keep.door.leave()
+		err = func() error {
+			defer s.folders.leave()
 			defer stop()
 			err := do(ctx)
 			if ctx.Err() != nil && s.ctx.Err() == nil {
@@ -230,42 +257,66 @@ func (s *Server) looking(do func(ctx context.Context) error) error {
 }
 
 // changing runs a change of the library folders that the owner is waiting
-// for.
-func (s *Server) changing(do func()) {
+// for. It must not ask a drive anything: one that does not answer would keep
+// everybody from the library folders for as long. (Package library asks
+// before it comes here, see library.Changing.) The error says that it was not
+// run, because the program is being closed.
+func (s *Server) changing(do func()) error {
 	giveWay := func() {
 		if stop := s.keep.stop.Load(); stop != nil {
 			(*stop)()
 		}
 	}
 	giveWay()
-	s.keep.door.Lock()
+	if err := s.keep.door.take(s.ctx); err != nil {
+		return err
+	}
 	giveWay() // whoever stood at the door before this has begun by now
-	s.scanMu.Lock()
-	s.keep.door.Unlock()
-	defer s.scanMu.Unlock()
+	err := s.folders.take(s.ctx)
+	s.keep.door.leave()
+	if err != nil {
+		return err
+	}
+	defer s.folders.leave()
 	do()
+	return nil
+}
+
+// change is changing, as package library wants it.
+func (s *Server) change(do func() error) error {
+	var err error
+	if closing := s.changing(func() { err = do() }); closing != nil {
+		return closing
+	}
+	return err
 }
 
 // lookAt looks through library folders, one after the other. It is called
-// within looking.
-func (s *Server) lookAt(ctx context.Context, ids []string) library.ScanResult {
+// within looking. The error is the first that kept one of them from being
+// looked through. (A drive that is away does not: see library.Look.)
+func (s *Server) lookAt(ctx context.Context, ids []string) (library.ScanResult, error) {
 	var total library.ScanResult
+	var failed error
 	for _, id := range ids {
-		res, err := library.Look(ctx, s.db, id)
+		res, err := look(ctx, s.db, id)
 		if ctx.Err() != nil {
-			break
+			return total, ctx.Err()
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // it has just been taken out
 		}
 		if err != nil {
 			s.cannot("look for new films", err)
+			s.troubled(err)
+			if failed == nil {
+				failed = err
+			}
 			continue
 		}
 		s.noteLook(id, res)
 		total.Add(res)
 	}
-	return total
+	return total, failed
 }
 
 // noteLook writes to the log what has changed, and remembers whether the

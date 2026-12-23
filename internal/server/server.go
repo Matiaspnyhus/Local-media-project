@@ -98,7 +98,7 @@ type Server struct {
 	limiter    *loginLimiter
 	log        *logger
 	events     *eventLog
-	scanMu     sync.Mutex // held while the library folders are looked through or changed, see looks.go
+	folders    turn // held while the library folders are looked through or changed, see looks.go
 	keep       *keeper
 	saves      saves // whether what viewers do can be saved, see notices.go
 	ffprobe    string
@@ -165,7 +165,7 @@ func New(cfg Config) (*Server, error) {
 	if name, err := pcName(); err == nil {
 		s.names = namesOf(name)
 	}
-	s.keep = newKeeper()
+	s.keep, s.folders = newKeeper(), make(turn, 1)
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.newTMDB = metadata.New
 	s.lookupErr.Store("")
@@ -229,8 +229,26 @@ func (s *Server) Close() error {
 	if s.hls != nil {
 		s.hls.Close() // stops every conversion and removes its chunks
 	}
-	s.background.Wait() // let running inspection and lookups notice
+	s.letGo() // let running inspection and lookups notice
 	return s.log.file.Close()
+}
+
+// closePatience is how long the program waits, when it is being closed, for
+// what it is doing by itself.
+var closePatience = 10 * time.Second
+
+// letGo waits until everything the program does by itself has ended. All of
+// it ends as soon as it is told to. But should something hang after all, on a
+// drive that does not answer for one, it must not keep the program from being
+// closed: nobody could then start it again, and no update could be put in.
+func (s *Server) letGo() {
+	ended := make(chan struct{})
+	go func() { s.background.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(closePatience):
+		s.log.Printf("closed while something was still going on that did not end when it was told to")
+	}
 }
 
 // inspectSoon has new and changed files inspected in the background. If
