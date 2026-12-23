@@ -370,6 +370,15 @@ async function settle(p, whole) {
     const r = i.getBoundingClientRect()
     return i.complete || (!all && (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth))
   }), whole, { timeout: 15000 })
+  // A poster is the background of its cover, and of a background nobody can
+  // ask whether it is there yet: so the same picture is asked for once more.
+  await p.evaluate(() => Promise.all(Array.from(document.querySelectorAll('.cover'), (c) => {
+    const [, src] = getComputedStyle(c).backgroundImage.match(/^url\("(.+)"\)$/) || []
+    if (!src) return
+    const i = new Image()
+    i.src = src
+    return i.decode().catch(() => {})
+  })))
   await p.mouse.move(0, 0)
   await wait(350)
 }

@@ -1,7 +1,7 @@
 // Covers. A film with a poster shows it. A film without one gets a cover
 // of its own, drawn from its title: always the same one for the same
 // title and year, so a home video becomes as easy to recognise as any other.
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, memo, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 export interface Tone {
   bg: string
@@ -39,12 +39,14 @@ const WIDTHS =
   '22 33 42 62 54 98 74 25 41 41 45 59 23 31 23 50 53 46 51 51 55 52 54 49 56 53 28 28 59 59 59 45 92 65 63 55 66 56 53 59 72 36 34 68 54 84 69 65 59 65 64 47 59 69 63 96 62 59 55 37 50 37 59 37 18 52 57 45 57 51 33 51 60 31 30 59 31 89 60 53 57 56 45 44 36 61 52 78 52 52 46 39 32 39 59'
     .split(' ')
     .map(Number)
-const wide = (s: string) => {
-  const plain = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+const SPACE = WIDTHS[0]
+const hundredths = (s: string) => {
+  const plain = /^[ -~]*$/.test(s) ? s : s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   let w = 0
   for (let i = 0; i < plain.length; i++) w += WIDTHS[plain.charCodeAt(i) - 32] || (plain.charCodeAt(i) < 0x2e80 ? 62 : 100)
-  return w / 100
+  return w
 }
+const wide = (s: string) => hundredths(s) / 100
 
 // A title is as large as its place asks for, unless a word in it would not
 // fit there in one piece: then it is a little smaller. This says how wide
@@ -58,16 +60,23 @@ export function tight(title: string): CSSProperties | undefined {
 // fill a box without leaving it.
 function fit(title: string, width: number, height: number): { size: number; lines: string[] } {
   const words = title.trim().split(/\s+/)
+  const widths = words.map(hundredths)
+  const longest = Math.max(...widths) / 100
   for (const size of [46, 41, 37, 33, 29, 26, 23, 20.5, 18, 16, 14.5]) {
+    if (longest * size > width) continue
     const lines: string[] = []
-    let ok = true
-    for (const word of words) {
-      const last = lines.length - 1
-      if (last >= 0 && wide(lines[last] + ' ' + word) * size <= width) lines[last] += ' ' + word
-      else lines.push(word)
-      if (wide(word) * size > width) ok = false
-    }
-    if (ok && lines.length * size * 1.08 <= height) return { size, lines }
+    let line = 0 // how wide the last one is so far
+    words.forEach((word, i) => {
+      const longer = line + SPACE + widths[i]
+      if (i > 0 && (longer / 100) * size <= width) {
+        lines[lines.length - 1] += ' ' + word
+        line = longer
+      } else {
+        lines.push(word)
+        line = widths[i]
+      }
+    })
+    if (lines.length * size * 1.08 <= height) return { size, lines }
   }
   // One very long word, or a great many: small, cut to the box.
   const lines: string[] = []
@@ -291,13 +300,7 @@ export const DRAWINGS: { title: 'above' | 'below'; draw: (t: Tone) => ReactNode 
         <path d="M100 152h100v14H100z" fill={t.b} />
         <circle cx="100" cy="96" r="70" fill={t.b} />
         <circle cx="100" cy="96" r="61" fill={t.a} />
-        <g fill={t.bg}>
-          <circle cx="100" cy="60" r="16" />
-          <circle cx="134" cy="85" r="16" />
-          <circle cx="121" cy="125" r="16" />
-          <circle cx="79" cy="125" r="16" />
-          <circle cx="66" cy="85" r="16" />
-        </g>
+        <path d="M84 60a16 16 0 0 1 32 0a16 16 0 0 1-32 0zM118 85a16 16 0 0 1 32 0a16 16 0 0 1-32 0zM105 125a16 16 0 0 1 32 0a16 16 0 0 1-32 0zM63 125a16 16 0 0 1 32 0a16 16 0 0 1-32 0zM50 85a16 16 0 0 1 32 0a16 16 0 0 1-32 0z" fill={t.bg} />
         <circle cx="100" cy="96" r="7" fill={t.b} />
       </>
     ),
@@ -318,92 +321,74 @@ function choose(title: string, year?: number) {
   }
 }
 
-const Drawn = memo(function Drawn({ title, year }: { title: string; year?: number }) {
-  const { t, mirrored, title: where, draw } = choose(title, year)
+// Drawing is what is on a drawn cover: some three shapes and the title.
+// The colour behind them is the cover's own background.
+function Drawing({ c, title, year }: { c: ReturnType<typeof choose>; title: string; year?: number }) {
+  const { t, mirrored, title: where, draw } = c
   const { size, lines } = fit(title, 172, where === 'above' ? (year ? 118 : 138) : year ? 82 : 96)
   // Above the drawing the title hangs from the top; below, it stands on
   // the foot of the cover.
   const first = where === 'above' ? 18 + size * 0.86 : 274 - (year ? 20 : 0) - (lines.length - 1) * size * 1.08 - size * 0.12
   const last = first + (lines.length - 1) * size * 1.08
   return (
-    <svg className="drawn" viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-      <path d="M0 0h200v300H0z" fill={t.bg} />
-      <g transform={mirrored}>{draw(t)}</g>
-      <g fill={t.ink}>
-        <text className="drawn-title" x="15" fontSize={size}>
-          {lines.map((l, i) => (
-            <tspan key={i} x="15" y={first + i * size * 1.08}>
-              {l}
-            </tspan>
-          ))}
-        </text>
-        {year ? (
-          <text className="drawn-year" x="15.5" y={where === 'above' ? last + 24 : 274} fontSize="15">
-            {year}
+    <>
+      {mirrored ? <g transform={mirrored}>{draw(t)}</g> : draw(t)}
+      <g className="drawn-title" fill={t.ink} fontSize={size}>
+        {lines.map((l, i) => (
+          <text key={i} x="15" y={first + i * size * 1.08}>
+            {l}
           </text>
-        ) : null}
+        ))}
       </g>
-    </svg>
+      {year ? (
+        <text className="drawn-year" fill={t.ink} x="15.5" y={where === 'above' ? last + 24 : 274} fontSize="15">
+          {year}
+        </text>
+      ) : null}
+    </>
   )
-})
-
-// A drawing is some fifteen shapes. In a library of a thousand films only
-// the covers near the screen are drawn; the others wait, in their colour,
-// until they come closer.
-const waiting = new Map<Element, () => void>()
-const nearby = new IntersectionObserver(
-  (seen) =>
-    seen.forEach((e) => {
-      if (e.isIntersecting) waiting.get(e.target)?.()
-    }),
-  { rootMargin: '1000px 0px' },
-)
-
-function DrawnWhenNear({ title, year }: { title: string; year?: number }) {
-  const [near, setNear] = useState(false)
-  const place = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    const el = place.current
-    if (!el) return
-    waiting.set(el, () => setNear(true))
-    nearby.observe(el)
-    return () => {
-      waiting.delete(el)
-      nearby.unobserve(el)
-    }
-  }, [near])
-  return near ? <Drawn title={title} year={year} /> : <span ref={place} className="drawn" style={{ background: choose(title, year).t.bg }} />
 }
+
+// Whether a cover is near enough to the screen to be drawn, or its poster
+// fetched. Wall.tsx says so for a long collection; anywhere else it is.
+export const Near = createContext(true)
 
 // Cover is one film's or show's cover. has says whether the PC has a
 // poster for it; if that turns out not to be so, or the picture is broken,
-// the drawn cover takes its place. An eager one is there from the first
-// moment; the others when they come near the screen.
-export function Cover({
-  id,
-  title,
-  year,
-  has,
-  eager,
-  children,
-}: {
-  id: string
-  title: string
-  year?: number
-  has: boolean
-  eager?: boolean
-  children?: ReactNode
-}) {
+// the drawn cover takes its place.
+//
+// It is one sheet, always there and always of the same shape, and what is on
+// it comes when it is near the screen: the shapes of a drawing go into it,
+// a poster is its background. Neither makes the browser measure the page
+// again. In a library of a thousand films that would be most of the work of
+// scrolling.
+export const Cover = memo(function Cover({ id, title, year, has }: { id: string; title: string; year?: number; has: boolean }) {
+  const near = useContext(Near)
   const [broken, setBroken] = useState('')
-  const Drawing = eager ? Drawn : DrawnWhenNear
+  const poster = has && broken !== id ? `/api/items/${id}/poster` : ''
+  const drawn = poster ? undefined : choose(title, year)
   return (
-    <span className="cover" aria-hidden="true">
-      {has && broken !== id ? (
-        <img src={`/api/items/${id}/poster`} alt="" loading={eager ? undefined : 'lazy'} onError={() => setBroken(id)} />
-      ) : (
-        <Drawing title={title} year={year} />
-      )}
-      {children}
-    </span>
+    <svg {...sheet} style={drawn ? { background: drawn.t.bg } : near ? { backgroundImage: `url(${poster})` } : undefined}>
+      {near && (drawn ? <Drawing c={drawn} title={title} year={year} /> : <Try src={poster} onBroken={() => setBroken(id)} />)}
+    </svg>
   )
+})
+const sheet = { className: 'cover', viewBox: '0 0 200 300', 'aria-hidden': true, focusable: false } as const
+
+// The cover of something that is not known yet.
+export const blankCover = <svg {...sheet} />
+
+// Nobody is told when a background cannot be shown. So the same picture is
+// asked for once more, which costs nothing: the browser has it by then.
+function Try({ src, onBroken }: { src: string; onBroken: () => void }) {
+  useEffect(() => {
+    const picture = new Image()
+    picture.onerror = onBroken
+    picture.src = src
+    return () => {
+      picture.onerror = null
+    }
+    // (onBroken does the same thing for as long as the picture is the same.)
+  }, [src])
+  return null
 }

@@ -53,7 +53,7 @@ export function ShowPage({
   // list says where they are.
   const underway = !!data && !!next && !next.played && data.seasons.some((s) => s.episodes.some((e) => e.played || started(e)))
   const sh = data?.show
-  const cover = sh && <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} eager />
+  const cover = sh && <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} />
   const play = (it: Item, from: string) => {
     leavePlace(from)
     onPlay(it.id)
