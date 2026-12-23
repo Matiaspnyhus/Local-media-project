@@ -480,6 +480,9 @@ func (e *extraction) take(ctx context.Context, j job, seen inventory, film, work
 		}
 		t.File, t.Size, t.Lost, t.Done = f.file(n), made.size, made.lost, true
 		t.FirstMs, t.Width, t.Height = made.FirstMs, made.Width, made.Height
+		if t.Kind == Picture && t.Width == 0 {
+			t.Width, t.Height = madeFor(t.Codec, seen.width, seen.height)
+		}
 	}
 	return nil
 }
