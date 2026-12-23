@@ -181,6 +181,22 @@ func TestWhatWasWatchedSinceTheCopyIsReadFromTheDamagedFile(t *testing.T) {
 		{"the last page of the marks", at(marks[len(marks)-1]), 45, ReadSome},
 		{"three pages of the marks", at(marks[2], marks[5], marks[6]), 3 * 45, ReadSome},
 		{"300 bytes within a page of the marks", func(p string) { overwrite(t, p, (marks[4]-1)*size+2000, noise(300)) }, 45, ReadSome},
+		{"a number on a page of the marks is far off, and another page is gone", func(p string) {
+			// The number stands behind the length at the beginning of the row
+			// that comes first: two bytes that say 128 to 16,383 become five.
+			f, _ := os.Open(p)
+			defer f.Close()
+			b := make([]byte, size)
+			for _, page := range marks {
+				f.ReadAt(b, (page-1)*size)
+				row := int(b[8])<<8 | int(b[9]) // where the first row of the page is
+				if b[row+1]&0x80 != 0 && b[row+2]&0x80 == 0 {
+					overwrite(t, p, (page-1)*size+int64(row)+1, []byte{0xff, 0xff, 0xff, 0xff, 0x7f})
+					break
+				}
+			}
+			overwrite(t, p, (marks[len(marks)-3]-1)*size, noise(size))
+		}, 90, ReadSome},
 		{"a page of the marks is all zeros", func(p string) { overwrite(t, p, (marks[4]-1)*size, make([]byte, size)) }, 45, ReadSome},
 		{"the page that says where the marks are", at(of["progress internal"][0]), 450, ReadNone},
 		{"the first page", at(1), 450, ReadNone},
