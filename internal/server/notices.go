@@ -17,6 +17,8 @@ import (
 // nothing can be saved, that an older copy of what was watched is in use,
 // that files cannot be inspected. The first screen shows it to them.
 
+const dayAndTime = "2 January 2006 at 15:04"
+
 type notice struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
@@ -26,12 +28,13 @@ type notice struct {
 
 // saves is whether what viewers do can be saved at the moment.
 type saves struct {
-	mu     sync.Mutex
-	cause  string // why not: one of the causes in package db, or "" while all is well
-	since  time.Time
-	broken string               // why the inspector does not run, "" if it does
-	halted time.Time            // since when
-	logged map[string]time.Time // see cannot
+	mu      sync.Mutex
+	cause   string // why not: one of the causes in package db, or "" while all is well
+	since   time.Time
+	broken  string               // why the inspector does not run, "" if it does
+	halted  time.Time            // since when
+	damaged time.Time            // since when the day's copy fails because the database is damaged
+	logged  map[string]time.Time // see cannot
 }
 
 // cannotSave says why, for people to read.
@@ -125,7 +128,7 @@ func (s *Server) notices() []notice {
 	out := []notice{}
 	n := &s.saves
 	n.mu.Lock()
-	cause, since, broken, halted := n.cause, n.since, n.broken, n.halted
+	cause, since, broken, halted, damaged := n.cause, n.since, n.broken, n.halted, n.damaged
 	n.mu.Unlock()
 	if cause != "" && cause != db.Busy {
 		text := "Nothing can be saved at the moment, because " + cannotSave[cause] + ". What anybody watches now is not remembered."
@@ -136,6 +139,13 @@ func (s *Server) notices() []notice {
 			text += " Close Local Media and start it again: it then uses the newest good copy of that file."
 		}
 		out = append(out, notice{ID: "saving", Text: text, At: since.Unix()})
+	}
+	if !damaged.IsZero() && cause != db.Damaged {
+		if copied := db.NewestCopy(s.dataDir, s.keep.now()); !copied.IsZero() {
+			out = append(out, notice{ID: "damaged", At: damaged.Unix(),
+				Text: "The file in which Local Media keeps the accounts, the list of films and what everybody has watched is damaged. Close Local Media and start it again soon: it then uses the copy of that file from " +
+					copied.Local().Format(dayAndTime) + ". What is watched after that is not remembered."})
+		}
 	}
 	if broken != "" {
 		out = append(out, notice{ID: "inspecting", At: halted.Unix(),
@@ -167,7 +177,7 @@ func (s *Server) copyInUse() (text string, at int64) {
 		what += " There was no copy of it, so Local Media goes on with what could still be read. Something may be missing."
 	} else {
 		what += fmt.Sprintf(" A copy of it from %s is in use now. What was watched after that is not remembered.",
-			time.Unix(note.CopyOf, 0).Format("2 January 2006 at 15:04"))
+			time.Unix(note.CopyOf, 0).Format(dayAndTime))
 	}
 	if note.Aside != "" {
 		what += " The old file has been kept, in Local Media's own folder, as " + note.Aside + "."

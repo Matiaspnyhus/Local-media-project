@@ -333,10 +333,25 @@ func (s *Server) copyIfDue() {
 	if !k.due(&k.nextCopy, copyEvery) {
 		return
 	}
-	switch made, err := db.CopyIfDue(s.db, s.dataDir, k.now()); {
-	case err != nil:
+	s.copied(db.CopyIfDue(s.db, s.dataDir, k.now()))
+}
+
+// copied is told how that went. Making a copy reads all of the database, so
+// this is where it shows that a part of it is damaged which nobody has
+// needed lately. The owner has to know: from now on there are no new
+// copies, and only the next start puts the newest one to use.
+func (s *Server) copied(made string, err error) {
+	if err != nil {
 		s.cannot("copy what has been watched", err)
-	case made != "":
+	} else if made != "" {
 		s.log.Printf("today's copy of what has been watched was made")
+	}
+	n := &s.saves
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if made != "" {
+		n.damaged = time.Time{}
+	} else if err != nil && db.Cause(err) == db.Damaged && n.damaged.IsZero() {
+		n.damaged = time.Now()
 	}
 }

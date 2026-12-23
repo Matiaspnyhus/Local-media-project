@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -153,6 +155,47 @@ func TestTheOwnerIsToldThatACopyIsInUse(t *testing.T) {
 	e.must("put away", e.do("DELETE", "/api/notices/copy", remote, c, nil))
 	if n := e.notices(c); len(n) != 0 {
 		t.Errorf("after putting it away: %+v", n)
+	}
+}
+
+// The database is damaged while the program runs. Viewers may notice nothing
+// for weeks, but there are no new copies from then on.
+func TestTheDaysCopyFindsTheDatabaseDamaged(t *testing.T) {
+	e, c := showEnv(t)
+	other := filepath.Join(t.TempDir(), "damaged.db")
+	os.WriteFile(other, []byte(strings.Repeat("no longer what it was ", 5000)), 0o600)
+	d, err := sql.Open("sqlite", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	_, broken := d.Exec(`SELECT * FROM sqlite_schema`)
+	if db.Cause(broken) != db.Damaged {
+		t.Fatalf("%v is not an error about a damaged database", broken)
+	}
+	e.s.copied("", broken)
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("there is no copy to go back to, and the owner is told %+v", n)
+	}
+	made := time.Now()
+	if _, err := db.CopyIfDue(e.s.db, e.s.dataDir, made); err != nil {
+		t.Fatal(err)
+	}
+	e.s.copied("", broken)
+	n := e.notices(c)["damaged"]
+	if !strings.Contains(n.Text, "is damaged") || !strings.Contains(n.Text, "from "+made.Format("2 January 2006 at ")) || n.Done || n.At < made.Unix()-60 {
+		t.Errorf("the owner is told %+v", n)
+	}
+	if n := e.logged("could not copy what has been watched"); n != 1 {
+		t.Errorf("the log says it %d times", n)
+	}
+	e.s.copied("", errors.New("the network has gone")) // says nothing about it
+	if _, still := e.notices(c)["damaged"]; !still {
+		t.Error("another failure has made the owner's message go away")
+	}
+	e.s.copied("a copy.db", nil)
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("a good copy could be made, and the owner is told %+v", n)
 	}
 }
 
