@@ -415,11 +415,12 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 			f.DoVi, f.DoViBase = int(profile), max(0, min(int(base), 15))
 		}
 	}
-	if f.DoVi == 0 && f.Transfer == "" && f.Range == "pc" {
+	if f.DoVi == 0 && said(frame.Transfer) == "" && f.Range == "pc" {
 		// Dolby Vision has its profile written on the file. Where that was
 		// lost, as when a film was taken out of one file and put into
 		// another by an older program, the notes on the frames give it away.
-		// Profile 5 is the one that says nothing else about its colours.
+		// Profile 5 is the one whose frames say nothing else about their
+		// colours.
 		for _, d := range frame.SideData {
 			if strings.HasPrefix(d.Type, "Dolby Vision") {
 				f.DoVi = 5
@@ -461,6 +462,20 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 		pictureEnd = d // counted from zero on the file's clock, not from the picture's start
 	}
 	return f, pictureEnd, nil
+}
+
+// fileSays reads what a file says about its picture's colours, and fills
+// with it what the picture itself does not say.
+func (f *PictureFacts) fileSays(out []byte) {
+	var p probedPicture
+	if json.Unmarshal(out, &p) != nil || len(p.Streams) == 0 {
+		return
+	}
+	s := p.Streams[0]
+	f.Matrix, f.Primaries, f.Transfer = said(f.Matrix, s.Matrix), said(f.Primaries, s.Primaries), said(f.Transfer, s.Transfer)
+	if f.Range == "" && (s.Range == "tv" || s.Range == "pc") {
+		f.Range = s.Range
+	}
 }
 
 // parsePackets reads ffprobe's list of the picture's packets: when each is
@@ -542,7 +557,9 @@ const tailMs = 8000
 // first minute for how far apart the key frames are), and once more at
 // those last seconds for which sound tracks are still going there. No look
 // reads the film through, unless the film is a few seconds long or does not
-// say how long it is.
+// say how long it is. A film of which the first look finds nothing said
+// about its colours is asked once more for that, which reads its first few
+// lines and no more.
 func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, error) {
 	if ffprobe == "" {
 		return PictureFacts{}, errors.New("ffprobe is not available")
@@ -580,6 +597,18 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 	f, pictureEnd, err := parsePicture(out)
 	if err != nil {
 		return f, err
+	}
+	if f.Transfer == "" && f.Indexed() {
+		// Older versions of ffprobe report the colours that the picture
+		// states, and if it states none, none, although they may be written on
+		// the file: HDR would be taken for ordinary video. Told not to look at
+		// the picture, they report what is written on the file.
+		const own = "stream=color_range,color_space,color_primaries,color_transfer"
+		if out, err := run("-nofind_stream_info", "-show_entries", own); err == nil {
+			f.fileSays(out)
+		} else if ctx.Err() != nil {
+			return f, ctx.Err()
+		}
 	}
 	// Where the picture ends: where its own track says, if that is inside
 	// the file, and otherwise where the file does.

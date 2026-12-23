@@ -521,3 +521,81 @@ func TestWhereAMatroskaFileThatStartsLateEnds(t *testing.T) {
 		check("how long it is, as others do")
 	}
 }
+
+// What the real ffprobe finds out about pictures of the kinds that are more
+// than made smaller: HDR, Dolby Vision, and television's half-pictures.
+func TestTheKindOfPictureOfRealFiles(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	// A tape from a digital camcorder. Such files say nothing about
+	// half-pictures; it is marked on each frame.
+	tape := filepath.Join(t.TempDir(), "tape.avi")
+	runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "testsrc2=size=720x576:rate=50:duration=1", "-vf", "interlace=scan=bff:lowpass=0", "-c:v", "dvvideo", "-pix_fmt", "yuv420p", tape)
+	hdr := PictureFacts{Codec: "hevc", Pixels: "yuv420p10le", FieldOrder: "progressive", Range: "tv", Matrix: "bt2020nc", Primaries: "bt2020", Transfer: "smpte2084"}
+	hlg := hdr
+	hlg.Transfer = "arib-std-b67"
+	for name, want := range map[string]PictureFacts{
+		"hdr10":  hdr,
+		"hlg":    hlg,
+		"dolby5": {Codec: "hevc", Pixels: "yuv420p10le", Range: "pc", DoVi: 5}, // MP4 says nothing about half-pictures
+		"tv50i":  {Codec: "mpeg2video", Pixels: "yuv420p", FieldOrder: "tt", Range: "tv"},
+		tape:     {Codec: "dvvideo", Pixels: "yuv420p", FieldOrder: "bb"},
+	} {
+		path := name
+		if name != tape {
+			path = convertFilm(t, ffmpeg, name)
+		}
+		f, err := ProbePicture(context.Background(), ffprobe, path)
+		got := PictureFacts{Codec: f.Codec, Pixels: f.Pixels, FieldOrder: f.FieldOrder, Range: f.Range, Matrix: f.Matrix, Primaries: f.Primaries, Transfer: f.Transfer, DoVi: f.DoVi, DoViBase: f.DoViBase}
+		if got.Interlaced() && want.Interlaced() {
+			// The first letter is the half that is shown first, which is what
+			// counts. In which order they are stored is up to the encoder.
+			got.FieldOrder = got.FieldOrder[:1] + want.FieldOrder[1:]
+		}
+		if err != nil || got != want {
+			t.Errorf("%s (%v):\n got %+v\nwant %+v", filepath.Base(path), err, got, want)
+		}
+	}
+}
+
+// A film can say that it is HDR in the picture itself, on the file around
+// it, or in both places, and the two can disagree. It is taken for the same
+// thing each time, and made into the very same normal picture.
+func TestHDRIsFoundWhereverTheFilmSaysSo(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, name) }
+	runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2", "-vf", "format=yuv420p10le",
+		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", in("says nothing.mkv"))
+	// The same picture four times, with other words on it.
+	onFile := func(primaries, transfer, matrix string) []string {
+		return []string{"-color_primaries", primaries, "-color_trc", transfer, "-colorspace", matrix}
+	}
+	onPicture := []string{"-bsf:v", "hevc_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9"}
+	for name, words := range map[string][]string{
+		"both.mkv":              append(onFile("bt2020", "smpte2084", "bt2020nc"), onPicture...),
+		"only the file.mkv":     onFile("bt2020", "smpte2084", "bt2020nc"),
+		"only the file.mp4":     append(onFile("bt2020", "smpte2084", "bt2020nc"), "-tag:v", "hvc1"),
+		"only the picture.ts":   onPicture,
+		"the file is wrong.mkv": append(onFile("bt709", "bt709", "bt709"), onPicture...),
+	} {
+		runFfmpeg(t, ffmpeg, nil, append(append([]string{"-i", in("says nothing.mkv"), "-c", "copy"}, words...), in(name))...)
+	}
+	converted := func(name string) (Colour, []byte) {
+		spec, _ := convertSpec(t, ffprobe, in(name))
+		spec.AudioTrack = -1
+		return spec.Convert.Colour, toEncoder(t, ffmpeg, spec)
+	}
+	hdr, want := converted("both.mkv")
+	if hdr != (Colour{Light: PQ, Matrix: "bt2020nc", Primaries: "bt2020"}) {
+		t.Errorf("a film that says everywhere that it is HDR is taken for %+v", hdr)
+	}
+	for _, name := range []string{"only the file.mkv", "only the file.mp4", "only the picture.ts", "the file is wrong.mkv"} {
+		colour, got := converted(name)
+		if colour != hdr || len(got) == 0 || !bytes.Equal(got, want) {
+			t.Errorf("%s: taken for %+v, and made into another picture than when the film says it everywhere: %v", name, colour, !bytes.Equal(got, want))
+		}
+	}
+	if colour, got := converted("says nothing.mkv"); colour.Light != NormalLight || bytes.Equal(got, want) {
+		t.Errorf("a film that says nothing is taken for %+v, and becomes the same picture: %v", colour, bytes.Equal(got, want))
+	}
+}
