@@ -99,6 +99,7 @@ func (s *Server) setPassword(user, hash, was, end string, args ...any) (int, err
 		return 0, err
 	}
 	s.ended(done)
+	s.limiter.replaced(user)
 	return len(done), nil
 }
 
@@ -125,11 +126,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Counted for the account, not for the device: whoever has got hold of
 	// a phone that is signed in gets five guesses, however they send them.
-	right, answered := s.tryPassword(w, r, "the password of "+u.ID, u.ID, was, in.Current)
-	if answered {
+	switch s.tryPassword(w, r, "the password of "+u.ID, passwordTry{whom: u.ID, hash: was, given: in.Current}) {
+	case tryAnswered:
 		return
-	}
-	if !right {
+	case tryWrong, tryWrongAgain:
 		writeErr(w, http.StatusForbidden, "That is not the password you have now, so nothing was changed.")
 		return
 	}
@@ -225,6 +225,7 @@ func (s *Server) handleAddPerson(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.limiter.replaced(id) // they may have tried to sign in before there was anybody by that name
 	s.log.Printf("the owner added a person")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }

@@ -193,12 +193,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "Could not sign in. Try again.")
 		return
 	}
-	right, answered := s.tryPassword(w, r, triesFrom(r), id, hash, in.Password)
-	if answered {
+	switch s.tryPassword(w, r, triesFrom(r), passwordTry{name: in.Name, whom: id, hash: hash, given: in.Password}) {
+	case tryAnswered:
 		return
-	}
-	if !right {
+	case tryWrong:
 		s.log.Printf("failed sign-in from %s", clientIP(r))
+		fallthrough
+	case tryWrongAgain: // the log tells of it already
 		writeErr(w, http.StatusUnauthorized, "Wrong user name or password.")
 		return
 	}
@@ -294,7 +295,7 @@ func (s *Server) handleClientEvent(w http.ResponseWriter, r *http.Request) {
 		s.db.QueryRow(`SELECT f.rel_path FROM versions v JOIN files f ON f.version_id=v.id WHERE v.item_id=? LIMIT 1`, in.ItemID).Scan(&ev.File)
 	}
 	s.events.add(ev)
-	s.log.Printf("client event %s: %s", ev.Kind, ev.Detail)
+	s.log.Printf("client event %s: %s", oneLine(ev.Kind), oneLine(ev.Detail))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

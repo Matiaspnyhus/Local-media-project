@@ -456,8 +456,12 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, ha
 	secret, tokenHash := auth.NewToken()
 	now := time.Now().Unix()
 	device := clip(r.UserAgent(), 300)
-	res, err := s.db.Exec(`INSERT INTO sessions(id, token_hash, user_id, device_name, created_at, last_seen_at)
-		SELECT ?, ?, id, ?, ?, ? FROM users WHERE id=? AND password_hash=?`, newID(), tokenHash, device, now, now, userID, hash)
+	name, err := s.nameKept(userID, device)
+	if err != nil { // not worth refusing a sign-in for
+		s.log.Printf("the name of a program could not be looked up: %s", s.pathless(err.Error()))
+	}
+	res, err := s.db.Exec(`INSERT INTO sessions(id, token_hash, user_id, device_name, given_name, created_at, last_seen_at)
+		SELECT ?, ?, id, ?, ?, ?, ? FROM users WHERE id=? AND password_hash=?`, newID(), tokenHash, device, name, now, now, userID, hash)
 	if err != nil {
 		return err
 	}

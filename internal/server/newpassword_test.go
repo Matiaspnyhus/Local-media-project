@@ -182,8 +182,8 @@ func TestWrongTriesNeverStandInTheWayOfANewPassword(t *testing.T) {
 	e.setup()
 	waitsAtMost(t, 50*time.Millisecond)
 	for i := 0; i < 20; i++ {
-		e.login(local, "owner", "a guess")
-		e.login(remote, "owner", "a guess")
+		e.login(local, "owner", fmt.Sprintf("a guess %d", i))
+		e.login(remote, "owner", fmt.Sprintf("a guess %d", i))
 	}
 	e.want("the right password at the PC after twenty wrong ones", 429, e.login(local, "owner", "a good password"))
 	// Wrong codes are not counted at all.
@@ -326,6 +326,27 @@ func TestAnotherCopyCanAskForTheCode(t *testing.T) {
 	}
 	if _, err := os.Stat(log); err != nil {
 		t.Errorf("the log folder: %v", err)
+	}
+
+	// Nor can the proof lead to a file that is really there. The program
+	// would take it for the proof, and delete it.
+	for file, proofs := range map[string][]string{
+		filepath.Join(e.s.dataDir, "other.ask"):               {"/../other", `\..\other`, "x/../other"},
+		filepath.Join(e.s.dataDir, "logs", "other.ask"):       {"/../logs/other", `\..\logs\other`},
+		filepath.Join(filepath.Dir(e.s.dataDir), "other.ask"): {"/../../other", `\..\..\other`, "x/../../other"},
+		filepath.Join(e.s.dataDir, "new-password-x.ask"):      {"x"},
+	} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range proofs {
+			if got := ask(local, bad); got != 403 {
+				t.Errorf("with %q, where %s is: %d", bad, filepath.Base(file), got)
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Fatalf("%q had a file deleted that is no proof: %v", bad, err)
+			}
+		}
 	}
 }
 

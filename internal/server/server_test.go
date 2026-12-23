@@ -470,7 +470,7 @@ func TestWrongPasswordsAreSlowedDown(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	for i := 0; i < loginMaxFails; i++ {
-		if w := e.do("POST", "/api/login", remote, nil, map[string]string{"name": "owner", "password": "wrong"}); w.Code != 401 {
+		if w := e.do("POST", "/api/login", remote, nil, map[string]string{"name": "owner", "password": "wrong" + strconv.Itoa(i)}); w.Code != 401 {
 			t.Fatalf("try %d: %d", i, w.Code)
 		}
 	}

@@ -44,7 +44,7 @@ func newLogger(dataDir string, out io.Writer) (*logger, error) {
 }
 
 func (l *logger) Printf(format string, args ...any) {
-	line := time.Now().UTC().Format("2006-01-02T15:04:05Z") + " " + fmt.Sprintf(format, args...) + "\n"
+	line := time.Now().UTC().Format("2006-01-02T15:04:05Z") + " " + setIn.Replace(fmt.Sprintf(format, args...)) + "\n"
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.file.WriteString(line)
@@ -52,6 +52,14 @@ func (l *logger) Printf(format string, args ...any) {
 		io.WriteString(l.out, line)
 	}
 }
+
+// setIn moves all lines of a message but the first in from the edge. Only
+// the program begins a line there, with the time. What it writes down may
+// hold line breaks that are not its own (in what somebody's page reports, in
+// what a helper complains of, in a film's name), and what comes after one
+// must not pass for something the program said.
+var setIn = strings.NewReplacer("\r\n", "\n    ", "\n", "\n    ", "\r", "\n    ", "\v", "\n    ", "\f", "\n    ",
+	"\u0085", "\n    ", "\u2028", "\n    ", "\u2029", "\n    ")
 
 var (
 	reIPv4  = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
