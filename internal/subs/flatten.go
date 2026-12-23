@@ -476,6 +476,11 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 		c := raw[i]
 		if c != '{' {
 			begun = true
+			if now.timing == "" {
+				// In no syllable. If it was said when the next begins ("\kt"),
+				// these letters have used that up.
+				now.sung = 0
+			}
 		}
 		switch {
 		case c == '{':
