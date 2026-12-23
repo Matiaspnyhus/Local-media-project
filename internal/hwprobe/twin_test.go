@@ -273,71 +273,108 @@ func TestTwin(t *testing.T) {
 	}
 }
 
-// Now with a mistake in each path. The check that is there for it has to notice
-// it, and those that are not may stay quiet.
+// Now with mistakes, one after the other. The check that is there for a mistake
+// has to notice it, and those that are there for something else have to stay
+// quiet.
+//
+// All of them are made in one test, in an order of its own, so that the
+// processor's films are made only once: it is the most work any test here does.
 func TestMistakesAreNoticed(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	type mistake struct {
-		name string
-		want []string // what has to stand against the path
+		name, path, film string
+		want             []string // what has to stand against the path
+		may              []string // and what may
 	}
-	for _, c := range []struct {
-		film        string
-		encode, all mistake // in nvidia-encode and in nvidia-full
-		until       string  // the step before which it may end
-	}{
-		{"sdr", mistake{"no key frames asked for", []string{notKeys}}, mistake{"the card counts for itself", []string{notKeys}}, stageProcessorHDR},
-		{"sdr", mistake{"a key frame at every new scene", []string{notKeys}}, mistake{"frames stored out of order", []string{notOrder, notTimes}}, stageProcessorHDR},
-		{"sdr", mistake{"a clock of its own", []string{notTimes}}, mistake{"another size after a jump", []string{notHeader}}, stageProcessorHDR},
-		{"sdr", mistake{"the picture is one frame late", []string{notPicture}}, mistake{"two colours changed over", []string{notPicture}}, stageProcessorHDR},
-		{"sdr", mistake{"far too many bits", []string{notRate}}, mistake{"far too slow", []string{notSpeed}}, stageNvidiaCloser},
-		{"hdr", mistake{}, mistake{"wide colours left as they are", []string{notSure}}, stageSpeeds},
-		{"hdr", mistake{}, mistake{"HDR not made normal", []string{notPicture}}, stageSpeeds},
-	} {
-		s := standIn{How: "twin", Real: ffmpeg, Faults: map[string]string{nvidiaEncode: c.encode.name, nvidiaFull: c.all.name}}
-		stop, cancel := context.WithCancelCause(context.Background())
-		o := options(t, s.use(t), ffprobe)
-		o.Progress = func(p Progress) {
-			if p.Stage == c.until {
-				cancel(ErrStopped)
-			}
-		}
-		r, err := runTest(stop, o, twinBench())
-		if err != nil {
-			t.Fatal(err)
-		}
-		cancel(nil)
-		if c.film == "hdr" && !slices.Contains(r.Converter.Filters, "tonemapx") {
-			t.Logf("%s: not with this converter", c.all.name)
-			continue
-		}
+	list := []mistake{
+		{"no key frames asked for", nvidiaEncode, "sdr", []string{notKeys}, nil},
+		{"the card counts for itself", nvidiaFull, "sdr", []string{notKeys}, nil},
+		{"a key frame at every new scene", nvidiaEncode, "sdr", []string{notKeys}, nil},
+		{"frames stored out of order", nvidiaFull, "sdr", []string{notOrder, notTimes}, nil},
+		{"a clock of its own", nvidiaEncode, "sdr", []string{notKeys, notTimes, notPicture}, nil},
+		{"another size after a jump", nvidiaFull, "sdr", []string{notHeader, notPicture, notJoin}, nil},
+		{"the picture is one frame late", nvidiaEncode, "sdr", []string{notPicture, notJoin}, nil},
+		{"two colours changed over", nvidiaFull, "sdr", []string{notPicture, notJoin}, nil},
+		{"far too many bits", nvidiaEncode, "sdr", []string{notRate}, nil},
+		// (For this one the speed is measured. It says nothing about any other.)
+		{"far too slow", nvidiaFull, "sdr", []string{notSpeed}, nil},
+		{"wide colours left as they are", nvidiaFull, "hdr", []string{notSure}, []string{notJoin}},
+		{"HDR not made normal", nvidiaFull, "hdr", []string{notPicture, notJoin}, nil},
+	}
+	twin := func(faults map[string]string) string {
+		return standIn{How: "twin", Real: ffmpeg, Faults: faults}.use(t)
+	}
+
+	seen := 0
+	look := func(r *Report, m mistake) {
 		g := readingOf(r)
-		if words := g.broken(c.film); len(words) > 0 {
-			t.Errorf("%s: the processor's own film has something against it: %q", c.all.name, words)
+		if words := g.broken(m.film); len(words) > 0 {
+			t.Errorf("%s: the processor's own film has something against it: %q", m.name, words)
 		}
-		for path, m := range map[string]mistake{nvidiaEncode: c.encode, nvidiaFull: c.all} {
-			if m.name == "" {
-				continue
-			}
-			words := g.against(path, c.film)
-			for _, w := range m.want {
-				if !slices.Contains(words, w) {
-					t.Errorf("%s: nothing noticed it. Against it stand %q", m.name, words)
-				}
-			}
-			var seen []string
-			for _, e := range r.Runs {
-				if strings.HasPrefix(e.ID, path+"/"+c.film) {
-					seen = append(seen, fmt.Sprintf("%s: key frames %v, missing %v, extra %v, %d kbit", e.ID, e.KeysMs, e.MissingMs, e.ExtraMs, e.AverageKbit))
-				}
-			}
-			for _, x := range r.Comparisons {
-				if strings.HasPrefix(x.ID, path+"/"+c.film) {
-					seen = append(seen, fmt.Sprintf("%s: %.1f, at worst %.1f", x.ID, x.Average, x.Lowest))
-				}
-			}
-			t.Logf("%s: %q\n    %s", m.name, words, strings.Join(seen, "\n    "))
+		words := slices.DeleteFunc(unmeasured(g.against(m.path, m.film)), func(w string) bool { return w == notMade })
+		if slices.Contains(m.want, notSpeed) {
+			words = slices.DeleteFunc(g.against(m.path, m.film), func(w string) bool { return w != notSpeed })
 		}
+		for _, w := range m.want {
+			if !slices.Contains(words, w) {
+				t.Errorf("%s: %q does not stand against it, only %q", m.name, w, words)
+			}
+		}
+		for _, w := range words {
+			if !slices.Contains(m.want, w) && !slices.Contains(m.may, w) {
+				t.Errorf("%s: %q stands against it, and that is not what is wrong", m.name, w)
+			}
+		}
+		var figures []string
+		for _, kind := range []string{"whole", "jump"} {
+			id := m.path + "/" + m.film + "/" + kind
+			e := g.runs[id]
+			figures = append(figures, fmt.Sprintf("%s: key frames %v, missing %v, extra %v, %d kbit", kind, e.KeysMs, e.MissingMs, e.ExtraMs, e.AverageKbit))
+			for _, with := range []string{"picture", "join"} {
+				if x := g.like[id+":"+with]; x != nil {
+					figures = append(figures, fmt.Sprintf("%s:%s: %.1f, at worst %.1f", kind, with, x.Average, x.Lowest))
+				}
+			}
+		}
+		t.Logf("%s: %q\n    %s", m.name, words, strings.Join(figures, "\n    "))
+		seen++
+	}
+
+	b := twinBench()
+	b.order = func(films map[string]*film) []step {
+		sdr, hdr := films["sdr"], films["hdr"]
+		tasks := slices.Concat(filmTask(sdr), group(software, sdr), []task{speedTask(software, sdr, "speed", way{})}, filmTask(hdr), group(software, hdr))
+		for _, m := range list {
+			f := films[m.film]
+			tasks = append(tasks, task{do: func(x *test) {
+				// What was compared for the mistake before this one is not this one's.
+				x.r.Comparisons = slices.DeleteFunc(x.r.Comparisons, func(c *Comparison) bool { return strings.HasPrefix(c.ID, m.path+"/") })
+				twin(map[string]string{m.path: m.name})
+			}})
+			tasks = append(tasks, group(m.path, f)...)
+			if slices.Contains(m.want, notSpeed) {
+				tasks = append(tasks, speedTask(m.path, f, "speed", way{}))
+			}
+			tasks = append(tasks, task{do: func(x *test) {
+				if f.light != ordinary && x.lacks("tonemapx") {
+					t.Logf("%s: not with this converter", m.name)
+					return
+				}
+				look(x.r, m)
+			}})
+		}
+		return []step{{stageNvidiaCloser, tasks}}
+	}
+	o := options(t, twin(nil), ffprobe)
+	r, err := runTest(context.Background(), o, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.State != stateFinished || seen < 10 {
+		t.Errorf("it ended as %s, and %d mistakes were looked at", r.State, seen)
+	}
+	if left := filesIn(t, o.WorkDir); len(left) > 0 {
+		t.Errorf("left behind: %q", left)
 	}
 }
 
