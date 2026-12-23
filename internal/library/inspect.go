@@ -281,6 +281,8 @@ func storeProbe(d *sql.DB, fileID string, at stamp, r probe.Result) error {
 	return tx.Commit()
 }
 
+const printBatch = 100 // files at a time
+
 var printRest = time.Second // (a variable, so that tests need not wait)
 
 // PrintPending takes the fingerprints that are missing or out of date, a
@@ -297,7 +299,7 @@ func PrintPending(ctx context.Context, d *sql.DB, enough func() bool) error {
 	}
 	for began := time.Now(); len(list) > 0 && ctx.Err() == nil; began = time.Now() {
 		n := 1
-		for n < min(100, len(list)) && list[n].lib == list[0].lib {
+		for n < min(printBatch, len(list)) && list[n].lib == list[0].lib {
 			n++
 		}
 		var rels []string
@@ -318,6 +320,9 @@ func PrintPending(ctx context.Context, d *sql.DB, enough func() bool) error {
 			if list = list[n:]; len(list) > 0 {
 				if enough() {
 					return nil
+				}
+				if n < printBatch {
+					continue // the last few of one library folder: on to the next
 				}
 				select {
 				case <-time.After(min(max(time.Since(began), printRest), 2*time.Second)):
