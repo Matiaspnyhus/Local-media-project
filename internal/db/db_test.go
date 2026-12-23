@@ -232,6 +232,47 @@ func TestWhatKeepsTheProgramFromStartingIsSaidPlainly(t *testing.T) {
 	}
 }
 
+// A disk without any room at all, as opposed to one with a little: then
+// SQLite cannot even make the small file it keeps beside the database, and
+// says that by another number. LM_SMALL_DISK names an empty folder on a disk
+// of its own with some megabytes (as root on Linux: an ext4 image of 12 MB,
+// mounted in "unshare -m").
+func TestADiskWithNoRoomAtAll(t *testing.T) {
+	disk := os.Getenv("LM_SMALL_DISK")
+	if disk == "" {
+		t.Skip("LM_SMALL_DISK is not set")
+	}
+	dir := filepath.Join(disk, "data")
+	watched(t, dir, 42000)
+	photos := filepath.Join(disk, "photos")
+	f, err := os.Create(photos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1 << 16, 1 << 12, 1} {
+		for b := make([]byte, n); err == nil; {
+			_, err = f.Write(b)
+		}
+		err = nil
+	}
+	f.Close()
+	if _, err := Open(dir); err == nil {
+		t.Error("it starts, so the disk is not full")
+	} else {
+		t.Log(err)
+		plain(t, err, "is full", "Make some room on it", dir)
+	}
+	os.Truncate(photos, 0)
+	d, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if place := placeIn(t, d); place != 42000 || noteIn(d) != nil {
+		t.Errorf("with room again, the place is %d and the note %+v", place, noteIn(d))
+	}
+}
+
 func TestNewerDatabaseIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	d, err := Open(dir)
