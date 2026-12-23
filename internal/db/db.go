@@ -392,7 +392,7 @@ func migrate(d *sql.DB, dataDir string) error {
 	if have == want {
 		return nil
 	}
-	if have > 0 {
+	if have > 0 && dataDir != "" { // "" is for a copy: what it was made from is still there
 		if _, err := Backup(d, dataDir, have); err != nil {
 			return fmt.Errorf("this version has to change %s, and makes a copy of it before it does. That copy could not be made, so nothing was changed: %w", theFile, err)
 		}
