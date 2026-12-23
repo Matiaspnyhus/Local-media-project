@@ -2,6 +2,8 @@ package hls
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -114,13 +116,7 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 			t.Errorf("%s: %v", c.what, err)
 			continue
 		}
-		a := args(Spec{Path: "x", Grid: g, AudioTrack: -1, Convert: &conv}, 0, 8, 60)
-		got := ""
-		for i := range a {
-			if a[i] == "-filter_complex" {
-				got = strings.TrimSuffix(strings.TrimPrefix(a[i+1], "[0:v:0]"), "[v]")
-			}
-		}
+		got := strings.TrimSuffix(strings.TrimPrefix(stepsOf(t, Spec{Path: "x", Grid: g, AudioTrack: -1, Convert: &conv}), "[0:v:0]"), "[v]")
 		if got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.what, got, c.want)
 		}
@@ -141,6 +137,42 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 	} {
 		if g, conv, err := Prepare(c.film, c.a, at1080); err != c.want || g.Valid() || conv.Num != 0 {
 			t.Errorf("%s: %v with a list of %d cuts, want %v and nothing", what, err, len(g.Cuts), c.want)
+		}
+	}
+}
+
+// The script that measures how fast a PC converts takes a picture through the
+// steps that are really run. It has them written out, so that it can be used
+// anywhere there is an ffmpeg, and would otherwise measure what the program
+// used to do.
+func TestTheSpeedScriptMeasuresWhatIsRun(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join("..", "..", "packaging", "speed-probe.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noTonemapx := shippedFfmpeg
+	noTonemapx.Tonemapx = false
+	for _, c := range []struct {
+		name string
+		film PictureFacts
+		a    Abilities
+	}{
+		{"STEPS_HD", PictureFacts{Codec: "h264", Width: 1920, Height: 1080, RateNum: 24000, RateDen: 1001, Matrix: "bt709", Primaries: "bt709", Transfer: "bt709"}, shippedFfmpeg},
+		{"STEPS_OLD", PictureFacts{Codec: "mpeg4", Width: 720, Height: 576, RateNum: 25, RateDen: 1}, shippedFfmpeg},
+		{"STEPS_TV", PictureFacts{Codec: "h264", Width: 1920, Height: 1080, RateNum: 25, RateDen: 1, FieldOrder: "tt", Matrix: "bt709", Primaries: "bt709", Transfer: "bt709"}, shippedFfmpeg},
+		{"STEPS_TONEMAPX", PictureFacts{Codec: "hevc", Width: 3840, Height: 2160, RateNum: 24000, RateDen: 1001, Transfer: "smpte2084"}, shippedFfmpeg},
+		{"STEPS_ZSCALE", PictureFacts{Codec: "hevc", Width: 3840, Height: 2160, RateNum: 24000, RateDen: 1001, Transfer: "smpte2084"}, noTonemapx},
+	} {
+		c.film.LastMs, c.film.EndMs = 9960, 10000
+		g, conv, err := Prepare(c.film, c.a, at1080)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		steps := strings.TrimSuffix(strings.TrimPrefix(stepsOf(t, Spec{Path: "x", Grid: g, AudioTrack: -1, Convert: &conv}), "[0:v:0]"), "[v]")
+		line := c.name + `="` + strings.Replace(steps, fmt.Sprintf("scale=%d:%d:", conv.W, conv.H), "scale=SIZE:", 1) + "\"\n"
+		if !strings.Contains(strings.ReplaceAll(string(script), "\r", ""), "\n"+line) {
+			t.Errorf("packaging/speed-probe.sh measures something else. What is run now, as it should stand there:\n%s", line)
 		}
 	}
 }
