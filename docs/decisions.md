@@ -417,7 +417,7 @@ The owner chose look B of `docs/design/look-round-1.md`, the film shelf. This is
 - *The colours stand twice in `styles.css`*, once for the day and once for the evening (also used for televisions and while a film is open). `main.tsx` says which holds. Before, there were three copies.
 - *The line under a wrong password* says "Use the ones chosen when Local Media was set up". That is true while there is one account; when M6 gives others in the household their own, it needs other words.
 
-**Not changed:** the icon of the Windows program and its tray (`cmd/localmedia/icon.ico`) is still the older blue one.
+**The icon of the Windows program** (`cmd/localmedia/icon.ico`: beside the clock, in the Start menu, on the installer) shows the same mark. `packaging/draw-icon.mjs` draws it; the small sizes are drawn on their own pixel grid, because a shrunk drawing turns to mud at 16 pixels. It has not been seen on a real PC yet.
 
 **Not checked:** Safari's engine, Chromium 87, a screen reader, a real television, Windows. The pictures were taken in the Chromium of the build machine; the television ones in the same Chromium under a television's name.
 
