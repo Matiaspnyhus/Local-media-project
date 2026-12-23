@@ -141,15 +141,21 @@ func (f PictureFacts) Interlaced() bool {
 //
 // It cannot be needed in formats whose frames ffmpeg never hands out woven
 // together (HEVC, which stores half-pictures one by one, would be damaged by
-// it), nor in a picture stored as RGB. And it cannot help a picture that is
-// to be turned: ffmpeg does that before any other step, and what were lines
-// are then columns.
+// it), nor in a picture stored as RGB, or in nothing but grey: no television
+// does that, and older versions of the step do not know every such kind. Nor
+// in a picture of only a few lines or columns, which the step refuses. And it
+// cannot help a picture that is to be turned: ffmpeg does that before any
+// other step, and what were lines are then columns.
 func (f PictureFacts) mayInterlace() bool {
 	switch f.Codec {
 	case "hevc", "vvc", "av1", "vp8", "vp9":
 		return false
 	}
-	return f.Rotation == 0 && !f.rgb()
+	const few = 16
+	if f.Width > 0 && f.Width < few || f.Height > 0 && f.Height < few {
+		return false
+	}
+	return f.Rotation == 0 && !f.rgb() && !f.grey()
 }
 
 // The lead-in: how long before a chunk the converter is started, so that
@@ -434,6 +440,14 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 		}
 	}
 	f.Matrix, f.Primaries, f.Transfer = said(frame.Matrix, s.Matrix), said(frame.Primaries, s.Primaries), said(frame.Transfer, s.Transfer)
+	if s.Transfer == "arib-std-b67" && strings.HasPrefix(f.Transfer, "bt2020-") {
+		// European television says of its HDR that it is wide colour without
+		// HDR, for the sake of older sets, and beside it, in a note, what it
+		// really is. Where a recording begins in the middle of things, an
+		// older ffprobe has not come by the note yet when it shows the first
+		// frame, but has when it speaks of the whole.
+		f.Transfer = s.Transfer
+	}
 	switch r := said(frame.Range, s.Range); r {
 	case "tv", "pc":
 		f.Range = r

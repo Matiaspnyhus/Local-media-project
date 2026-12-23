@@ -288,7 +288,12 @@ func TestAConvertedFilmHasTheColoursOfTheFilm(t *testing.T) {
 		{"a phone's P3", 320, 180, in709.with(func(s *space) { s.primaries = xyP3 }), "yuv420p", p + "smpte432:color_trc=bt709:colorspace=bt709:range=tv", asFFV1},
 		{"ten bits, with twice the colour", 320, 180, in709.with(func(s *space) { s.bits = 10 }), "yuv420p10le", "format=yuv422p10le," + p + "bt709:color_trc=bt709:colorspace=bt709:range=tv", asFFV1},
 		{"a recording of a computer's screen", 320, 180, in709, "rgb24", "", []string{"-c:v", "libx264rgb", "-qp", "0"}},
+		{"an old clip with a palette", 320, 180, in709, "pal8", "", []string{"-c:v", "png"}},
+		{"HD that says it is stored as RGB, and is not", 1280, 720, in709, "yuv420p", "", append([]string{"-bsf:v", "h264_metadata=matrix_coefficients=0"}, asH264...)},
+		{"HD in VP8, of which ffmpeg says BT.601 whatever it is", 1280, 720, in709, "yuv420p", "", []string{"-c:v", "libvpx", "-crf", "4", "-qmin", "0", "-qmax", "4", "-b:v", "40M", "-deadline", "realtime", "-cpu-used", "8"}},
+		{"a small film in VP8", 640, 360, inNTSC, "yuv420p", "", []string{"-c:v", "libvpx", "-crf", "4", "-qmin", "0", "-qmax", "4", "-b:v", "40M", "-deadline", "realtime", "-cpu-used", "8"}},
 	} {
+		isRGB := c.pixels == "rgb24" || c.pixels == "pal8"
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			// The colours as this kind of film has them.
@@ -298,7 +303,24 @@ func TestAConvertedFilmHasTheColoursOfTheFilm(t *testing.T) {
 				stored = append(stored, each(turn(each(v, func(x float64) float64 { return toLight(x / 255) })), func(x float64) float64 { return min(1, max(0, fromLight(x))) }))
 			}
 			var frame []byte
-			if c.pixels == "rgb24" {
+			switch c.pixels {
+			case "pal8":
+				// The number of the patch for each pixel, and then the list of
+				// 256 colours, each as blue, green, red and nothing.
+				for y := range c.h {
+					for x := range c.w {
+						frame = append(frame, byte(y*3/c.h*patchesInARow+x*patchesInARow/c.w))
+					}
+				}
+				list := make([]byte, 256*4)
+				for n, v := range stored {
+					for i := range 3 {
+						list[4*n+i] = byte(math.Round(255 * v[2-i]))
+					}
+					list[4*n+3] = 255
+				}
+				frame = append(frame, list...)
+			case "rgb24":
 				for y := range c.h {
 					for x := range c.w {
 						for _, v := range stored[y*3/c.h*patchesInARow+x*patchesInARow/c.w] {
@@ -306,7 +328,7 @@ func TestAConvertedFilmHasTheColoursOfTheFilm(t *testing.T) {
 						}
 					}
 				}
-			} else {
+			default:
 				var codes [][3]uint16
 				for _, v := range stored {
 					codes = append(codes, c.as.codes(t, v))
@@ -315,7 +337,7 @@ func TestAConvertedFilmHasTheColoursOfTheFilm(t *testing.T) {
 			}
 			spec, facts := convertSpec(t, ffprobe, patchFilm(t, ffmpeg, c.pixels, c.w, c.h, frame, c.tags, "patches.mkv", c.codec))
 			spec.AudioTrack = -1
-			if spec.Convert.Colour.Full != c.as.full || spec.Convert.Colour.RGB != (c.pixels == "rgb24") {
+			if spec.Convert.Colour.Full != c.as.full || spec.Convert.Colour.RGB != isRGB {
 				t.Errorf("the film is taken for %+v, by %+v", spec.Convert.Colour, facts)
 			}
 			got := shown(t, ffmpeg, ffprobe, spec, len(visible))
@@ -325,6 +347,66 @@ func TestAConvertedFilmHasTheColoursOfTheFilm(t *testing.T) {
 				t.Errorf("a patch of %.0f is shown as %.1f once the film is converted\nthe film: %+v", visible[at], got[at], facts)
 			}
 		})
+	}
+}
+
+// Some films in black and white have nothing stored but how bright each point
+// is. Their greys come out as they are: neither washed out nor with a tint,
+// in however many bits they are stored, made smaller or not, and in HDR.
+func TestAFilmInNothingButGreyKeepsItsGreys(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
+	const p = "setparams=color_primaries="
+	ten := func(s *space) { s.bits = 10 }
+	for _, c := range []struct {
+		name   string
+		as     space
+		pixels string
+		tags   string
+		codec  []string
+	}{
+		{"in 8 bits", in709, "gray", p + "bt709:color_trc=bt709:colorspace=bt709:range=tv", asHEVC},
+		{"in 10 bits", in709.with(ten), "gray10le", "setparams=range=tv", asHEVC},
+		{"in 10 bits and no format of today", in709.with(ten), "gray10le", "setparams=range=tv", asFFV1},
+		{"in full range", in709.with(func(s *space) { s.full = true }), "gray", "", []string{"-c:v", "png"}},
+		{"in HDR10", in2020, "gray10le", p + "bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv", asHEVC},
+	} {
+		// What is stored, and what it is to be shown as.
+		light, ways, off := NormalLight, []Tone{NoTone}, 2.0
+		var codes [][3]uint16
+		var want []rgb
+		if c.as.primaries == xy2020 {
+			// (On the way there the newer scaler adds up to four to the 1,023
+			// of a number in 10 bits.)
+			light, ways, off = PQ, toneWays(t, PQ), 3
+			for _, g := range greys {
+				v := pq(g.nits)
+				codes, want = append(codes, c.as.codes(t, rgb{v, v, v})), append(want, rgb{g.shown, g.shown, g.shown})
+			}
+		} else {
+			for _, v := range visible[:8] {
+				codes, want = append(codes, c.as.codes(t, each(v, func(x float64) float64 { return x / 255 }))), append(want, v)
+			}
+		}
+		const w, h = 640, 360
+		frame := paint(w, h, c.as.bits, codes)[:w*h*((c.as.bits+7)/8)] // the brightness, and no more
+		spec, facts := convertSpec(t, ffprobe, patchFilm(t, ffmpeg, c.pixels, w, h, frame, c.tags, "grey.mkv", c.codec))
+		spec.AudioTrack = -1
+		if k := spec.Convert.Colour; facts.Pixels != c.pixels || !k.Grey || k.RGB || k.Full != c.as.full || k.Light != light {
+			t.Errorf("%s: taken for %+v, by %+v", c.name, k, facts)
+		}
+		for _, way := range ways {
+			for _, lines := range []int{h, h / 2} {
+				conv := *spec.Convert
+				conv.Tone, conv.W, conv.H, spec.Convert = way, w*lines/h, lines, &conv
+				got := shown(t, ffmpeg, ffprobe, spec, len(want))
+				worst, at := furthest(got, want)
+				t.Logf("%s, way %d, at %d lines: furthest off by %.1f of 255: %.0f shown as %.1f", c.name, way, lines, worst, want[at][0], got[at])
+				if worst > off {
+					t.Errorf("%s, way %d, at %d lines: a grey of %.0f is shown as %.1f\nthe film: %+v", c.name, way, lines, want[at][0], got[at], facts)
+				}
+			}
+		}
 	}
 }
 

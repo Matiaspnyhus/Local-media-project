@@ -104,6 +104,27 @@ func TestHalfPicturesBecomeWholeOnes(t *testing.T) {
 	}
 }
 
+// Not even a film of a few pixels stops the converter, though one of its
+// steps refuses pictures as small as that.
+func TestAFilmOfAFewPixelsIsConverted(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	t.Parallel() // side by side with the others that make their own films, to save time
+	dir := t.TempDir()
+	for _, size := range []string{"2x2", "4x4", "8x6", "14x16", "16x14", "16x16"} {
+		film := filepath.Join(dir, size+".mkv")
+		runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "color=gray:s="+size+":r=25:d=1,format=yuv420p", "-c:v", "rawvideo", film)
+		spec, _ := convertSpec(t, ffprobe, film)
+		spec.AudioTrack = -1
+		if fmt.Sprintf("%dx%d", spec.Convert.W, spec.Convert.H) != size {
+			t.Errorf("a film of %s is converted to %d by %d", size, spec.Convert.W, spec.Convert.H)
+		}
+		out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets", "-of", "csv=p=0:s=x", convertedOnce(t, ffmpeg, spec)).Output()
+		if got := strings.TrimSpace(string(out)); err != nil || got != size+"x25" {
+			t.Errorf("a film of 25 frames of %s comes out as %q (%v)", size, got, err)
+		}
+	}
+}
+
 // A film whose frames are whole and whose colours are the usual ones goes
 // through the steps meant for other films as if they were not there: what
 // comes out is the same to the last byte as if it had only been made
