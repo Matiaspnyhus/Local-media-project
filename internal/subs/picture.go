@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -245,7 +246,7 @@ top:
 			return facts, errNoCaptions
 		}
 		id, size, body, err := ebmlHeader(r, off)
-		if err != nil || size == unknownSize || body+size > end {
+		if err != nil || size == unknownSize || size > end-body {
 			if whole {
 				return facts, errNotWhole
 			}
@@ -321,6 +322,31 @@ top:
 		return facts, errors.New("the Matroska file describes no track")
 	}
 	return facts, nil
+}
+
+// keepMKS looks at a picture track that ffmpeg copied into a Matroska file,
+// which is kept as it is.
+func keepMKS(path string) (facts, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = errNotWhole
+	}
+	if err != nil {
+		return noFacts, err
+	}
+	defer file.Close()
+	if err := file.Sync(); err != nil {
+		return noFacts, err
+	}
+	st, err := file.Stat()
+	if err != nil {
+		return noFacts, err
+	}
+	made := facts{size: st.Size()}
+	if made.PictureFacts, err = readMKS(file, st.Size(), true); err != nil {
+		return noFacts, fmt.Errorf("%w: %w", errNotWhole, err)
+	}
+	return made, nil
 }
 
 // mksAbout is what a Matroska file says about itself near its top.
@@ -443,7 +469,7 @@ func ebmlHeader(r io.ReaderAt, off int64) (id uint32, size, data int64, err erro
 func ebmlWalk(r io.ReaderAt, from, to int64, fn func(id uint32, at, n int64) bool) error {
 	for off := from; off < to; {
 		id, size, data, err := ebmlHeader(r, off)
-		if err != nil || size == unknownSize || data+size > to {
+		if err != nil || size == unknownSize || size > to-data {
 			return errNotWhole
 		}
 		if !fn(id, data, size) {
@@ -457,13 +483,19 @@ func ebmlWalk(r io.ReaderAt, from, to int64, fn func(id uint32, at, n int64) boo
 // ebmlChildren calls fn for each element inside b. It says whether b was
 // made of whole elements from its first byte to its last.
 func ebmlChildren(b []byte, fn func(id uint32, body []byte)) bool {
+	return ebmlChildrenAt(b, func(id uint32, body []byte, _ int64) { fn(id, body) })
+}
+
+// ebmlChildrenAt is the same, and also says where in b each element's
+// content begins.
+func ebmlChildrenAt(b []byte, fn func(id uint32, body []byte, at int64)) bool {
 	r := byteReaderAt(b)
 	for off := int64(0); off < int64(len(b)); {
 		id, size, data, err := ebmlHeader(r, off)
-		if err != nil || size == unknownSize || data+size > int64(len(b)) {
+		if err != nil || size == unknownSize || size > int64(len(b))-data {
 			return false
 		}
-		fn(id, b[data:data+size])
+		fn(id, b[data:data+size], data)
 		off = data + size
 	}
 	return true

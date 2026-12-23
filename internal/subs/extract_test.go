@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -298,9 +299,7 @@ func TestTimesAreOnTheFilmsOwnClock(t *testing.T) {
 }
 
 // A script may go on after its captions and stop without the end of a
-// line. One converter writes that out as it finds it, the other adds the
-// line end; either way the track is whole, and what comes after the
-// captions is not taken for one.
+// line. What comes after the captions is kept, and is not taken for one.
 func TestAScriptThatGoesOnAfterItsCaptions(t *testing.T) {
 	tl := tools(t)
 	dir, res, _ := extracted(t, tl, madeFilm(t, tl, "tail"))
@@ -311,7 +310,11 @@ func TestAScriptThatGoesOnAfterItsCaptions(t *testing.T) {
 	if err != nil || !bytes.Contains(raw, []byte("[Aegisub Extradata]")) || !bytes.Contains(raw, []byte("keeps for itself")) {
 		t.Fatalf("the track as written: %v\n%s", err, raw)
 	}
-	t.Logf("the track ends with the end of a line: %v", bytes.HasSuffix(raw, []byte("\n")))
+	// What the script had after its captions stands before them, and the
+	// last caption is ended like every other.
+	if bytes.Index(raw, []byte("keeps for itself")) > bytes.Index(raw, []byte("Dialogue:")) || !bytes.HasSuffix(raw, []byte(",,Two\n")) {
+		t.Errorf("the track as written:\n%s", raw)
+	}
 	want := []Cue{{StartMs: 1000, EndMs: 2000, Text: "One"}, {StartMs: 3000, EndMs: 4000, Text: "Two"}}
 	if got := Flatten(raw); !reflect.DeepEqual(got, want) {
 		t.Errorf("flattened: %+v", got)
@@ -353,7 +356,8 @@ func mustRead(t *testing.T, path string) []byte {
 	return b
 }
 
-// The sort of text track MP4 files have comes out like any other.
+// The sort of text track MP4 files have comes out like any other: in the
+// same form, and with its words marked as they were.
 func TestATextTrackFromAnMP4(t *testing.T) {
 	tl := tools(t)
 	dir, res, _ := extracted(t, tl, madeFilm(t, tl, "phone"))
@@ -361,9 +365,8 @@ func TestATextTrackFromAnMP4(t *testing.T) {
 		res.Tracks[0].Language != "fra" || res.Tracks[0].FirstMs != 500 || !res.Tracks[0].Done {
 		t.Fatalf("tracks: %+v", res.Tracks)
 	}
-	vtt, _ := os.ReadFile(filepath.Join(dir, "t0.vtt"))
-	if text := strings.ReplaceAll(string(vtt), "\r", ""); !strings.Contains(text, "00:00.500 --> 00:01.500\nFirst plain line\n") {
-		t.Errorf("the text track:\n%s", vtt)
+	if got := string(mustRead(t, filepath.Join(dir, "t0.vtt"))); got != plainAsWebVTT {
+		t.Errorf("the text track:\n%q\nwant\n%q", got, plainAsWebVTT)
 	}
 }
 
@@ -446,13 +449,13 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 	path := `C:\Films\A "quoted"; rm -rf, [in] 'x' -map 0.mkv`
 	plain := regexp.MustCompile(`^[A-Za-z0-9_.:/-]+$`)
 	hostile := `ass -f null; shutdown "now" /etc/passwd`
-	seen := inventory{durationMs: 7200000, clock: clockSound}
+	seen := inventory{durationMs: 7200000}
 	for n, codec := range []string{"ass", "subrip", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "mov_text", "ssa", "webvtt", "dvb_teletext", "eia_608", hostile, ""} {
 		seen.tracks = append(seen.tracks, Track{N: n, Codec: codec, Kind: KindOf(codec), Language: hostile, Title: hostile})
 	}
 	seen.attachments = []attachment{{name: hostile + ".ttf", mime: "font/ttf"}, {name: "cover.jpg", mime: "image/jpeg"}, {name: "x", mime: hostile}, {name: `..\..\evil.otf`, mime: hostile}, {}}
-	for _, c := range []clock{clockSound, clockPicture, clockNone} {
-		seen.clock = c
+	for _, c := range []clock{{kind: clockSound}, {kind: clockSound, track: 3}, {kind: clockPicture}, {}} {
+		seen.clocks = []clock{c}
 		a := plan(seen).args(path)
 		paths := 0
 		for i, x := range a {
@@ -462,7 +465,9 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 				if paths++; a[i-1] != "-i" {
 					t.Errorf("the path follows %q", a[i-1])
 				}
-			case !plain.MatchString(x):
+			// (What each track is told about its times, which is always the
+			// same, is the one argument with a "=" in it.)
+			case !plain.MatchString(x) && x != "setts=dts=N-1e9":
 				t.Errorf("the argument %q is not made of plain words and numbers", x)
 			case strings.Contains(x, "Films") || strings.Contains(x, "passwd") || strings.Contains(x, "shutdown") || strings.Contains(x, "null") || strings.Contains(x, "evil") || strings.Contains(x, "cover"):
 				t.Errorf("the argument %q holds text from outside", x)
@@ -472,17 +477,18 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 			t.Errorf("the path is given %d times: %q", paths, a)
 		}
 		joined := "\x00" + strings.Join(a, "\x00") + "\x00"
+		copied := "\x00-bsf\x00setts=dts=N-1e9\x00-avoid_negative_ts\x000\x00-f\x00matroska\x00"
 		for _, want := range []string{
 			"\x00-copyts\x00-i\x00", "\x00-nostdin\x00", "\x00-y\x00",
 			"-dump_attachment:t:0\x00fonts/f0\x00", "-dump_attachment:t:3\x00fonts/f3\x00", "-dump_attachment:t:4\x00fonts/f4\x00",
-			"-map\x000:s:0\x00-c\x00copy\x00-f\x00ass\x00s0.ass\x00",
-			// A text track is copied out as it is, and its file is written
-			// from that copy afterwards. Only the sort MP4 files have is
-			// converted by ffmpeg.
-			"-map\x000:s:1\x00-c\x00copy\x00-map_metadata\x00-1\x00-map_chapters\x00-1\x00-f\x00matroska\x00t1.mks\x00",
-			"-map\x000:s:2\x00-c\x00copy\x00-f\x00sup\x00p2.sup\x00",
-			"-map\x000:s:3\x00-c\x00copy\x00-map_metadata\x00-1\x00-map_chapters\x00-1\x00-f\x00matroska\x00p3.mks\x00",
-			"\x00p4.mks\x00", "-map\x000:s:5\x00-c\x00webvtt\x00-f\x00webvtt\x00t5.vtt\x00", "\x00s6.ass\x00", "\x00-f\x00matroska\x00t7.mks\x00",
+			// Every track is copied out as it is, and its file is written
+			// from that copy afterwards.
+			"-map\x000:s:0\x00-c\x00copy" + copied + "s0.mks\x00",
+			"-map\x000:s:1\x00-c\x00copy" + copied + "t1.mks\x00",
+			"-map\x000:s:2\x00-c\x00copy\x00-fflags\x00-autobsf" + copied + "p2.mks\x00",
+			"-map\x000:s:3\x00-c\x00copy\x00-map_metadata\x00-1\x00-map_chapters\x00-1" + copied + "p3.mks\x00",
+			"\x00p4.mks\x00", "\x00s6.mks\x00", "\x00t7.mks\x00",
+			"-map\x000:s:5\x00-c\x00copy\x00-f\x00data\x00t5.raw\x00-map\x000:s:5\x00-c\x00copy\x00-f\x00framecrc\x00t5.txt\x00",
 		} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("missing %q in %q", strings.ReplaceAll(want, "\x00", " "), a)
@@ -490,25 +496,35 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 		}
 		// What is not a font by its own account is not written, and a sort
 		// of track that cannot be used is not asked for.
-		for _, not := range []string{"fonts/f1\x00", "fonts/f2\x00", "0:s:8\x00", "0:s:9\x00", "0:s:10\x00", "0:s:11\x00", "\x00-t\x00", "t1.vtt", "t7.vtt"} {
+		for _, not := range []string{"fonts/f1\x00", "fonts/f2\x00", "0:s:8\x00", "0:s:9\x00", "0:s:10\x00", "0:s:11\x00", "\x00-t\x00", ".ass", ".vtt", ".sup"} {
 			if strings.Contains(joined, not) {
 				t.Errorf("%q should not be in %q", strings.ReplaceAll(not, "\x00", " "), a)
 			}
 		}
-		clockArgs := map[clock]string{clockSound: "-map\x000:a:0\x00-c\x00copy\x00-f\x00mkvtimestamp_v2\x00-flush_packets\x001\x00pipe:1\x00",
-			clockPicture: "-map\x000:V:0\x00-c\x00copy\x00-f\x00mkvtimestamp_v2\x00-flush_packets\x001\x00pipe:1\x00"}[c]
-		if got := strings.Contains(joined, "pipe:1"); got != (c != clockNone) || !strings.HasSuffix(joined, clockArgs) {
+		clockArgs := "\x00-c\x00copy\x00-f\x00mkvtimestamp_v2\x00-flush_packets\x001\x00pipe:1\x00"
+		switch c {
+		case clock{kind: clockSound}:
+			clockArgs = "-map\x000:a:0" + clockArgs
+		case clock{kind: clockSound, track: 3}:
+			clockArgs = "-map\x000:a:3" + clockArgs
+		case clock{kind: clockPicture}:
+			clockArgs = "-map\x000:V:0" + clockArgs
+		default:
+			clockArgs = "t7.mks\x00"
+		}
+		if got := strings.Contains(joined, "pipe:1"); got != (c.kind != clockNone) || !strings.HasSuffix(joined, clockArgs) {
 			t.Errorf("the clock for %v: %q", c, a)
 		}
 	}
 	// With only fonts to fetch, none of the film is read.
-	fontsOnly := inventory{clock: clockSound, attachments: []attachment{{name: "a.ttf"}}}
+	sound := []clock{{kind: clockSound}}
+	fontsOnly := inventory{clocks: sound, attachments: []attachment{{name: "a.ttf"}}}
 	if a := "\x00" + strings.Join(plan(fontsOnly).args(path), "\x00"); !strings.Contains(a, "\x00-t\x000\x00-f\x00mkvtimestamp_v2") {
 		t.Errorf("fonts only: %q", a)
 	}
 	// With nothing to fetch, or fonts in a file with nothing to keep time
 	// by, ffmpeg is not run.
-	for _, f := range []inventory{{clock: clockSound}, {clock: clockNone, attachments: []attachment{{name: "a.ttf"}}}, {clock: clockSound, tracks: []Track{{Codec: "dvb_teletext"}}}} {
+	for _, f := range []inventory{{clocks: sound}, {attachments: []attachment{{name: "a.ttf"}}}, {clocks: sound, tracks: []Track{{Codec: "dvb_teletext"}}}} {
 		if plan(f).runs() {
 			t.Errorf("ffmpeg would be run for %+v", f)
 		}
@@ -520,24 +536,25 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 // that, with a file name as long as Windows ordinarily allows.
 func TestTheLongestCommandLineFitsOnWindows(t *testing.T) {
 	path := `C:\` + strings.Repeat("a", 259-len(`C:\.mkv`)) + ".mkv"
-	var seen inventory
-	seen.clock = clockSound
-	for n := 0; n < 5000; n++ {
-		seen.tracks = append(seen.tracks, Track{N: n, Codec: "dvd_subtitle"})
-		seen.attachments = append(seen.attachments, attachment{name: "f.ttf"})
-	}
-	j := plan(seen)
-	a := j.args(path)
-	length := len(a) // a space after each, and room for quotes
-	for _, x := range a {
-		length += len(x) + 2
-	}
-	if j.outputs() != maxTracks || len(j.fonts) != maxFonts || length > 30000 {
-		t.Errorf("%d tracks and %d fonts are asked for in a command of %d characters", j.outputs(), len(j.fonts), length)
-	}
-	// The tracks that were left are said to be not done.
-	if last := j.forms[len(j.forms)-1]; last != formNone {
-		t.Errorf("track 4999 would be written as %v", last)
+	for _, codec := range []string{"ass", "subrip", "mov_text", "hdmv_pgs_subtitle", "dvd_subtitle"} {
+		seen := inventory{clocks: []clock{{kind: clockSound}}}
+		for n := 0; n < 5000; n++ {
+			seen.tracks = append(seen.tracks, Track{N: n, Codec: codec})
+			seen.attachments = append(seen.attachments, attachment{name: "f.ttf"})
+		}
+		j := plan(seen)
+		a := j.args(path)
+		length := len(a) // a space after each, and room for quotes
+		for _, x := range a {
+			length += len(x) + 2
+		}
+		if j.outputs() != maxTracks || len(j.fonts) != maxFonts || length > 30000 {
+			t.Errorf("%s: %d tracks and %d fonts are asked for in a command of %d characters", codec, j.outputs(), len(j.fonts), length)
+		}
+		// The tracks that were left are said to be not done.
+		if last := j.forms[len(j.forms)-1]; last != formNone {
+			t.Errorf("track 4999 would be written as %v", last)
+		}
 	}
 }
 
@@ -634,7 +651,7 @@ func TestStoppingEndsTheConverterAndKeepsNothing(t *testing.T) {
 		t.Errorf("a second run for the same folder: %v", err)
 	}
 	enough()
-	if _, err := os.Stat(filepath.Join(dir, workName, "p2.sup")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, workName, "p2.mks")); err != nil {
 		t.Errorf("the stand-in should have written into the working folder by now: %v", err)
 	}
 	cancel()
@@ -674,27 +691,41 @@ func TestAFailedRunLeavesNoResult(t *testing.T) {
 }
 
 // ffmpeg ending well is not enough: every file has to be there and
-// complete. A file cut short, as a full disk leaves it, makes the whole
-// run count for nothing.
+// complete. A track whose copy is not is never taken for a shorter one. The
+// film is read once more for that track alone, and if its copy is whole
+// then, all is well; if not, the track counts as damaged. Neither costs the
+// film its other tracks.
 func TestAFileCutShortIsNotAResult(t *testing.T) {
-	for _, how := range []string{"cut-sup", "cut-ass", "cut-txt", "no-sup", "no-txt"} {
-		t.Run(how, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "subs")
-			var percents []int
-			_, err := Extract(context.Background(), standInTools(t, how), "any.mkv", dir, func(p int) { percents = append(percents, p) })
-			if err == nil || !strings.Contains(err.Error(), "was not written whole") {
-				t.Errorf("error: %v", err)
-			}
-			if len(percents) > 0 && percents[len(percents)-1] == 100 {
-				t.Errorf("a run that failed reported 100: %v", percents)
-			}
-			nothingKept(t, dir)
-		})
+	for name, bad := range map[string]int{"s0.mks": 0, "t1.mks": 1, "p2.mks": 2} {
+		for _, how := range []string{"cut:", "gone:", "empty:", "cut-once:"} {
+			t.Run(how+name, func(t *testing.T) {
+				tl := standInTools(t, how+name)
+				runs := standInRuns(t)
+				dir, res, percents := extracted(t, tl, "any.mkv")
+				if got, want := runs(), []string{"fonts/f0 s0.mks t1.mks p2.mks", "fonts/f0 " + name}; !reflect.DeepEqual(got, want) {
+					t.Errorf("the film was read for:\n %q\nwant\n %q", got, want)
+				}
+				if why := rising(percents); why != "" {
+					t.Error(why)
+				}
+				if how == "cut-once:" {
+					bad := false
+					for _, tr := range res.Tracks {
+						bad = bad || !tr.Done || tr.Damaged || tr.FirstMs < 0
+					}
+					if _, err := Load(dir); bad || err != nil || len(res.Tracks) != 3 {
+						t.Errorf("a copy that was whole the second time: %+v, %v", res.Tracks, err)
+					}
+					return
+				}
+				onlyTheDamagedTrackIsLost(t, dir, res, bad)
+			})
+		}
 	}
 	// An attachment with nothing in it is no font, and no reason to fail.
 	dir := filepath.Join(t.TempDir(), "subs")
-	res, err := Extract(context.Background(), standInTools(t, "cut-font"), "any.mkv", dir, nil)
-	if err != nil || len(res.Fonts) != 0 || len(res.Tracks) != 3 {
+	res, err := Extract(context.Background(), standInTools(t, "empty:fonts/f0"), "any.mkv", dir, nil)
+	if err != nil || len(res.Fonts) != 0 || res.FontsLeftOut != 0 || len(res.Tracks) != 3 {
 		t.Errorf("with an empty attachment: %+v, %v", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "fonts", "f0")); !errors.Is(err, fs.ErrNotExist) {
@@ -713,11 +744,14 @@ func TestAFullDiskLeavesNoResult(t *testing.T) {
 	if _, err := os.Stat("/dev/full"); err != nil {
 		t.Skip("this machine has no /dev/full")
 	}
-	path := madeFilm(t, tl, "five")
-	// (Of a text track, ffmpeg writes a copy and this package the file that
+	// (ffmpeg writes a copy of each track, and this package the file that
 	// is kept. The disk can be full for either.)
-	for _, name := range []string{"s0.ass", "t1.mks", "t1.vtt", "p2.sup", "p3.mks"} {
+	for _, name := range []string{"s0.mks", "s0.ass", "t1.mks", "t1.vtt", "p2.mks", "p2.sup", "p3.mks", "t0.raw", "t0.txt", "t0.vtt"} {
 		t.Run(name, func(t *testing.T) {
+			path := madeFilm(t, tl, "five")
+			if strings.HasPrefix(name, "t0.") {
+				path = madeFilm(t, tl, "phone")
+			}
 			dir := filepath.Join(t.TempDir(), "subs")
 			e := &extraction{tools: tl, film: path, dir: dir, prepared: func(work string) {
 				if err := os.Symlink("/dev/full", filepath.Join(work, name)); err != nil {
@@ -824,12 +858,12 @@ func TestReadingWhatAFilmHolds(t *testing.T) {
 	 {"codec_type": "subtitle", "codec_name": "dvb_teletext", "tags": {"language": "und"}},
 	 {"codec_type": "subtitle", "codec_name": "ass", "tags": {"LANGUAGE": "ENG", "TITLE": "` + long + `"}, "disposition": {"default": 1, "hearing_impaired": 1}},
 	 {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle", "tags": {"title": "Director's Commentary"}, "disposition": {"forced": 1}},
-	 {"codec_type": "attachment", "codec_name": "ttf", "tags": {"filename": "A.TTF", "mimetype": "application/x-truetype-font"}},
+	 {"codec_type": "attachment", "codec_name": "ttf", "extradata_size": 4711, "tags": {"filename": "A.TTF", "mimetype": "application/x-truetype-font"}},
 	 {"codec_type": "data", "codec_name": "bin_data"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.durationMs != 5400500 || f.startMs != -23 || f.clock != clockNone || len(f.tracks) != 3 || len(f.attachments) != 1 {
+	if f.durationMs != 5400500 || f.startMs != -23 || len(f.clocks) != 0 || len(f.tracks) != 3 || len(f.attachments) != 1 {
 		t.Fatalf("read as %+v", f)
 	}
 	want := []Track{
@@ -843,22 +877,8 @@ func TestReadingWhatAFilmHolds(t *testing.T) {
 	if _, err := parseInspection([]byte("not what ffprobe writes")); err == nil {
 		t.Error("nonsense was read as a film")
 	}
-	// What the reading is followed by: the first sound track if it is of a
-	// sort that comes in few enough pieces, else the picture, else whatever
-	// there is.
-	for streams, want := range map[string]clock{
-		`{"codec_type": "video", "codec_name": "hevc"}, {"codec_type": "audio", "codec_name": "eac3"}`:                                                 clockSound,
-		`{"codec_type": "video", "codec_name": "hevc"}, {"codec_type": "audio", "codec_name": "truehd"}, {"codec_type": "audio", "codec_name": "ac3"}`: clockPicture,
-		`{"codec_type": "audio", "codec_name": "ac3"}, {"codec_type": "audio", "codec_name": "truehd"}, {"codec_type": "video", "codec_name": "hevc"}`: clockSound,
-		`{"codec_type": "video", "codec_name": "h264"}, {"codec_type": "audio", "codec_name": "pcm_s16le"}`:                                            clockPicture,
-		`{"codec_type": "audio", "codec_name": "truehd"}`:                                                                                              clockSound,
-		`{"codec_type": "audio", "codec_name": "truehd"}, {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}}`:          clockSound,
-		`{"codec_type": "video", "codec_name": "h264"}`:                                                                                                clockPicture,
-		`{"codec_type": "subtitle", "codec_name": "ass"}`:                                                                                              clockNone,
-	} {
-		if f, err := parseInspection([]byte(`{"format": {}, "streams": [` + streams + `]}`)); err != nil || f.clock != want {
-			t.Errorf("a file with %s is followed by %v (%v), want %v", streams, f.clock, err, want)
-		}
+	if want := (attachment{name: "A.TTF", mime: "application/x-truetype-font", size: 4711}); f.attachments[0] != want {
+		t.Errorf("the attachment: %+v", f.attachments[0])
 	}
 	for codec, want := range map[string]Kind{"ass": Styled, "ssa": Styled, "subrip": Text, "mov_text": Text, "webvtt": Text, "text": Text,
 		"hdmv_pgs_subtitle": Picture, "dvd_subtitle": Picture, "dvb_subtitle": Picture, "dvb_teletext": Other, "eia_608": Other, "": Other, "h264": Other} {
@@ -919,6 +939,62 @@ func TestAFolderUsedAgainHoldsOnlyTheNewResult(t *testing.T) {
 	}
 }
 
+// What the reading is followed by, the best first: a sound track of a sort
+// that comes in few enough pieces and lasts as long as the film, the longest
+// if there are several; then the picture; then whatever sound there is. A
+// track that ffprobe could find out nothing about cannot be copied, and is
+// not among them, but counts for the numbers of the others.
+func TestWhatTheReadingIsFollowedBy(t *testing.T) {
+	const (
+		hevc   = `{"codec_type": "video", "codec_name": "hevc", "width": 1920}`
+		cover  = `{"codec_type": "video", "codec_name": "mjpeg", "width": 600, "disposition": {"attached_pic": 1}}`
+		ac3    = `{"codec_type": "audio", "codec_name": "ac3", "sample_rate": "48000"}`
+		mute   = `{"codec_type": "audio", "codec_name": "mp2", "sample_rate": "0"}`
+		truehd = `{"codec_type": "audio", "codec_name": "truehd", "sample_rate": "48000"}`
+	)
+	long := func(codec, duration string) string {
+		return `{"codec_type": "audio", "codec_name": "` + codec + `", "sample_rate": "48000", "duration": "` + duration + `"}`
+	}
+	noted := func(duration string) string {
+		return `{"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000", "tags": {"DURATION": "` + duration + `"}}`
+	}
+	sound := func(track int, ms int64) clock { return clock{clockSound, track, ms} }
+	picture := clock{kind: clockPicture}
+	for name, c := range map[string]struct {
+		streams []string
+		want    []clock
+	}{
+		"a film": {[]string{hevc, `{"codec_type": "audio", "codec_name": "eac3", "sample_rate": "48000"}`}, []clock{sound(0, 0), picture}},
+		"a disc, with sound that comes in too many pieces": {[]string{hevc, truehd, ac3}, []clock{sound(1, 0), picture, sound(0, 0)}},
+		"only sound of that sort":                          {[]string{hevc, truehd}, []clock{picture, sound(0, 0)}},
+		"sound of a sort not known here":                   {[]string{hevc, `{"codec_type": "audio", "codec_name": "pcm_s16le", "sample_rate": "48000"}`}, []clock{picture, sound(0, 0)}},
+		"sound alone":                                      {[]string{truehd}, []clock{sound(0, 0)}},
+		"sound and a cover":                                {[]string{truehd, cover}, []clock{sound(0, 0)}},
+		"a cover first, then the film":                     {[]string{cover, hevc, ac3}, []clock{sound(0, 0), picture}},
+		"no sound":                                         {[]string{hevc}, []clock{picture}},
+		"subtitles alone":                                  {[]string{`{"codec_type": "subtitle", "codec_name": "ass"}`}, nil},
+		"nothing":                                          {nil, nil},
+		"a sound track that is announced and never sent":   {[]string{hevc, mute, ac3}, []clock{sound(1, 0), picture}},
+		"the same, and nothing else to hear":               {[]string{hevc, mute}, []clock{picture}},
+		"a picture that is announced and never sent":       {[]string{`{"codec_type": "video", "codec_name": "h264", "width": 0}`, truehd}, []clock{sound(0, 0)}},
+		"tracks of no kind that is known":                  {[]string{`{"codec_type": "video"}`, `{"codec_type": "audio", "sample_rate": "48000"}`}, nil},
+		"several of the same length":                       {[]string{hevc, long("ac3", "100.0"), long("aac", "100.0")}, []clock{sound(0, 100000), sound(1, 100000), picture}},
+		"the second is a little longer":                    {[]string{hevc, long("ac3", "99.0"), long("aac", "99.5")}, []clock{sound(1, 99500), sound(0, 99000), picture}},
+		"the first is far shorter than the film":           {[]string{hevc, long("ac3", "20.0"), long("aac", "100.0")}, []clock{sound(1, 100000), picture, sound(0, 20000)}},
+		"the only one is far shorter than the film":        {[]string{hevc, long("ac3", "20.0")}, []clock{picture, sound(0, 20000)}},
+		"lengths as MKV files note them":                   {[]string{hevc, noted("00:00:20.000000000"), noted("00:01:40.023000000")}, []clock{sound(1, 100023), picture, sound(0, 20000)}},
+		"lengths that make no sense":                       {[]string{noted("soon"), noted("1:2"), noted("-1:00:00.0"), noted("a:b:c")}, []clock{sound(0, 0), sound(1, 0), sound(2, 0), sound(3, 0)}},
+	} {
+		f, err := parseInspection([]byte(`{"format": {"duration": "100.000000"}, "streams": [` + strings.Join(c.streams, ", ") + `]}`))
+		if err != nil || !reflect.DeepEqual(f.clocks, c.want) {
+			t.Errorf("%s: followed by %+v (%v), want %+v", name, f.clocks, err, c.want)
+		}
+		if len(c.want) > 0 && plan(f).clock != c.want[0] {
+			t.Errorf("%s: the first is not the one that is used", name)
+		}
+	}
+}
+
 // A film can claim any number of attachments. Past the most this package
 // takes, the rest are left, and the result says how many, so that nobody
 // takes a missing font for a fault in the film.
@@ -935,11 +1011,73 @@ func TestFontsLeftOutAreCounted(t *testing.T) {
 	if back, err := Load(dir); err != nil || back.FontsLeftOut != 2 || len(back.Fonts) != maxFonts {
 		t.Errorf("read back: %d fonts, %d left out, %v", len(back.Fonts), back.FontsLeftOut, err)
 	}
+	// Fonts far larger than any there is are left as well, and so is what
+	// would be too much in all: the program that draws the subtitles reads
+	// every font there is each time it is started. A smaller one that comes
+	// after those still has room.
+	var large inventory
+	for _, mb := range []int64{201, 190, 190, 190, 190, 200, 10, 0} {
+		large.attachments = append(large.attachments, attachment{name: "a.ttf", size: mb << 20})
+	}
+	if j := plan(large); !reflect.DeepEqual(j.fonts, []int{1, 2, 3, 6, 7}) || j.fontsLeft != 3 {
+		t.Errorf("large fonts: %v are taken, %d left out", j.fonts, j.fontsLeft)
+	}
 	// An ordinary film has none left out, and its index does not speak of it.
 	t.Setenv(standInFilmVar, "")
 	dir, res, _ = extracted(t, standInTools(t, "ok"), "any.mkv")
 	if res.FontsLeftOut != 0 || bytes.Contains(mustRead(t, filepath.Join(dir, indexName)), []byte("LeftOut")) {
 		t.Errorf("an ordinary film: %d fonts left out", res.FontsLeftOut)
+	}
+}
+
+// ffmpeg does not notice when it could not write all of a font, and half a
+// font would only be found out when the subtitles are drawn. So a font has
+// to be as large as the film says it is. If it is not, it is left out and
+// counted, like one that is too much.
+func TestAFontThatIsNotWholeIsLeftOut(t *testing.T) {
+	film := func(size int) string {
+		return fmt.Sprintf(`{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [{"codec_type": "audio", "codec_name": "ac3"}, {"codec_type": "subtitle", "codec_name": "ass"}, {"codec_type": "attachment", "extradata_size": %d, "tags": {"filename": "A.ttf", "mimetype": "font/ttf"}}]}`, size)
+	}
+	for name, c := range map[string]struct {
+		how        string
+		size       int
+		kept, left int
+	}{
+		"as large as it should be":     {"ok", len(fontA), 1, 0},
+		"it is not known how large":    {"ok", 0, 1, 0},
+		"cut short":                    {"cut:fonts/f0", len(fontA), 0, 1},
+		"not there at all":             {"gone:fonts/f0", len(fontA), 0, 1},
+		"there was nothing to write":   {"gone:fonts/f0", 0, 0, 0},
+		"nothing in it":                {"empty:fonts/f0", 0, 0, 0},
+		"cut short, size not known":    {"cut:fonts/f0", 0, 1, 0}, // it cannot be told
+		"larger than the film says":    {"ok", len(fontA) - 1, 0, 1},
+		"nothing in it, but should be": {"empty:fonts/f0", len(fontA), 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(standInFilmVar, film(c.size))
+			dir, res, _ := extracted(t, standInTools(t, c.how), "any.mkv")
+			if len(res.Fonts) != c.kept || res.FontsLeftOut != c.left || !res.Tracks[0].Done {
+				t.Errorf("%+v", res)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "fonts", "f0")); (err == nil) != (c.kept == 1) {
+				t.Errorf("the font's file: %v", err)
+			}
+			if _, err := Load(dir); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// What is too much in all is also gone by what was really written, for
+	// a film that does not say how large its fonts are.
+	path := written(t, "f0", fontA)
+	if size, is, err := checkFont(path, attachment{}, maxFontsSum-int64(len(fontA))); size != int64(len(fontA)) || is != fontKept || err != nil {
+		t.Errorf("the last one there is room for: %d, %v, %v", size, is, err)
+	}
+	if _, is, err := checkFont(path, attachment{}, maxFontsSum-int64(len(fontA))+1); is != fontLeftOut || err != nil {
+		t.Errorf("one too many: %v, %v", is, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the one that was left out is still there: %v", err)
 	}
 }
 
@@ -950,11 +1088,11 @@ func TestWhatAFilmSaysAboutItselfIsTidied(t *testing.T) {
 	f, err := parseInspection([]byte(`{"format": {}, "streams": [
 	 {"codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "ENG", "title": "Line one\nline two\ttabbed\u0000\u0007 \u2028end  "}},
 	 {"codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "en-US", "title": "\n\n"}},
-	 {"codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "pt_BR", "title": "Français (forcé) 日本語"}}]}`))
+	 {"codec_type": "subtitle", "codec_name": "ass", "tags": {"language": "pt_BR", "title": "\ufeffFrançais (forcé) 日本語 \u202eesrever\u202c \u2067x\u2069"}}]}`))
 	if err != nil || len(f.tracks) != 3 {
 		t.Fatalf("%+v, %v", f, err)
 	}
-	if got := []string{f.tracks[0].Title, f.tracks[1].Title, f.tracks[2].Title}; !reflect.DeepEqual(got, []string{"Line one line two tabbed end", "", "Français (forcé) 日本語"}) {
+	if got := []string{f.tracks[0].Title, f.tracks[1].Title, f.tracks[2].Title}; !reflect.DeepEqual(got, []string{"Line one line two tabbed end", "", "Français (forcé) 日本語 esrever x"}) {
 		t.Errorf("titles: %q", got)
 	}
 	if got := []string{f.tracks[0].Language, f.tracks[1].Language, f.tracks[2].Language}; !reflect.DeepEqual(got, []string{"eng", "en-us", "pt-br"}) {
@@ -1002,11 +1140,15 @@ func TestErrorsDoNotNameTheFolder(t *testing.T) {
 	if _, err := Extract(ended, standInTools(t, "ok"), "any.mkv", filepath.Join(base, "Another Private Name", "subs"), nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("with a context that had ended: %v", err)
 	}
-	// A file of the output that cannot be read back: the copy of the text
-	// track is cut short.
-	dir := filepath.Join(base, "Third Private Name", "subs")
-	_, err = Extract(context.Background(), standInTools(t, "cut-txt"), "any.mkv", dir, nil)
-	if err == nil || strings.Contains(err.Error(), "Private") || !errors.Is(err, errNotWhole) {
+	// A file of the output that cannot be written, because a folder stands
+	// in its place.
+	e := &extraction{tools: standInTools(t, "ok"), film: "any.mkv", dir: filepath.Join(base, "Third Private Name", "subs"), prepared: func(work string) {
+		if err := os.Mkdir(filepath.Join(work, "t1.vtt"), 0o700); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, err = e.run(context.Background())
+	if err == nil || strings.Contains(err.Error(), "Private") || !strings.Contains(err.Error(), "subtitle track 1") || !strings.Contains(err.Error(), "t1.vtt") {
 		t.Errorf("error: %v", err)
 	}
 }
@@ -1070,45 +1212,5 @@ func TestLoadRefusesANameThisPackageDoesNotGive(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, indexName), index, 0o600)
 	if _, err := Load(dir); err != nil {
 		t.Errorf("the index as it was: %v", err)
-	}
-}
-
-// A styled track is whole unless it stops inside a caption. What a script
-// has after its captions may end without the end of a line (one converter
-// writes it as the film has it, the other ends the line); a caption never
-// does.
-func TestCheckingAStyledTrack(t *testing.T) {
-	dir := t.TempDir()
-	head := "[Script Info]\r\nScriptType: v4.00+\r\n\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n"
-	for name, c := range map[string]struct {
-		file  string
-		whole bool
-		first int64
-	}{
-		"as ffmpeg writes it":                 {head + "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Two\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\r\n", true, 1000},
-		"no captions":                         {head, true, -1},
-		"nothing at all":                      {"", true, -1},
-		"more after the captions, ended":      {head + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n\n[Aegisub Extradata]\nData: 0,e,a note\n", true, 1000},
-		"more after the captions, not ended":  {head + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n\n[Aegisub Extradata]\nData: 0,e,a note", true, 1000},
-		"a heading alone, not ended":          {"[Script Info]\nScriptType: v4.00+", true, -1},
-		"cut inside a caption's words":        {head + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,On", false, -1},
-		"cut inside a caption's times":        {head + "Dialogue: 0,0:00:01.00,0:00:0", false, -1},
-		"cut inside the word that begins one": {head + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\r\nDialo", false, -1},
-		"cut after a caption's last letter":   {head + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One", false, -1},
-		"cut after a caption's first letter":  {head + "D", false, -1},
-	} {
-		if err := os.WriteFile(filepath.Join(dir, "s4.ass"), []byte(c.file), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		facts, size, err := check(formASS, dir, 4)
-		if c.whole && (err != nil || facts.FirstMs != c.first || size != int64(len(c.file))) {
-			t.Errorf("%s: first caption at %d ms, %d bytes, %v", name, facts.FirstMs, size, err)
-		}
-		if !c.whole && !errors.Is(err, errNotWhole) {
-			t.Errorf("%s: taken for whole: %v", name, err)
-		}
-	}
-	if _, _, err := check(formASS, dir, 5); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a file that is not there: %v", err)
 	}
 }

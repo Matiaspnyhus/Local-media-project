@@ -3,8 +3,11 @@ package subs
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"image/color"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -12,6 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/subs/substest"
 )
 
 // These tests are about films that are not in order: cut short, on a drive
@@ -70,14 +76,14 @@ func firstPart(t *testing.T, path string, share float64) string {
 // is read, and found out by what ffmpeg says about its end.
 func TestAFilmCutShortIsNotAResult(t *testing.T) {
 	tl := tools(t)
-	for _, name := range []string{"late", "streamed", "live"} {
+	for _, name := range []string{"late", "streamed", "pieces", "live"} {
 		t.Run(name, func(t *testing.T) {
 			whole := madeFilm(t, tl, name)
-			if stopsEarly(whole) {
-				t.Fatal("the whole film is taken for one that is cut short")
+			if why := stopsEarly(whole); why != "" {
+				t.Fatalf("the whole film is taken for one that is cut short: %s", why)
 			}
 			half := firstPart(t, whole, 0.5)
-			if early := stopsEarly(half); early != (name != "live") {
+			if early := stopsEarly(half) != ""; early != (name != "live") {
 				t.Errorf("half the film is known to be cut short before it is read: %v", early)
 			}
 			dir := filepath.Join(t.TempDir(), "subs")
@@ -95,6 +101,96 @@ func TestAFilmCutShortIsNotAResult(t *testing.T) {
 			nothingKept(t, dir)
 		})
 	}
+}
+
+// A program that copies or downloads a film may make its file as large as it
+// is going to be before it has what goes into it. Such a file says of itself
+// that all is there, and its second half is zeros. ffmpeg says something
+// about that of an MKV, and not a word of the others.
+func TestAFilmThatIsStillArrivingIsNotAResult(t *testing.T) {
+	tl := tools(t)
+	for _, name := range []string{"late", "live", "streamed", "pieces", "recording"} {
+		t.Run(name, func(t *testing.T) {
+			whole := madeFilm(t, tl, name)
+			if why := stopsEarly(whole); why != "" {
+				t.Fatalf("the whole film is taken for one that is not all there: %s", why)
+			}
+			b := mustRead(t, whole)
+			clear(b[len(b)/2:])
+			dir := filepath.Join(t.TempDir(), "subs")
+			var percents []int
+			_, err := Extract(context.Background(), tl, written(t, "arriving"+filepath.Ext(whole), b), dir, func(p int) { percents = append(percents, p) })
+			if !errors.Is(err, ErrNotReadThrough) || len(percents) > 0 {
+				t.Errorf("a film of which the second half is not there yet: %v (reports: %v)", err, percents)
+			}
+			nothingKept(t, dir)
+		})
+	}
+	// With an empty place in its middle only, such a film cannot be read
+	// past that place if it is in pieces, and is refused. (The others are
+	// read past it, without what was in it.)
+	b := mustRead(t, madeFilm(t, tl, "pieces"))
+	clear(b[len(b)*4/10 : len(b)/2])
+	dir := filepath.Join(t.TempDir(), "subs")
+	if _, err := Extract(context.Background(), tl, written(t, "hole.mp4", b), dir, nil); !errors.Is(err, ErrNotReadThrough) {
+		t.Errorf("a film in pieces, with a hole in the middle: %v", err)
+	}
+	nothingKept(t, dir)
+}
+
+// None of the films these tests are made with is taken for one that is not
+// all there.
+func TestWholeFilmsAreTakenForWhole(t *testing.T) {
+	tl := tools(t)
+	for _, name := range []string{"styled", "five", "late", "recording", "phone", "streamed", "pieces", "live", "silent", "bare", "fonts", "hollow", "tail"} {
+		if why := stopsEarly(madeFilm(t, tl, name)); why != "" {
+			t.Errorf("%s: %s", name, why)
+		}
+	}
+}
+
+// A film can be there, and in order, and still be growing: a recording that
+// is going on, or a copy that is being made by a program that writes from
+// front to back. What was read of it is not a result, whichever way it
+// changes while it is read.
+func TestAFilmThatChangesWhileItIsReadIsNotAResult(t *testing.T) {
+	for name, change := range map[string]func(path string) error{
+		"it grows": func(path string) error {
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			_, err = f.WriteString("more")
+			return err
+		},
+		"it is written to": func(path string) error {
+			at := time.Now().Add(time.Hour)
+			return os.Chtimes(path, at, at)
+		},
+		"it is taken away": os.Remove,
+	} {
+		t.Run(name, func(t *testing.T) {
+			film := written(t, "any.mkv", []byte("the stand-in does not look into it"))
+			dir := filepath.Join(t.TempDir(), "subs")
+			changed := false
+			_, err := Extract(context.Background(), standInTools(t, "ok"), film, dir, func(int) {
+				if !changed {
+					changed = true
+					if err := change(film); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			if !changed || !errors.Is(err, ErrNotReadThrough) || !strings.Contains(err.Error(), "changed") {
+				t.Errorf("error: %v", err)
+			}
+			nothingKept(t, dir)
+		})
+	}
+	// Left alone, it is one.
+	film := written(t, "any.mkv", []byte("the stand-in does not look into it"))
+	extracted(t, standInTools(t, "ok"), film)
 }
 
 // The same when the drive a film is on stops answering part-way (a network
@@ -196,12 +292,153 @@ func TestAFileThatSaysItHoldsMore(t *testing.T) {
 		"a first box of a kind not known":       {box("abcd", 2000)[:100], false},
 		"five thousand boxes of nothing at all": {bytes.Repeat(box("free", 8), 5000), false},
 	} {
-		if got := saysMoreThan(bytes.NewReader(c.file), int64(len(c.file))); got != c.cut {
+		if got := unfinished(bytes.NewReader(c.file), int64(len(c.file))) != ""; got != c.cut {
 			t.Errorf("%s: taken for cut short: %v, want %v", name, got, c.cut)
 		}
 	}
-	if stopsEarly(filepath.Join(t.TempDir(), "not there.mkv")) {
-		t.Error("a file that is not there is taken for one that is cut short")
+	if why := stopsEarly(filepath.Join(t.TempDir(), "not there.mkv")); why != "" {
+		t.Errorf("a file that is not there is taken for one that is cut short: %s", why)
+	}
+}
+
+// Files that are as long as they say, and are not all there. (They are a
+// hundred thousand bytes and more here: a short stretch of zeros at the end
+// of a small file is not held against it.)
+func TestAFileThatIsNotFilled(t *testing.T) {
+	film := bytes.Repeat([]byte("film"), 25<<10)
+	zeros := make([]byte, 100<<10)
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	box := func(name string, content ...[]byte) []byte {
+		body := join(content...)
+		return join(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), []byte(name), body)
+	}
+	toEnd := func(name string, content ...[]byte) []byte {
+		return join(make([]byte, 4), []byte(name), join(content...))
+	}
+	mkv := func(content ...[]byte) []byte {
+		return join(element(idEBML, element(0x4282, []byte("matroska"))), element(idSegment, content...))
+	}
+	unsized := func(content ...[]byte) []byte {
+		return join(element(idEBML, element(0x4282, []byte("matroska"))), []byte{0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, join(content...))
+	}
+	piece := func() []byte { return join(box("moof", film[:1000]), box("mdat", film[:20000])) }
+	pieces := join(box("ftyp", film[:16]), box("moov", film[:500]), piece(), piece(), piece(), piece(), piece())
+	hole := func(b []byte, from, to int) []byte {
+		b = bytes.Clone(b)
+		clear(b[from:to])
+		return b
+	}
+	for name, c := range map[string]struct {
+		file []byte
+		want string
+	}{
+		"an MP4":                                         {join(box("ftyp", film[:16]), box("moov", film), box("mdat", film)), ""},
+		"an MP4 whose second half is empty":              {join(box("ftyp", film[:16]), box("moov", film), box("mdat", zeros)), endsEmpty},
+		"an MP4 that ends in an empty place":             {join(box("ftyp", film[:16]), box("mdat", film), box("moov", film), box("free", zeros)), ""},
+		"the same place by its other names":              {join(box("ftyp", film[:16]), box("mdat", film), box("skip", zeros), box("wide", zeros)), ""},
+		"an MP4 that has an empty place before its film": {join(box("ftyp", film[:16]), box("moov", film), box("free", zeros), box("mdat", zeros)), endsEmpty},
+		"an MP4 with nothing after it":                   {join(box("ftyp", film[:16]), box("moov", film), box("mdat", film), zeros), ""},
+		"an MP4 whose film runs to the end":              {join(box("ftyp", film[:16]), box("moov", film), toEnd("mdat", film)), ""},
+		"the same, empty at the end":                     {join(box("ftyp", film[:16]), box("moov", film), toEnd("mdat", film, zeros)), endsEmpty},
+		"an MP4 in pieces":                               {pieces, ""},
+		"an MP4 in pieces, the last one empty":           {hole(pieces, len(pieces)-20000, len(pieces)), endsEmpty},
+		"an MP4 in pieces with a hole in the middle":     {join(hole(pieces, 40000, 50000), film), breaksOff},
+		"an MP4 in pieces with a little after it":        {join(pieces, film[:3000]), ""},
+		"an MP4 in pieces that go on as something else":  {join(pieces, film), breaksOff},
+		"an MP4 with a tag after it":                     {join(box("ftyp", film[:16]), box("moov", film), box("mdat", film), []byte("TAGHoliday"), zeros[:118]), ""},
+		"an MP4 with something else after it":            {join(box("ftyp", film[:16]), box("moov", film), box("mdat", film), film), ""},
+		"an MKV":                                         {mkv(element(idCluster, film), element(idCluster, film)), ""},
+		"an MKV whose second half is empty":              {mkv(element(idCluster, film), element(idCluster, zeros)), endsEmpty},
+		"the same, from the middle of a piece on":        {mkv(element(idCluster, film), element(idCluster, film[:50000], zeros)), endsEmpty},
+		"an MKV that ends in an empty place":             {mkv(element(idCluster, film), element(idVoid, zeros)), ""},
+		"an MKV with an empty place and an empty end":    {mkv(element(idCluster, film), element(idVoid, zeros), element(idCluster, zeros)), endsEmpty},
+		"an MKV with nothing after it":                   {join(mkv(element(idCluster, film)), zeros), ""},
+		"an MKV that does not say its size":              {unsized(element(idCluster, film)), ""},
+		"such an MKV, empty at the end":                  {unsized(element(idCluster, film), zeros), endsEmpty},
+		"a TV recording":                                 {bytes.Repeat(append([]byte{0x47, 0x40, 0x00, 0x10}, film[:184]...), 1000), ""},
+		"a TV recording whose second half is empty":      {append(bytes.Repeat(append([]byte{0x47, 0x40, 0x00, 0x10}, film[:184]...), 1000), zeros...), endsEmpty},
+		"a small file that is mostly empty":              {append([]byte{0x47, 0x40, 0x00, 0x10}, zeros[:60000]...), ""},
+		"nothing but zeros":                              {zeros, endsEmpty},
+	} {
+		if got := unfinished(bytes.NewReader(c.file), int64(len(c.file))); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		// Any of them is refused if its last part is not there although the
+		// file is said to be longer.
+		if got := unfinished(bytes.NewReader(c.file), int64(len(c.file))+200<<10); got == "" {
+			t.Errorf("%s, said to be longer than it is: taken for whole", name)
+		}
+	}
+}
+
+// A recording of what was broadcast can announce a sound track that is then
+// never sent. ffmpeg will not begin when it is told to copy that one, and it
+// was told to, to follow the reading by it: the film had no result at all.
+// A film with a sound track of its own that is missing is as good as any.
+func TestARecordingWithASoundTrackThatIsNeverSent(t *testing.T) {
+	tl := tools(t)
+	const seconds = "8"
+	both := filepath.Join(t.TempDir(), "both.ts")
+	made(t, tl, "-copyts", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration="+seconds, "-f", "lavfi", "-i", "sine=duration="+seconds,
+		"-fix_sub_duration", "-i", written(t, "two.sup", pgs(t, 720, 576, []substest.Caption{{StartMs: 2000, EndMs: 3500, X: 200, Y: 400, W: 300, H: 60, Colour: color.NRGBA{255, 0, 0, 255}}})),
+		"-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "mp2", "-c:s", "dvbsub",
+		"-streamid", "0:256", "-streamid", "1:257", "-streamid", "2:258", "-streamid", "3:259", "-f", "mpegts", both)
+	// The file is a row of pieces of 188 bytes, each with the number of the
+	// track it belongs to. Those of the tracks named are left out.
+	without := func(tracks ...int) string {
+		var out []byte
+		for b := mustRead(t, both); len(b) >= 188; b = b[188:] {
+			if n := int(b[1]&0x1F)<<8 | int(b[2]); !slices.Contains(tracks, n) {
+				out = append(out, b[:188]...)
+			}
+		}
+		return written(t, "recording.ts", out)
+	}
+	for name, film := range map[string]string{"both are there": both, "the first is missing": without(257), "both are missing": without(257, 258)} {
+		t.Run(name, func(t *testing.T) {
+			dir, res, percents := extracted(t, tl, film)
+			if len(res.Tracks) != 1 {
+				t.Fatalf("tracks: %+v", res.Tracks)
+			}
+			onlyTheDamagedTrackIsLost(t, dir, res, -1)
+			if why := rising(percents); why != "" || len(percents) < 5 {
+				t.Errorf("reports: %v %s", percents, why)
+			}
+		})
+	}
+}
+
+// Whatever else may be wrong with the track that a reading is followed by,
+// the next one is followed instead, and in the end none. (The stand-in will
+// not copy the tracks it is told not to.)
+func TestATrackThatCannotBeFollowedDoesNotLoseTheFilm(t *testing.T) {
+	const all = "s0.mks p1.mks"
+	film := `{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [
+		{"codec_type": "video", "codec_name": "h264", "width": 1920}, {"codec_type": "audio", "codec_name": "ac3", "sample_rate": "48000"}, {"codec_type": "audio", "codec_name": "truehd", "sample_rate": "48000"},
+		{"codec_type": "subtitle", "codec_name": "ass"}, {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle"}]}`
+	for name, c := range map[string]struct {
+		how      string
+		runs     []string
+		followed bool
+	}{
+		"the first":            {"mute:0:a:0", []string{all, "", all}, true},
+		"the first two":        {"mute:0:a:0,0:V:0", []string{all, "", all, "", all}, true},
+		"none can be":          {"mute:0:a:0,0:V:0,0:a:1", []string{all, "", all, "", all, "", all}, false},
+		"the second is no use": {"mute:0:V:0", []string{all}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tl := standInTools(t, c.how)
+			t.Setenv(standInFilmVar, film)
+			runs := standInRuns(t)
+			dir, res, percents := extracted(t, tl, "any.mkv")
+			if got := runs(); !reflect.DeepEqual(got, c.runs) {
+				t.Errorf("the film was read for:\n %q\nwant\n %q", got, c.runs)
+			}
+			onlyTheDamagedTrackIsLost(t, dir, res, -1)
+			if why := rising(percents); why != "" || (len(percents) > 1) != c.followed {
+				t.Errorf("reports: %v %s", percents, why)
+			}
+		})
 	}
 }
 
@@ -263,8 +500,8 @@ func TestATextTrackNobodyCanReadDoesNotLoseTheFilm(t *testing.T) {
 }
 
 // onlyTheDamagedTrackIsLost fails the test unless a run gave every track
-// but the one numbered bad, said of that one that it is damaged, and left
-// a folder that Load takes.
+// but the one numbered bad (-1 for none), said of that one that it is
+// damaged, and left a folder that Load takes.
 func onlyTheDamagedTrackIsLost(t *testing.T, dir string, res Result, bad int) {
 	t.Helper()
 	for n, tr := range res.Tracks {
@@ -285,17 +522,21 @@ func onlyTheDamagedTrackIsLost(t *testing.T, dir string, res Result, bad int) {
 	}
 }
 
-// One damaged track must not cost a film its other tracks. Here a disc's
-// picture track has a piece that says it is longer than it is; ffmpeg
-// stops the whole pass over it ("invalid data"). The film is then read
-// again for fewer tracks at a time until the damaged one is found, and
-// that one alone is left out.
-func TestADamagedPictureTrackDoesNotLoseTheFilm(t *testing.T) {
+// One damaged track must not cost a film its other tracks, nor one damaged
+// caption the rest of its track. Here a disc's picture track has a piece
+// that says it is longer than it is. ffmpeg, asked for the track as a file
+// of its own, stopped the whole pass over it ("invalid data"). Now it only
+// copies the track, and the piece is found when the file is written from
+// that copy: the caption it belongs to is left out and counted, and the one
+// before it is taken off the screen where the damaged one would have come.
+func TestADamagedPictureCaptionCostsNothingElse(t *testing.T) {
 	tl := tools(t)
 	film := mixedFilm(t, tl, srtOf("One", "Two", "Three"))
 	b := mustRead(t, film)
 	// The second caption's first piece: of kind 0x16, 19 bytes long, for a
-	// picture of 1920 by 1080. Its length is made 65,535.
+	// picture of 1920 by 1080. Its length is made 65,535. (The piece that
+	// ends the first caption begins with the same three bytes, but has no
+	// picture in it: 11 bytes long.)
 	piece := []byte{0x16, 0x00, 0x13, 0x07, 0x80, 0x04, 0x38, 0x10}
 	first := bytes.Index(b, piece)
 	second := first + 1 + bytes.Index(b[first+1:], piece)
@@ -307,24 +548,34 @@ func TestADamagedPictureTrackDoesNotLoseTheFilm(t *testing.T) {
 	if len(res.Tracks) != 3 {
 		t.Fatalf("tracks: %+v", res.Tracks)
 	}
-	onlyTheDamagedTrackIsLost(t, dir, res, 2)
+	onlyTheDamagedTrackIsLost(t, dir, res, -1)
+	if tr := res.Tracks[2]; tr.Lost != 1 || tr.FirstMs != 2000 || tr.Width != 1920 || tr.Height != 1080 {
+		t.Errorf("the disc's track: %+v", tr)
+	}
+	if res.Tracks[0].Lost != 0 || res.Tracks[1].Lost != 0 {
+		t.Errorf("the other two: %+v, %+v", res.Tracks[0], res.Tracks[1])
+	}
+	want := pgs(t, 1920, 1080, twoCaptions[:1])
+	if got := mustRead(t, filepath.Join(dir, "p2.sup")); !reflect.DeepEqual(supPieces(t, got)[:len(supPieces(t, want))], supPieces(t, want)) {
+		t.Errorf("the first caption is not there as it was: % x", got)
+	}
 	if got := Flatten(mustRead(t, filepath.Join(dir, "s0.ass"))); len(got) != 2 {
 		t.Errorf("the styled track: %+v", got)
 	}
 	if got := string(mustRead(t, filepath.Join(dir, "t1.vtt"))); strings.Count(got, "-->") != 3 {
 		t.Errorf("the text track:\n%s", got)
 	}
-	// However many times the film was read, the reports only ever rose.
 	if why := rising(percents); why != "" {
 		t.Error(why)
 	}
 }
 
-// The same for the one sort of text track ffmpeg still converts itself,
-// that of MP4 files: when it can read none of a track's captions it gives
-// up on the pass ("decode error rate"). The film has two such tracks; the
-// captions of the first are spoiled in the file.
-func TestADamagedTextTrackInAnMP4DoesNotLoseTheFilm(t *testing.T) {
+// The text track of an MP4 file was the one sort that ffmpeg still turned
+// into WebVTT itself. It dropped every caption that is not in today's
+// encoding without a word, and when it could read none of a track's it gave
+// up on the pass ("decode error rate"). The film here has two such tracks,
+// and the captions of the first are in the old encoding.
+func TestTheTextOfAnMP4InAnOldEncodingKeepsItsLines(t *testing.T) {
 	tl := tools(t)
 	film := filepath.Join(t.TempDir(), "two.mp4")
 	srt := written(t, "b.srt", srtOf("One", "Two", "Three"))
@@ -345,47 +596,58 @@ func TestADamagedTextTrackInAnMP4DoesNotLoseTheFilm(t *testing.T) {
 	if len(res.Tracks) != 2 {
 		t.Fatalf("tracks: %+v", res.Tracks)
 	}
-	onlyTheDamagedTrackIsLost(t, dir, res, 0)
-	if got := string(mustRead(t, filepath.Join(dir, "t1.vtt"))); strings.Count(got, "-->") != 3 || !strings.Contains(got, "Three") {
-		t.Errorf("the track that is in order:\n%s", got)
+	onlyTheDamagedTrackIsLost(t, dir, res, -1)
+	for n, words := range []string{"åne åwo åhree", "One Two Three"} {
+		w := strings.Fields(words)
+		want := "WEBVTT\n" +
+			"\n00:00:01.000 --> 00:00:01.800\n" + w[0] + "\n" +
+			"\n00:00:02.000 --> 00:00:02.800\n" + w[1] + "\n" +
+			"\n00:00:03.000 --> 00:00:03.800\n" + w[2] + "\n"
+		if got := string(mustRead(t, filepath.Join(dir, "t"+strconv.Itoa(n)+".vtt"))); got != want || res.Tracks[n].Lost != 0 {
+			t.Errorf("track %d: %+v\n%q\nwant\n%q", n, res.Tracks[n], got, want)
+		}
 	}
 }
 
-// How the damaged track is found, with the stand-in playing ffmpeg: the
-// film is read for half the tracks at a time. A half that comes out is
-// done; a half that fails is halved again; and no track is called damaged
-// before it has failed in a reading of its own. The list is of the files
-// each reading was for.
+// How the damaged track is found, with the stand-in playing ffmpeg. First
+// what the reading is followed by is tried for itself (an empty line in the
+// list of what each run was for: it is asked for no file). Then the film is
+// read for half the tracks at a time. A half that comes out is done; a half
+// that fails is halved again; and no track is called damaged before it has
+// failed in a reading of its own.
 func TestFindingTheDamagedTrack(t *testing.T) {
 	eight := `{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [{"codec_type": "audio", "codec_name": "ac3"}` +
 		strings.Repeat(`, {"codec_type": "subtitle", "codec_name": "ass"}, {"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle"}`, 4) + `]}`
 	alone := `{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [{"codec_type": "audio", "codec_name": "ac3"}, {"codec_type": "subtitle", "codec_name": "ass"}]}`
+	phone := `{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [{"codec_type": "audio", "codec_name": "aac"}` +
+		strings.Repeat(`, {"codec_type": "subtitle", "codec_name": "mov_text"}`, 2) + `]}`
+	const all = "fonts/f0 s0.mks t1.mks p2.mks"
 	for name, c := range map[string]struct {
 		how, film string
 		damaged   []int
 		runs      []string
 	}{
-		"the last of three": {how: "bad:p2.sup", damaged: []int{2}, runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks", "fonts/f0 p2.sup"}},
-		"the first of three": {how: "bad:s0.ass", damaged: []int{0}, runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks p2.sup"}},
-		"the middle one": {how: "bad:t1.mks", damaged: []int{1}, runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks", "fonts/f0 p2.sup"}},
-		"two of three": {how: "bad:s0.ass,p2.sup", damaged: []int{0, 2}, runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks p2.sup", "fonts/f0 t1.mks", "fonts/f0 p2.sup"}},
+		"the last of three":  {how: "bad:p2.mks", damaged: []int{2}, runs: []string{all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks"}},
+		"the first of three": {how: "bad:s0.mks", damaged: []int{0}, runs: []string{all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks p2.mks"}},
+		"the middle one":     {how: "bad:t1.mks", damaged: []int{1}, runs: []string{all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks"}},
+		"two of three": {how: "bad:s0.mks,p2.mks", damaged: []int{0, 2}, runs: []string{
+			all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks p2.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks"}},
 		// With every track damaged nothing has shown that the film can be
 		// read at all, so it is read once more, for nothing but its clock.
-		"all three": {how: "bad:s0.ass,t1.mks,p2.sup", damaged: []int{0, 1, 2}, runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks p2.sup", "fonts/f0 t1.mks", "fonts/f0 p2.sup", "fonts/f0"}},
-		"one of eight": {how: "bad:p5.sup", film: eight, damaged: []int{5}, runs: []string{
-			"s0.ass p1.sup s2.ass p3.sup s4.ass p5.sup s6.ass p7.sup", "s0.ass p1.sup s2.ass p3.sup", "s4.ass p5.sup", "s4.ass", "p5.sup", "s6.ass p7.sup"}},
+		"all three": {how: "bad:s0.mks,t1.mks,p2.mks", damaged: []int{0, 1, 2}, runs: []string{
+			all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks p2.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks", "fonts/f0"}},
+		"one of eight": {how: "bad:p5.mks", film: eight, damaged: []int{5}, runs: []string{
+			"s0.mks p1.mks s2.mks p3.mks s4.mks p5.mks s6.mks p7.mks", "", "s0.mks p1.mks s2.mks p3.mks", "s4.mks p5.mks", "s4.mks", "p5.mks", "s6.mks p7.mks"}},
+		"one of the two an MP4 has": {how: "bad:t0.raw", film: phone, damaged: []int{0}, runs: []string{
+			"t0.raw t0.txt t1.raw t1.txt", "", "t0.raw t0.txt", "t1.raw t1.txt"}},
 		// A film's only track is read for once more before it is given up.
-		"the only one": {how: "bad:s0.ass", film: alone, damaged: []int{0}, runs: []string{"s0.ass", "s0.ass", ""}},
+		"the only one": {how: "bad:s0.mks", film: alone, damaged: []int{0}, runs: []string{"s0.mks", "", "s0.mks", ""}},
 		// What failed once and then no more was not a track's fault.
-		"a fault that does not come back": {how: "statuses:183,0", runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks", "fonts/f0 p2.sup"}},
-		"too many captions that could not be read, once": {how: "statuses:69,0", runs: []string{
-			"fonts/f0 s0.ass t1.mks p2.sup", "fonts/f0 s0.ass", "fonts/f0 t1.mks", "fonts/f0 p2.sup"}},
+		"a fault that does not come back":                {how: "statuses:183,0", runs: []string{all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks"}},
+		"too many captions that could not be read, once": {how: "statuses:69,0", runs: []string{all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks"}},
+		// ffmpeg gives up before it begins, with "invalid argument", over a
+		// track it finds something missing in.
+		"a track it will not begin with": {how: "bad-234:p2.mks", damaged: []int{2}, runs: []string{all, "", "fonts/f0 s0.mks", "fonts/f0 t1.mks", "fonts/f0 p2.mks"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tl := standInTools(t, c.how)
@@ -443,10 +705,11 @@ func TestFindingTheDamagedTrack(t *testing.T) {
 	}
 }
 
-// Looking for a damaged track is only for when ffmpeg says the film's
-// data is at fault. Anything else that goes wrong, at first or while
-// looking, ends the run with nothing kept: a disk that is full must not
-// be put down as a damaged track for good.
+// A damaged track is not looked for when ffmpeg says that something else
+// is at fault: a full disk, a drive that fails, being stopped. That ends
+// the run with nothing kept, at first or while looking: it must not be put
+// down as a damaged track for good. And no track is blamed if the film
+// cannot be read without it either.
 func TestOtherFaultsAreNotBlamedOnATrack(t *testing.T) {
 	mute := `{"format": {"start_time": "0.000000", "duration": "100.000000"}, "streams": [{"codec_type": "subtitle", "codec_name": "ass"}]}`
 	for name, c := range map[string]struct {
@@ -454,15 +717,22 @@ func TestOtherFaultsAreNotBlamedOnATrack(t *testing.T) {
 		status    string
 		runs      int
 	}{
-		"the disk is full":                         {how: "statuses:228", status: "exit status 228", runs: 1},
-		"ffmpeg is stopped by something else":      {how: "statuses:255", status: "exit status 255", runs: 1},
-		"any other ending":                         {how: "statuses:1", status: "exit status 1", runs: 1},
-		"the disk fills up while looking":          {how: "statuses:183,228", status: "exit status 228", runs: 2},
-		"the disk fills up later while looking":    {how: "statuses:183,0,228", status: "exit status 228", runs: 3},
-		"the drive drops out while looking":        {how: "statuses:183,254", status: "exit status 254", runs: 2},
-		"a film that is damaged all through":       {how: "statuses:183", status: "exit status 183", runs: 6},
-		"a damaged track and nothing to read by":   {how: "bad:s0.ass", film: mute, status: "exit status 183", runs: 2},
-		"a film that cannot be read when asked to": {how: "statuses:183,183,183,183,183,1", status: "exit status 183", runs: 6},
+		"the disk is full":                      {how: "statuses:228", status: "exit status 228", runs: 1},
+		"the drive fails":                       {how: "statuses:251", status: "exit status 251", runs: 1},
+		"the film is gone":                      {how: "statuses:254", status: "exit status 254", runs: 1},
+		"the film may not be read":              {how: "statuses:243", status: "exit status 243", runs: 1},
+		"ffmpeg is stopped by something else":   {how: "statuses:255", status: "exit status 255", runs: 1},
+		"the disk fills up while looking":       {how: "statuses:183,228", status: "exit status 228", runs: 2},
+		"the disk fills up later while looking": {how: "statuses:183,0,0,228", status: "exit status 228", runs: 4},
+		"the drive drops out while looking":     {how: "statuses:183,0,254", status: "exit status 254", runs: 3},
+		// Nothing works: neither the clock (runs 2), nor going without one
+		// (3), nor any track by itself (4 to 7).
+		"a film that is damaged all through": {how: "statuses:183", status: "exit status 183", runs: 7},
+		"any other ending":                   {how: "statuses:1", status: "exit status 1", runs: 7},
+		// The clock can be started but never read to its end, with any
+		// track or without (8).
+		"a film that cannot be read when asked to": {how: "statuses:183,0,183,183,183,183,183,1", status: "exit status 183", runs: 7},
+		"a damaged track and nothing to read by":   {how: "bad:s0.mks", film: mute, status: "exit status 183", runs: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tl := standInTools(t, c.how)

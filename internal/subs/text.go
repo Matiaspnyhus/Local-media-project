@@ -9,22 +9,36 @@ import (
 	"unicode/utf8"
 )
 
-// decodeText turns a subtitle file's bytes into UTF-8 text. Subtitle files
-// come in whatever encoding their maker's computer used: UTF-8 (with or
-// without a marker at the start), UTF-16, or the old Western European one.
+// captionText turns the bytes of one caption into UTF-8 text (see
+// decodeText).
 //
-// This is the server's function of the same name, copied so that this
-// package does not need the server.
+// Some programs that put a film together end every caption with a zero
+// byte, as text is kept in memory. In a caption of a few letters that one
+// zero is enough to make it look like text of two bytes a letter, so it is
+// taken off first.
+func captionText(raw []byte) []byte {
+	if bare := bytes.TrimRight(raw, "\x00"); !bytes.Contains(bare, []byte{0}) {
+		raw = bare
+	}
+	return decodeText(raw)
+}
+
+// decodeText turns a subtitle file's bytes into UTF-8 text. They come in
+// whatever encoding their maker's computer used: UTF-8 (with or without a
+// marker at the start), UTF-16 (likewise), or the old Western European one.
+//
+// This and the functions it uses are the server's own (they are in
+// internal/server/subtitles.go), copied so that this package does not need
+// the server: a track inside a film and a file beside one are read the same
+// way.
 func decodeText(raw []byte) []byte {
-	switch {
-	case bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}):
+	if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
 		raw = raw[3:]
-	case bytes.HasPrefix(raw, []byte{0xFF, 0xFE}), bytes.HasPrefix(raw, []byte{0xFE, 0xFF}):
-		big := raw[0] == 0xFE
-		raw = raw[2:]
+	} else if bigEnd, mark, ok := inTwoBytes(raw); ok {
+		raw = raw[mark:]
 		u := make([]uint16, 0, len(raw)/2)
 		for i := 0; i+1 < len(raw); i += 2 {
-			if big {
+			if bigEnd {
 				u = append(u, uint16(raw[i])<<8|uint16(raw[i+1]))
 			} else {
 				u = append(u, uint16(raw[i+1])<<8|uint16(raw[i]))
@@ -32,16 +46,92 @@ func decodeText(raw []byte) []byte {
 		}
 		return []byte(string(utf16.Decode(u)))
 	}
-	return []byte(modern(raw))
+	if utf8.Valid(raw) {
+		return raw
+	}
+	return mended(raw)
 }
 
-// modern reads text that is either in today's encoding (UTF-8) or in the
-// old Western European one (Windows-1252), in which every byte is one
-// character.
-func modern(raw []byte) string {
-	if utf8.Valid(raw) {
-		return string(raw)
+// inTwoBytes reports whether raw is text saved two bytes a letter (UTF-16),
+// which of the two bytes comes first, and how long the mark at its start is
+// that says so: 0 when it has none.
+//
+// Without the mark it is told by its zero bytes. A subtitle file is full
+// of digits, punctuation and line breaks whatever language it is in. Two
+// bytes a letter, each of those has a zero for one of its two bytes,
+// always on the same side. Text in any encoding of one byte a letter, or
+// in UTF-8, has no zero bytes at all.
+func inTwoBytes(raw []byte) (bigEnd bool, mark int, ok bool) {
+	switch {
+	case bytes.HasPrefix(raw, []byte{0xFF, 0xFE}):
+		return false, 2, true
+	case bytes.HasPrefix(raw, []byte{0xFE, 0xFF}):
+		return true, 2, true
 	}
+	start := raw[:min(len(raw), 4096)&^1] // the start of the file is enough to tell by
+	var first, second int                 // zero bytes that are the first, and the second, of their pair
+	for i, c := range start {
+		if c != 0 {
+			continue
+		}
+		if i%2 == 0 {
+			first++
+		} else {
+			second++
+		}
+	}
+	// A quarter of the letters at least, and nearly all on one side. (Four
+	// bytes a letter has its zeros on both sides, and is not read here.)
+	pairs := len(start) / 2
+	switch {
+	case second > 0 && second*4 >= pairs && first*4 <= second:
+		return false, 0, true
+	case first > 0 && first*4 >= pairs && second*4 <= first:
+		return true, 0, true
+	}
+	return false, 0, false
+}
+
+// mended reads text that is not UTF-8 throughout. Nearly always that is
+// text in the old Western European encoding, and all of it is read as that.
+// It can also be UTF-8 with a few stray bytes in it (a damaged file, or one
+// put together from several). Read as the old encoding, every accented
+// letter of such a file would become two wrong ones. The two cases are told
+// apart by counting. In UTF-8 an accented letter is a group of bytes of a
+// form the old encoding gives rise to only by chance ("ß…" is one such
+// pair). Where those groups outnumber the bytes that fit no group, the text
+// is UTF-8, and only its stray bytes are read as the old encoding.
+func mended(raw []byte) []byte {
+	var groups, stray int
+	for i := 0; i < len(raw); {
+		r, n := utf8.DecodeRune(raw[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			stray++
+		case n > 1:
+			groups++
+		}
+		i += n
+	}
+	if groups <= stray {
+		return fromWindows1252(raw)
+	}
+	out := make([]byte, 0, len(raw)+2*stray)
+	for i := 0; i < len(raw); {
+		r, n := utf8.DecodeRune(raw[i:])
+		if r == utf8.RuneError && n == 1 {
+			out = append(out, fromWindows1252(raw[i:i+1])...)
+		} else {
+			out = append(out, raw[i:i+n]...)
+		}
+		i += n
+	}
+	return out
+}
+
+// fromWindows1252 reads bytes as the old Western European encoding
+// (Windows-1252), in which every byte is one character.
+func fromWindows1252(raw []byte) []byte {
 	var b strings.Builder
 	for _, c := range raw {
 		if c >= 0x80 && c <= 0x9F {
@@ -50,7 +140,7 @@ func modern(raw []byte) string {
 			b.WriteRune(rune(c))
 		}
 	}
-	return b.String()
+	return []byte(b.String())
 }
 
 var cp1252 = [32]rune{0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
@@ -62,11 +152,28 @@ var cp1252 = [32]rune{0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x
 func clip(s string) string {
 	const most = 200
 	s = strings.ToValidUTF8(s, "�")
+	// The marks that turn the direction of writing round are left out:
+	// they would turn round whatever is shown after the title too.
+	s = strings.Map(func(r rune) rune {
+		if turnsWriting(r) {
+			return -1
+		}
+		return r
+	}, s)
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	if utf8.RuneCountInString(s) <= most {
 		return s
 	}
 	return string([]rune(s)[:most])
+}
+
+// turnsWriting says whether a character is one of the invisible marks that
+// set the direction text is written in, for all that follows them. (Hebrew
+// and Arabic need none of these to read right.) The mark some files begin
+// with (U+FEFF) is counted with them: it is as invisible and as out of
+// place.
+func turnsWriting(r rune) bool {
+	return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069 || r == 0xFEFF
 }
 
 // The shape of a language's code as films give it: two or three letters

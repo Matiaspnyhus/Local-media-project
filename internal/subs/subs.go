@@ -52,11 +52,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Kind says what a subtitle track is made of.
@@ -76,11 +78,11 @@ type form int
 
 const (
 	formNone form = iota
-	formASS       // a styled track, copied as it is
-	formTXT       // a text track, copied as it is and written here in the form browsers show
-	formVTT       // a text track of the sort MP4 files have, which ffmpeg converts to that form
-	formSUP       // disc pictures (PGS), copied into the file form made for them
-	formMKS       // DVD and broadcast pictures, copied into a Matroska file
+	formASS       // a styled track, as a script
+	formTXT       // a text track, in the form browsers show
+	formMOV       // the text track of an MP4 file, in the same form
+	formSUP       // disc pictures (PGS), in the file form made for them
+	formMKS       // DVD and broadcast pictures, in a Matroska file
 )
 
 // formOf says how a track with this codec, as ffprobe names it, is written.
@@ -91,7 +93,7 @@ func formOf(codec string) form {
 	case "subrip", "srt", "text", "webvtt", "vtt":
 		return formTXT
 	case "mov_text":
-		return formVTT
+		return formMOV
 	case "hdmv_pgs_subtitle", "pgssub":
 		return formSUP
 	case "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub":
@@ -108,7 +110,7 @@ func (f form) kind() Kind {
 	switch f {
 	case formASS:
 		return Styled
-	case formTXT, formVTT:
+	case formTXT, formMOV:
 		return Text
 	case formSUP, formMKS:
 		return Picture
@@ -129,7 +131,7 @@ func (f form) file(n int) string {
 	switch f {
 	case formASS:
 		return "s" + strconv.Itoa(n) + ".ass"
-	case formTXT, formVTT:
+	case formTXT, formMOV:
 		return "t" + strconv.Itoa(n) + ".vtt"
 	case formSUP:
 		return "p" + strconv.Itoa(n) + ".sup"
@@ -139,14 +141,50 @@ func (f form) file(n int) string {
 	return ""
 }
 
-// made is the name of what ffmpeg writes for a track. For all but one sort
-// that is the track's file. A text track is copied out as the film holds
-// it, and its file is written from that copy afterwards (see textTrack).
-func (f form) made(n int) string {
-	if f == formTXT {
-		return "t" + strconv.Itoa(n) + ".mks"
+// made are the names of what ffmpeg writes for a track: a copy of its
+// captions, from which the track's file is then written here (see
+// copies.go). For DVD and broadcast pictures the copy is the file.
+func (f form) made(n int) []string {
+	switch f {
+	case formASS:
+		return []string{"s" + strconv.Itoa(n) + ".mks"}
+	case formTXT:
+		return []string{"t" + strconv.Itoa(n) + ".mks"}
+	case formMOV:
+		return []string{"t" + strconv.Itoa(n) + ".raw", "t" + strconv.Itoa(n) + ".txt"}
+	case formSUP, formMKS:
+		return []string{"p" + strconv.Itoa(n) + ".mks"}
 	}
-	return f.file(n)
+	return nil
+}
+
+// finish writes the file of track n in the working folder from what ffmpeg
+// wrote there for it, which has to be there and whole (errNotWhole). It
+// returns what the file says about the track. The file is on the disk by
+// then and not just on its way there, so that a full disk is found out now.
+func (f form) finish(work string, n int) (made facts, err error) {
+	path := func(name string) string { return filepath.Join(work, name) }
+	from, to := f.made(n), path(f.file(n))
+	switch f {
+	case formASS:
+		made, err = writeStyled(path(from[0]), to)
+	case formTXT:
+		made, err = writeText(path(from[0]), to)
+	case formMOV:
+		made, err = writeMovText(path(from[0]), path(from[1]), to)
+	case formSUP:
+		made, err = writeDisc(path(from[0]), to)
+	case formMKS:
+		return keepMKS(to)
+	}
+	if err == nil {
+		// The copies are done with. Those of a disc's tracks are as large as
+		// the files made from them.
+		for _, name := range from {
+			os.Remove(path(name))
+		}
+	}
+	return made, err
 }
 
 // fontFile is where attachment k of the film is written. Fonts go in a
@@ -194,12 +232,17 @@ type Track struct {
 	// cannot be taken out, for the tracks beyond the most this package
 	// takes from one film, and for a track that is damaged.
 	Done bool `json:"done"`
-	// Damaged says the track could not be taken out because of what is in
-	// it: ffmpeg found its data not to be in order, in a reading of the
-	// film that was for this track alone, while the film itself could be
-	// read to its end. Such a track has no file. Trying again gives the
-	// same unless the film's file changes.
+	// Damaged says nothing could be made of the track because of what is in
+	// it: ffmpeg could not copy it out, in a reading of the film that was
+	// for this track alone, while the film itself could be read to its end;
+	// or it is not of the kind it says it is. Such a track has no file.
+	// Trying again gives the same unless the film's file changes.
 	Damaged bool `json:"damaged,omitempty"`
+	// Lost is how many captions of a track that is done are missing from
+	// its file, or there only in part, because what the film has of them is
+	// not whole. (It is not counted for the pictures of DVDs and broadcasts,
+	// whose captions are not looked into.)
+	Lost int `json:"lost,omitempty"`
 }
 
 // JumpBaseMs is the moment ffmpeg counts from when it is told where to
@@ -220,10 +263,7 @@ func (t Track) JumpBaseMs() int64 {
 // kinds of font file do, or if the film says it is a font, by its name or
 // its stated type: there are more kinds of font file than this package
 // knows the beginning of, and a file that is no font after all is of no
-// use to anyone but does no harm. No limit is put on a font's size. Fonts
-// for Chinese and Japanese run to tens of megabytes each, and all that a
-// film attaches is part of the film's own file, so it cannot be more than
-// the film is.
+// use to anyone but does no harm.
 type Font struct {
 	// K is its place among the film's attachments, counted from 0, as
 	// ffmpeg counts them: a cover picture is not one of them to ffmpeg,
@@ -251,9 +291,11 @@ type Result struct {
 	Tracks []Track `json:"tracks"`
 	// Fonts has every font that was written.
 	Fonts []Font `json:"fonts"`
-	// FontsLeftOut is how many attachments that may have been fonts were
-	// not looked at, because the film has more than this package takes
-	// from one film. It is 0 for every film anyone has made in earnest.
+	// FontsLeftOut is how many attachments that may be fonts are not among
+	// them, because the film has more of them, or larger ones, than this
+	// package takes from one film. (Or one could not be written whole.) It
+	// is 0 for every film anyone has made in earnest. With a font missing,
+	// styled subtitles are drawn with another in its place.
 	FontsLeftOut int `json:"fontsLeftOut,omitempty"`
 }
 
@@ -265,19 +307,36 @@ func (r Result) Track(n int) (Track, bool) {
 	return r.Tracks[n], true
 }
 
-// The most that is taken from one film. Real films stay far below both: a
-// disc copy with every language has some thirty tracks, and a heavily
-// styled show some dozens of fonts. The limits keep the command line within
-// what Windows accepts whatever a file claims to hold.
+// The most that is taken from one film. Real films stay far below all of
+// these: a disc copy with every language has some thirty tracks, and a
+// heavily styled show some dozens of fonts. The numbers of both are limited
+// so that the command line stays within what Windows accepts whatever a file
+// claims to hold.
+//
+// The size of the fonts is limited because the program that draws styled
+// subtitles reads every font in the folder, whole, each time it is started,
+// and that is at every jump in the film. The largest fonts there are, with
+// all the characters of Chinese, Japanese and Korean in all their
+// thicknesses, take some 150 MB; one thickness of one language takes 10 to
+// 20.
 const (
-	maxTracks = 100
-	maxFonts  = 300
+	maxTracks    = 100
+	maxFonts     = 300
+	maxFontBytes = 200 << 20 // one font
+	maxFontsSum  = 600 << 20 // all of them together
 )
+
+// fontFits says whether a font of this size is taken, beside others that are
+// this large together.
+func fontFits(size, together int64) bool {
+	return size <= maxFontBytes && together+size <= maxFontsSum
+}
 
 // attachment is something a film carries that is neither picture, sound
 // nor subtitle. Fonts are the ones that matter; cover pictures are common.
 type attachment struct {
 	name, mime string
+	size       int64 // 0 if it is not known
 }
 
 // claimsFont says the film calls this attachment a font, by its name or by
@@ -314,7 +373,24 @@ func looksLikeFont(head []byte) bool {
 }
 
 // clock is the track whose times say how far through the film ffmpeg has
-// read: its first sound track, or its picture.
+// read: one of its sound tracks, or its picture. The zero value is none.
+type clock struct {
+	kind  clockKind
+	track int // its place among the film's tracks of that kind
+	// lengthMs is how long it is, or 0 if the film does not say.
+	lengthMs int64
+}
+
+type clockKind int
+
+const (
+	clockNone clockKind = iota
+	clockSound
+	clockPicture
+)
+
+// clocksOf puts the tracks that a film can be followed by in order, the
+// best first.
 //
 // The sound is preferred. In an MP4 file ffmpeg passes over the tracks it
 // is not asked for where it can, and the sound is a small part of the file
@@ -330,13 +406,49 @@ func looksLikeFont(head []byte) bool {
 // follow by such sound and a third of a second by the picture. With sound
 // like that, or of a sort not listed here, the picture is used if there is
 // one.
-type clock int
-
-const (
-	clockNone clock = iota
-	clockSound
-	clockPicture
-)
+//
+// And it has to last as long as the film, as near as the film says: a
+// second sound track can be a few minutes of something else. Of several the
+// longest is taken.
+//
+// A track that ffprobe could find out nothing about is no use at all:
+// ffmpeg refuses to copy it. A recording can announce a sound track that is
+// then never sent.
+func clocksOf(streams []stream, durationMs int64) (list []clock) {
+	var sound, steady, picture []clock
+	sounds, pictures := 0, 0
+	for _, s := range streams {
+		c := clock{lengthMs: s.lengthMs()}
+		switch {
+		case s.CodecType == "audio":
+			c.kind, c.track = clockSound, sounds
+			sounds++
+			if s.SampleRate == "0" || s.CodecName == "" {
+				continue
+			}
+			if steadySound[s.CodecName] && (c.lengthMs <= 0 || c.lengthMs >= durationMs/10*9) {
+				steady = append(steady, c)
+			} else {
+				sound = append(sound, c)
+			}
+		// A cover picture is kept as a "video" of one frame; it has no times
+		// to go by.
+		case s.CodecType == "video" && s.Disposition["attached_pic"] != 1:
+			c.kind, c.track = clockPicture, pictures
+			pictures++
+			if s.Width != nil && *s.Width == 0 || s.CodecName == "" {
+				continue
+			}
+			picture = append(picture, c)
+		}
+	}
+	longestFirst := func(list []clock) {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].lengthMs > list[j].lengthMs })
+	}
+	longestFirst(steady)
+	longestFirst(sound)
+	return append(append(steady, picture...), sound...)
+}
 
 // steadySound lists the sound codecs, as ffprobe names them, that come in
 // a hundred pieces a second or fewer.
@@ -346,30 +458,74 @@ var steadySound = map[string]bool{"ac3": true, "eac3": true, "aac": true, "mp3":
 // inventory is what is known about a file before it is read through.
 type inventory struct {
 	durationMs, startMs int64
-	clock               clock
+	clocks              []clock // what the reading can be followed by, the best first
 	tracks              []Track
 	attachments         []attachment
 }
 
 // inspect asks ffprobe what subtitle tracks and attachments a file has.
 // The path is one argument, after fixed options.
-func inspect(ctx context.Context, ffprobe, file string) (inventory, error) {
+func inspect(ctx context.Context, wait patience, ffprobe, file string) (inventory, error) {
 	if ffprobe == "" {
 		return inventory{}, errors.New("ffprobe is not available")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json",
-		"-show_entries", "format=start_time,duration:stream=codec_type,codec_name:stream_tags:stream_disposition", "-i", file)
-	hideWindow(cmd)
-	out, err := cmd.Output()
-	if err != nil {
+	out, err := inTime(ctx, wait.look, func(ctx context.Context) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json",
+			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,duration,extradata_size:stream_tags:stream_disposition", "-i", file)
+		hideWindow(cmd)
+		cmd.WaitDelay = wait.stop
+		out, err := cmd.Output()
 		if ctx.Err() != nil {
-			return inventory{}, ctx.Err()
+			err = ctx.Err()
 		}
-		return inventory{}, fmt.Errorf("the film could not be inspected: %w", err)
+		return out, err
+	})
+	switch {
+	case ctx.Err() != nil:
+		return inventory{}, ctx.Err()
+	case errors.Is(err, context.DeadlineExceeded):
+		return inventory{}, fmt.Errorf("%w: ffprobe could not say what is in it within %v", ErrNotReadThrough, wait.look)
+	case err != nil:
+		var exit *exec.ExitError
+		words := ""
+		if errors.As(err, &exit) {
+			words = " " + strings.TrimSpace(pathless(string(exit.Stderr), file))
+		}
+		return inventory{}, fmt.Errorf("the film could not be inspected: %w%s", err, words)
 	}
 	return parseInspection(out)
+}
+
+// stream is what ffprobe says about one track of a film. What it does not
+// say is empty.
+type stream struct {
+	CodecType     string            `json:"codec_type"`
+	CodecName     string            `json:"codec_name"`
+	SampleRate    string            `json:"sample_rate"`
+	Width         *int              `json:"width"`
+	Duration      string            `json:"duration"`
+	ExtradataSize int64             `json:"extradata_size"` // for an attachment, its size
+	Tags          map[string]string `json:"tags"`
+	Disposition   map[string]int    `json:"disposition"`
+}
+
+// lengthMs is how long the track is, or 0 if the film does not say. An MKV
+// file says it in a note beside the track ("DURATION": "01:30:00.500000000")
+// and not where other files do.
+func (s stream) lengthMs() int64 {
+	if ms := seconds(s.Duration); ms > 0 {
+		return ms
+	}
+	parts := strings.Split(tag(s.Tags, "duration"), ":")
+	if len(parts) != 3 {
+		return 0
+	}
+	h, err1 := strconv.ParseInt(parts[0], 10, 32)
+	m, err2 := strconv.ParseInt(parts[1], 10, 32)
+	if err1 != nil || err2 != nil || h < 0 || m < 0 {
+		return 0
+	}
+	return (h*60+m)*60000 + seconds(parts[2])
 }
 
 // parseInspection reads ffprobe's answer.
@@ -379,31 +535,15 @@ func parseInspection(out []byte) (inventory, error) {
 			StartTime string `json:"start_time"`
 			Duration  string `json:"duration"`
 		} `json:"format"`
-		Streams []struct {
-			CodecType   string            `json:"codec_type"`
-			CodecName   string            `json:"codec_name"`
-			Tags        map[string]string `json:"tags"`
-			Disposition map[string]int    `json:"disposition"`
-		} `json:"streams"`
+		Streams []stream `json:"streams"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return inventory{}, fmt.Errorf("the film could not be inspected: %w", err)
 	}
 	f := inventory{durationMs: seconds(raw.Format.Duration), startMs: seconds(raw.Format.StartTime)}
-	sound, picture, steady := false, false, false
+	f.clocks = clocksOf(raw.Streams, f.durationMs)
 	for _, s := range raw.Streams {
 		switch s.CodecType {
-		case "audio":
-			if !sound {
-				steady = steadySound[s.CodecName] // the first sound track is the one followed
-			}
-			sound = true
-		case "video":
-			// A cover picture is kept as a "video" of one frame; it has no
-			// times to go by.
-			if s.Disposition["attached_pic"] != 1 {
-				picture = true
-			}
 		case "subtitle":
 			title := tag(s.Tags, "title")
 			f.tracks = append(f.tracks, Track{
@@ -415,14 +555,8 @@ func parseInspection(out []byte) (inventory, error) {
 				FirstMs:         -1,
 			})
 		case "attachment":
-			f.attachments = append(f.attachments, attachment{name: tag(s.Tags, "filename"), mime: tag(s.Tags, "mimetype")})
+			f.attachments = append(f.attachments, attachment{name: tag(s.Tags, "filename"), mime: tag(s.Tags, "mimetype"), size: s.ExtradataSize})
 		}
-	}
-	switch {
-	case sound && (steady || !picture):
-		f.clock = clockSound
-	case picture:
-		f.clock = clockPicture
 	}
 	return f, nil
 }
