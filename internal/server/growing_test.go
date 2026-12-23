@@ -79,6 +79,27 @@ func (g *growing) upTo(percent int) {
 	}
 }
 
+// dated gives the programme's file a date.
+func (g *growing) dated(at time.Time) {
+	g.t.Helper()
+	if err := os.Chtimes(g.path, at, at); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// played presses Play and says what is wrong if the chunks are not as long as
+// they should be, or the programme has not been read through this many times
+// in all by then.
+func (g *growing) played(when string, chunk float64, reads int) {
+	g.t.Helper()
+	if chunks := g.play(); !begins(chunks, chunk, 2) {
+		g.t.Errorf("played %s its chunks are %v seconds long, want %v", when, chunks, chunk)
+	}
+	if n := g.reads(); n != reads {
+		g.t.Errorf("played %s it has been read through %d times in all, want %d", when, n, reads)
+	}
+}
+
 // look has the library looked over, as it is every quarter of an hour.
 func (g *growing) look() {
 	g.t.Helper()
@@ -347,6 +368,56 @@ func TestAFailedSearchOfAGrowingFilmIsNotRepeatedOnEveryPlay(t *testing.T) {
 	if chunks := g.play(); !begins(chunks, exactChunk, 2) || g.reads() != 2 {
 		t.Errorf("with twice as much of it there, it has been read through %d times in all, and its chunks are %v seconds long", g.reads(), chunks)
 	}
+}
+
+// A film that was tried while it was being copied to the disk is searched as
+// soon as it is there. The search made during the copying fails, since the part
+// that is missing has no key frames. The fault: the plain list it left was used
+// for the whole film too, until the library was next looked over. The end of
+// such a list may never be made, and then the film was closed with an error
+// just before it was over.
+func TestAFilmTriedWhileItWasBeingCopiedIsSearchedWhenItIsThere(t *testing.T) {
+	g := newGrowing(t)
+	n := 0
+	for _, c := range []struct {
+		what    string
+		percent int
+	}{
+		{"with a part of it there", 60},
+		// Windows gives the file its whole size before anything is copied.
+		{"with a file that has its size already", 100},
+	} {
+		g.s.db.Exec(`DELETE FROM cuts`)
+		g.note("fail")
+		g.upTo(c.percent)
+		n++
+		g.played(c.what, plainChunk, n)
+		g.unnote("fail")
+		// The copy is given the date of the original when it is done.
+		g.upTo(100)
+		g.dated(time.Now().AddDate(-3, 0, -c.percent))
+		n++
+		g.played("when it is there, after it was tried "+c.what, exactChunk, n)
+		g.played("once more", exactChunk, n)
+	}
+
+	// Windows may leave the date of a file as it was for as long as it is
+	// being written. That it grew then says that it is not finished.
+	g.s.db.Exec(`DELETE FROM cuts`)
+	g.note("fail")
+	begun := time.Now().Add(-10 * time.Minute)
+	g.upTo(60)
+	g.dated(begun)
+	n++
+	g.played("ten minutes after its file was made", plainChunk, n)
+	g.upTo(70)
+	g.dated(begun)
+	g.played("with more of it there and no other date", plainChunk, n)
+	g.unnote("fail")
+	g.upTo(100)
+	g.dated(begun.Add(5 * time.Minute))
+	n++
+	g.played("five minutes after the last of it was written", exactChunk, n)
 }
 
 // Another film of the same name, a little larger, is not the first one
