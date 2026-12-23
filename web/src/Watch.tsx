@@ -381,7 +381,7 @@ export function Watch({ id, onBack, onSignedOut }: { id: string; onBack: () => v
       {info && info.plan.playable === 'no' && !tryAnyway && (
         <div className="unplayable" data-testid="play-problem">
           <div className="unplayable-cover">
-            {item && <Cover id={film ? id : item.showId || id} title={item.showTitle || item.title} year={item.year} has={!film || item.poster} eager />}
+            {item && <Cover id={film ? id : item.showId || id} title={item.showTitle || item.title} year={item.year} has={!film || item.poster} />}
           </div>
           <div className="unplayable-words">
             {/* What is the matter, what to do about it, and then why. Only
