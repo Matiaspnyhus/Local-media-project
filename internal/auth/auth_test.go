@@ -1,6 +1,9 @@
 package auth
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPasswordRoundTrip(t *testing.T) {
 	h, err := HashPassword("correct horse")
@@ -43,5 +46,22 @@ func TestLinkSignature(t *testing.T) {
 		if bad {
 			t.Fatal("altered link accepted")
 		}
+	}
+}
+
+// Eight letters are asked for, whichever letters they are.
+func TestAPasswordIsCountedInLetters(t *testing.T) {
+	for _, short := range []string{"", "1234567", "æøåæ", "æøåæøåæ", "密码密码"} {
+		if ValidatePassword(short) == nil {
+			t.Errorf("%q was taken, with fewer than eight letters", short)
+		}
+	}
+	for _, good := range []string{"12345678", "æøåæøåæø", "密码密码密码密码", strings.Repeat("a", 256)} {
+		if err := ValidatePassword(good); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+	if ValidatePassword(strings.Repeat("a", 257)) == nil {
+		t.Error("a password without end was taken")
 	}
 }
