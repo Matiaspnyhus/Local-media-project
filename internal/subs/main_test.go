@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image/color"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -392,6 +394,8 @@ func standInTools(t *testing.T, how string) Tools {
 	// A Go program looks once a second at how many processors it may use,
 	// which is reading, and one that hangs is to do none.
 	t.Setenv("GODEBUG", "updatemaxprocs=0")
+	// And under the race detector it waits a second before it ends.
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	return Tools{FFmpeg: self, FFprobe: self}
 }
 
@@ -407,6 +411,25 @@ func standInRuns(t *testing.T) func() []string {
 		return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	}
 }
+
+// letGo ends the program that a stand-in left behind ("hang-held"), by a
+// file next to the one that says a stand-in is alive. It takes that file
+// away as it goes. (On Windows, where a program that is running cannot be
+// deleted, "go test" would fail in clearing up if this were still there.)
+func letGo(t *testing.T, alive string) {
+	t.Helper()
+	if err := os.WriteFile(alive+letGoEnding, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for began := time.Now(); time.Since(began) < time.Minute; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(alive + letGoEnding); errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+	}
+	t.Error("the program that was left behind is still there")
+}
+
+const letGoEnding = ".end"
 
 // standInFilm is what the stand-in for ffprobe says every file holds: 100
 // seconds of sound, a styled track, a text track, a disc's picture track
@@ -455,10 +478,14 @@ var standInOutput = regexp.MustCompile(`^(s[0-9]+\.mks|t[0-9]+\.(mks|raw|txt)|p[
 //	hang         after the first two times on the clock it never ends
 //	hang-probe   the same as ffprobe: it never says anything
 //	hang-held:MS after the first two times on the clock it hangs, and leaves
-//	             behind a program that keeps its output open for so long
+//	             behind a program that keeps its output open for so long, or
+//	             until letGo is called
 //	busy:MS      after the first two times on the clock it says nothing for
 //	             so long, but keeps reading (its own program file)
 //	round        it says the first two times on its clock over and over
+//
+// Those that never end do so after five minutes, if nobody has ended them:
+// a test that goes wrong is not to leave programs behind for good.
 func standIn(how string) {
 	how, words, _ := strings.Cut(how, ":")
 	badStatus := 183 // "invalid data found"
@@ -467,26 +494,29 @@ func standIn(how string) {
 		badStatus, _ = strconv.Atoi(n)
 	}
 	args := os.Args[1:]
-	pause := func() { // MS
-		ms, _ := strconv.Atoi(words)
-		time.Sleep(time.Duration(ms) * time.Millisecond)
-	}
+	alive := os.Getenv(standInAliveVar)
+	forEver := time.Now().Add(5 * time.Minute)
 	if how == "held" {
-		pause()
+		ms, _ := strconv.Atoi(words)
+		for began := time.Now(); time.Since(began) < time.Duration(ms)*time.Millisecond; time.Sleep(10 * time.Millisecond) {
+			if os.Remove(alive+letGoEnding) == nil {
+				break
+			}
+		}
 		os.Exit(0)
 	}
 	hang := func() {
-		alive := os.Getenv(standInAliveVar)
-		for {
+		for ; time.Now().Before(forEver); time.Sleep(10 * time.Millisecond) {
 			if alive == "" {
-				time.Sleep(time.Hour)
+				continue
 			}
 			if f, err := os.OpenFile(alive, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 				f.WriteString(".")
 				f.Close()
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
+		fmt.Fprintln(os.Stderr, "nobody has ended this stand-in")
+		os.Exit(2)
 	}
 	for _, a := range args {
 		if a == "-print_format" {
@@ -603,10 +633,9 @@ func standIn(how string) {
 			}
 		}
 	case "round":
-		for {
+		for ; time.Now().Before(forEver); time.Sleep(time.Millisecond) {
 			tell(0)
 			tell(10000)
-			time.Sleep(time.Millisecond)
 		}
 	case "fail":
 		fmt.Fprintf(os.Stderr, "Error opening input file %s.\nError opening input files: Invalid data found when processing input\n", filmPath)
