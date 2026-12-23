@@ -15,7 +15,7 @@ export function markTv() {
 }
 
 // gap says how far a control is from here in one direction, or -1 when it
-// does not lie that way. Being off to the side counts more than distance.
+// does not lie that way. Being off to the side counts as well.
 function gap(from: DOMRect, to: DOMRect, way: Way): number {
   const across = way === 'ArrowLeft' || way === 'ArrowRight'
   const ahead =
@@ -27,7 +27,7 @@ function gap(from: DOMRect, to: DOMRect, way: Way): number {
   // Sideways stays on the same row. A nearest neighbour on another row is
   // never what was meant.
   if (across && aside > 0 && to.width < window.innerWidth) return 5000 + aside * 8 + Math.max(0, ahead)
-  return Math.max(0, ahead) + aside * 3 + middles * 0.2
+  return Math.max(0, ahead) + aside * (across ? 3 : 1) + middles * 0.2
 }
 
 function onKey(e: KeyboardEvent) {
@@ -35,9 +35,14 @@ function onKey(e: KeyboardEvent) {
   const way = e.key as Way
   if (!/^Arrow(Left|Right|Up|Down)$/.test(way)) return
   const at = document.activeElement as HTMLElement | null
-  const nowhere = !at || at === document.body || !at.matches(STOPS)
+  // A page that has just opened has the keyboard on its heading, and the
+  // arrows go on from there.
+  const nowhere = !at || at === document.body || !at.matches(STOPS + ', h1, h2')
   if (nowhere && !isTv()) return
-  if (!nowhere && at.matches('select, video, textarea')) return
+  // On a TV the arrows are the only way on, so they also leave a list
+  // (OK opens it) and leave the film upwards and downwards.
+  if (!nowhere && at.matches('select, textarea') && !isTv()) return
+  if (!nowhere && at.matches('video') && !(isTv() && (way === 'ArrowUp' || way === 'ArrowDown'))) return
   if (!nowhere && at.matches('input[type=text], input[type=password]') && (way === 'ArrowLeft' || way === 'ArrowRight')) return
 
   const sheet = document.querySelector('.sheet')
