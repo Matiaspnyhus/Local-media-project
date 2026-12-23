@@ -64,8 +64,9 @@ type PictureFacts struct {
 	// colours, as ffprobe names them ("tv", "bt2020nc", "bt2020",
 	// "smpte2084", ...). A film may say it on its frames, in the file around
 	// them, on both or on neither: what the first frame says counts, and
-	// what the file says fills the gaps. Empty where neither says. What is
-	// made of it is worked out by Colour.
+	// what the file says fills the gaps. Empty where neither says, except
+	// that a film with HDR10's notes and no word on its transfer is given
+	// HDR10's (see notesSay). What is made of it all is worked out by Colour.
 	Range     string `json:"range,omitempty"`
 	Matrix    string `json:"matrix,omitempty"`
 	Primaries string `json:"primaries,omitempty"`
@@ -478,6 +479,32 @@ func (f *PictureFacts) fileSays(out []byte) {
 	}
 }
 
+// notesSay is for a film that says nowhere how it stores brightness. If its
+// first frame comes with the notes that belong to HDR10 (what screen it was
+// graded on, how bright it gets) it is taken for that: shown as ordinary
+// video it would be grey. A film with 8 bits to a colour is not, since HDR
+// needs more: there the notes are left over from the film it was made from.
+func (f *PictureFacts) notesSay(out []byte) {
+	if f.Transfer != "" || f.DoVi > 0 || !strings.HasSuffix(f.Pixels, "10le") && !strings.HasSuffix(f.Pixels, "12le") {
+		return
+	}
+	var p probedPicture
+	if json.Unmarshal(out, &p) != nil {
+		return
+	}
+	for _, k := range p.Mixed {
+		if k.Type != "frame" {
+			continue
+		}
+		for _, d := range k.SideData {
+			if d.Type == "Mastering display metadata" || d.Type == "Content light level metadata" || strings.HasPrefix(d.Type, "HDR Dynamic Metadata SMPTE2094") {
+				f.Transfer = "smpte2084"
+			}
+		}
+		return
+	}
+}
+
 // parsePackets reads ffprobe's list of the picture's packets: when each is
 // shown, in milliseconds, and whether it is a key frame.
 func parsePackets(out []byte) (times []int64, keys []bool, err error) {
@@ -610,6 +637,7 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 			return f, ctx.Err()
 		}
 	}
+	f.notesSay(out)
 	// Where the picture ends: where its own track says, if that is inside
 	// the file, and otherwise where the file does.
 	end := f.EndMs

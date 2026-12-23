@@ -177,6 +177,28 @@ func TestPictureFactsFromTheFirstFrame(t *testing.T) {
 			t.Errorf("%s: light of kind %d, half-pictures %v, possibly %v; want %d, %v, %v", c.what, f.Colour().Light, f.Interlaced(), f.mayInterlace(), c.wantLight, c.wantInterlaced, c.wantPossiblyHalfPics)
 		}
 	}
+	// HDR10's notes, on a frame that says nothing else.
+	const notes = `,"side_data_list":[{"side_data_type":"H.26[45] User Data Unregistered SEI message"},{"side_data_type":"Mastering display metadata"}]`
+	for _, c := range []struct {
+		what, frame string
+		f           PictureFacts
+		want        string
+	}{
+		{"HDR10's notes and no other word", notes, PictureFacts{Pixels: "yuv420p10le"}, "smpte2084"},
+		{"how bright it gets", `,"side_data_list":[{"side_data_type":"Content light level metadata"}]`, PictureFacts{Pixels: "yuv422p12le"}, "smpte2084"},
+		{"HDR10+'s notes", `,"side_data_list":[{"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}]`, PictureFacts{Pixels: "yuv420p10le"}, "smpte2084"},
+		{"other notes", `,"side_data_list":[{"side_data_type":"ATSC A53 Part 4 Closed Captions"}]`, PictureFacts{Pixels: "yuv420p10le"}, ""},
+		{"no notes", "", PictureFacts{Pixels: "yuv420p10le"}, ""},
+		{"notes left over in a film with 8 bits", notes, PictureFacts{Pixels: "yuv420p"}, ""},
+		{"notes left over in a film that says it is ordinary", notes, PictureFacts{Pixels: "yuv420p10le", Transfer: "bt709"}, "bt709"},
+		{"television's HDR with such notes", notes, PictureFacts{Pixels: "yuv420p10le", Transfer: "arib-std-b67"}, "arib-std-b67"},
+		{"Dolby Vision, which has a number for what is under it", notes, PictureFacts{Pixels: "yuv420p10le", DoVi: 8, DoViBase: 4}, ""},
+	} {
+		f := c.f
+		if f.notesSay(answer(c.frame, "")); f.Transfer != c.want {
+			t.Errorf("%s: the transfer is %q, want %q", c.what, f.Transfer, c.want)
+		}
+	}
 	// Formats that never have two half-pictures in a frame, and a picture
 	// that is turned before anything could be done about them.
 	for _, codec := range []string{"hevc", "vvc", "av1", "vp8", "vp9"} {
@@ -558,14 +580,20 @@ func TestTheKindOfPictureOfRealFiles(t *testing.T) {
 }
 
 // A film can say that it is HDR in the picture itself, on the file around
-// it, or in both places, and the two can disagree. It is taken for the same
+// it, or in both places, and the two can disagree. It can also give itself
+// away by the notes HDR10 has and nothing else. It is taken for the same
 // thing each time, and made into the very same normal picture.
 func TestHDRIsFoundWhereverTheFilmSaysSo(t *testing.T) {
 	ffmpeg, ffprobe := tools(t)
 	dir := t.TempDir()
 	in := func(name string) string { return filepath.Join(dir, name) }
-	runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2", "-vf", "format=yuv420p10le",
-		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", in("says nothing.mkv"))
+	for name, notes := range map[string]string{
+		"says nothing.mkv":   "",
+		"only the notes.mkv": ":max-cll=1000,400:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)",
+	} {
+		runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2", "-vf", "format=yuv420p10le",
+			"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error"+notes, in(name))
+	}
 	// The same picture four times, with other words on it.
 	onFile := func(primaries, transfer, matrix string) []string {
 		return []string{"-color_primaries", primaries, "-color_trc", transfer, "-colorspace", matrix}
@@ -589,7 +617,7 @@ func TestHDRIsFoundWhereverTheFilmSaysSo(t *testing.T) {
 	if hdr != (Colour{Light: PQ, Matrix: "bt2020nc", Primaries: "bt2020"}) {
 		t.Errorf("a film that says everywhere that it is HDR is taken for %+v", hdr)
 	}
-	for _, name := range []string{"only the file.mkv", "only the file.mp4", "only the picture.ts", "the file is wrong.mkv"} {
+	for _, name := range []string{"only the file.mkv", "only the file.mp4", "only the picture.ts", "the file is wrong.mkv", "only the notes.mkv"} {
 		colour, got := converted(name)
 		if colour != hdr || len(got) == 0 || !bytes.Equal(got, want) {
 			t.Errorf("%s: taken for %+v, and made into another picture than when the film says it everywhere: %v", name, colour, !bytes.Equal(got, want))
