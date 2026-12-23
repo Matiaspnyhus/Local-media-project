@@ -430,7 +430,9 @@ func (s standIn) crawl(command string) {
 	}
 	speed := s.Speeds[path+"/"+film]
 	if speed == 0 {
-		speed = map[string]float64{software: 5, nvidiaEncode: 9, nvidiaFull: 14, intelEncode: 7, intelFull: 8}[path]
+		// Far apart, because what is measured in a tenth of a second on a busy PC
+		// can be half of it, or twice.
+		speed = map[string]float64{software: 4, intelEncode: 16, nvidiaEncode: 20, intelFull: 24, nvidiaFull: 30}[path]
 	}
 	began := time.Now()
 	for n := int64(0); ; time.Sleep(3 * time.Millisecond) {

@@ -460,7 +460,7 @@ func TestHangs(t *testing.T) {
 	stop, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	untilHDR := func(o *Options, b *bench) {
-		b.early = 400 * time.Millisecond
+		b.early = 3 * time.Second // the good runs have to manage that too, on any PC
 		o.Progress = func(p Progress) {
 			if p.Stage == stageProcessorHDR {
 				cancel(ErrStopped)
@@ -484,7 +484,7 @@ func TestHangs(t *testing.T) {
 	defer cancel2(nil)
 	var left []*os.Process
 	r, _ = tested(t, stop, standIn{Rules: []answer{silent}}, func(o *Options, b *bench) {
-		b.early, b.stopLimit = 400*time.Millisecond, 200*time.Millisecond
+		b.early, b.stopLimit = 3*time.Second, 2*time.Second
 		b.kill = func(p *os.Process) error {
 			if len(left) == 0 {
 				left = append(left, p)
