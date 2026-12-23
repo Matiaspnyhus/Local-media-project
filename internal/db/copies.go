@@ -294,7 +294,7 @@ func mend(dataDir, path string, now time.Time) (*Note, error) {
 	}
 	ready := path + ".restoring"
 	if err := copyFile(copied.path, ready); err != nil {
-		return nil, fmt.Errorf("the database cannot be used, and the copy of it from %s could not be put in its place: %w", copied.at.Local().Format("2 January 2006 at 15:04"), err)
+		return nil, fmt.Errorf("%s cannot be used, and the copy of it from %s could not be put in its place: %w", theFile, copied.at.Local().Format("2 January 2006 at 15:04"), err)
 	}
 	note := &Note{Why: "damaged", CopyOf: copied.at.Unix(), At: now.Unix()}
 	if found == empty {
@@ -302,7 +302,7 @@ func mend(dataDir, path string, now time.Time) (*Note, error) {
 	}
 	aside, err := putAside(path, note.Why, now)
 	if err != nil {
-		return nil, fmt.Errorf("the database cannot be used, and it could not be put aside to make room for the copy of it: %w", err)
+		return nil, fmt.Errorf("%s cannot be used, and it could not be given another name to make room for the copy of it: %w", theFile, err)
 	}
 	note.Aside = aside
 	return note, rename(ready, path)
@@ -403,7 +403,7 @@ func fetchStrayed(path string) error {
 	ready := path + ".restoring"
 	os.Remove(ready) // left by a start that ended half-way
 	if err := copyInto(d, ready); err != nil {
-		return fmt.Errorf("the database is at %s, where an earlier version put it, and could not be brought here: %w", from, err)
+		return fmt.Errorf("%s is at %s, where an earlier version put it, and could not be copied from there: %w", theFile, from, err)
 	}
 	if _, err := putAside(path, "empty", time.Now()); err != nil {
 		return err

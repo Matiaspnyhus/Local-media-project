@@ -46,6 +46,7 @@ type keeper struct {
 	nextSave  time.Time
 	inspectAt time.Time            // when files that could not be opened are due again
 	unread    map[string]*lookOnce // library folders to look through once more before the next look, by id
+	looked    map[string]time.Time // when each library folder was last looked through
 	state     map[string]string    // why each library folder is away, "" if it is not, as last written to the log
 	leftOut   map[string]bool      // names that have been written to the log
 }
@@ -56,7 +57,7 @@ type lookOnce struct {
 }
 
 func newKeeper() *keeper {
-	return &keeper{wake: make(chan struct{}, 1), now: time.Now, unread: map[string]*lookOnce{}, state: map[string]string{}, leftOut: map[string]bool{}}
+	return &keeper{wake: make(chan struct{}, 1), now: time.Now, unread: map[string]*lookOnce{}, looked: map[string]time.Time{}, state: map[string]string{}, leftOut: map[string]bool{}}
 }
 
 // KeepLooking looks after the library for as long as the server runs. It
@@ -287,6 +288,7 @@ func (s *Server) noteLook(id string, res library.ScanResult) {
 		}
 	}
 	u, now := k.unread[id], k.now()
+	k.looked[id] = now
 	switch {
 	case res.Away != "" || res.Unread == 0 && !res.Unsettled:
 		delete(k.unread, id)
@@ -299,11 +301,18 @@ func (s *Server) noteLook(id string, res library.ScanResult) {
 }
 
 // lookSoon has one library folder looked through as soon as possible:
-// something in it was not as the library had it.
+// something in it was not as the library had it. That is now, unless it has
+// just been done: a viewer may press Play many times.
 func (s *Server) lookSoon(id string) {
 	k := s.keep
 	k.mu.Lock()
-	k.unread[id] = &lookOnce{at: k.now(), wait: againFrom}
+	at := k.now()
+	if next := k.looked[id].Add(askEvery); at.Before(next) {
+		at = next
+	}
+	if u := k.unread[id]; u == nil || at.Before(u.at) {
+		k.unread[id] = &lookOnce{at: at, wait: againFrom}
+	}
 	k.mu.Unlock()
 	k.knock()
 }

@@ -1,0 +1,199 @@
+package server
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Matiaspnyhus/Local-media-project/internal/db"
+)
+
+// notices is what the first screen tells the owner, by the id of each.
+func (e *env) notices(c *http.Cookie) map[string]notice {
+	e.t.Helper()
+	var home struct{ Notices []notice }
+	decode(e.t, e.do("GET", "/api/home", remote, c, nil), &home)
+	out := map[string]notice{}
+	for _, n := range home.Notices {
+		out[n.ID] = n
+		for _, word := range []string{"database", "SQL", "metadata", "scan "} {
+			if strings.Contains(n.Text, word) {
+				e.t.Errorf("the owner is told %q", n.Text)
+			}
+		}
+	}
+	return out
+}
+
+func (e *env) logged(line string) int {
+	return strings.Count(string(e.s.log.tail(1<<20)), line)
+}
+
+// The disk with the program's own files fills up while somebody watches.
+// The disk is a pretended one (the file may not grow any more), the answer
+// is SQLite's own.
+func TestTheDiskIsFull(t *testing.T) {
+	e, c := showEnv(t)
+	bo := e.member("bo")
+	film := e.firstItem(c, "Amélie")
+	e.s.db.SetMaxOpenConns(1) // the limit belongs to a connection
+	run := func(q string) {
+		t.Helper()
+		if _, err := e.s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Whatever is saved needs more room than there is.
+	run(`CREATE TABLE ballast(x)`)
+	for _, on := range []string{"INSERT ON progress", "UPDATE ON progress", "INSERT ON settings", "UPDATE ON settings"} {
+		run(`CREATE TRIGGER "` + on + `" AFTER ` + on + ` BEGIN DELETE FROM ballast; INSERT INTO ballast VALUES(zeroblob(3000000)); END`)
+	}
+	e.report(bo, film, 600_000, 7_200_000, 10_000)
+	run(`DELETE FROM ballast`)
+	run(`VACUUM`)
+	var pages int
+	e.s.db.QueryRow(`PRAGMA page_count`).Scan(&pages)
+	run(fmt.Sprintf(`PRAGMA max_page_count=%d`, pages+10))
+
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("told before anything is the matter: %+v", n)
+	}
+	report := map[string]int64{"positionMs": 900_000, "durationMs": 7_200_000, "playedMs": 10_000}
+	for range 5 {
+		if why := e.says(500, "PUT", "/api/items/"+film+"/progress", bo, report); !strings.Contains(why, "could not be saved") || !strings.Contains(why, "is full") {
+			t.Errorf("the viewer is told %q", why)
+		}
+		report["positionMs"] += 10_000
+	}
+	if why := e.says(500, "PUT", "/api/items/"+film+"/watched", bo, map[string]bool{"watched": true}); !strings.Contains(why, "is full") {
+		t.Errorf("the viewer is told %q", why)
+	}
+	if n := e.logged("what is watched cannot be saved"); n != 1 {
+		t.Errorf("the log says it %d times", n)
+	}
+	n := e.notices(c)["saving"]
+	if !strings.Contains(n.Text, "is full") || n.Done || n.At < time.Now().Unix()-60 {
+		t.Errorf("the owner is told %+v", n)
+	}
+	if got := e.notices(bo); len(got) != 0 {
+		t.Errorf("somebody else is told %+v", got)
+	}
+	e.says(404, "DELETE", "/api/notices/saving", c, nil)
+
+	// It is still full a minute later, and then it is not. Nobody is
+	// watching any more.
+	e.later(saveEvery)
+	e.s.saveIfDue()
+	if _, still := e.notices(c)["saving"]; !still {
+		t.Error("the message has gone, and the disk is still full")
+	}
+	run(`PRAGMA max_page_count=1000000`)
+	e.later(saveEvery)
+	e.s.saveIfDue()
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("there is room again, and the owner is told %+v", n)
+	}
+	if n := e.logged("can be saved again"); n != 1 {
+		t.Errorf("the log says %d times that it is over", n)
+	}
+	e.report(bo, film, 1_000_000, 7_200_000, 10_000)
+	if at := e.resumesAt(bo, film); at != 1_000_000 {
+		t.Errorf("the film carries on at %d", at)
+	}
+}
+
+// The program finds its database damaged when it starts, and uses the
+// newest copy. The owner reads it once, and puts it away.
+func TestTheOwnerIsToldThatACopyIsInUse(t *testing.T) {
+	e, c := showEnv(t)
+	film := e.firstItem(c, "Amélie")
+	e.report(c, film, 2_400_000, 7_200_000, 10_000)
+	e.s.tend() // makes the day's copy
+	if n := e.logged("copy of what has been watched was made"); n != 1 {
+		t.Fatalf("the log says %d times that a copy was made", n)
+	}
+	e.report(c, film, 3_000_000, 7_200_000, 10_000)
+	made := time.Now()
+	data := e.s.dataDir
+	e.s.Close()
+	e.s.db.Close()
+	path := filepath.Join(data, db.FileName)
+	os.WriteFile(path, []byte(strings.Repeat("no longer what it was ", 5000)), 0o600)
+	os.Remove(path + "-wal")
+
+	d, err := db.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if e.s, err = New(Config{DB: d, DataDir: data, Version: "test", Port: 8177}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.s.Close() })
+	if at := e.resumesAt(c, film); at != 2_400_000 { // signed in as before, too
+		t.Errorf("the film carries on at %d", at)
+	}
+	n := e.notices(c)["copy"]
+	for _, part := range []string{"was damaged", "A copy of it from " + made.Format("2 January 2006 at "), "not remembered", "kept, in Local Media's own folder, as localmedia-damaged-"} {
+		if !strings.Contains(n.Text, part) {
+			t.Errorf("%q does not say %q", n.Text, part)
+		}
+	}
+	if !n.Done || n.At < made.Unix()-60 {
+		t.Errorf("%+v", n)
+	}
+	if got := e.notices(e.member("bo")); len(got) != 0 {
+		t.Errorf("somebody else is told %+v", got)
+	}
+	e.must("put away", e.do("DELETE", "/api/notices/copy", remote, c, nil))
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("after putting it away: %+v", n)
+	}
+}
+
+// Something on the PC keeps the inspector from starting. No film is taken
+// for broken, and the owner hears of it.
+func TestAnInspectorThatDoesNotRun(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("the stand-in for the inspector is a shell script")
+	}
+	e, c := showEnv(t)
+	bin := filepath.Join(t.TempDir(), "ffprobe")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho blocked >&2\nexit 126\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.s.ffprobe = bin
+	e.s.InspectNow()
+	if n := e.notices(c)["inspecting"]; !strings.Contains(n.Text, "does not run on this PC") || n.Done {
+		t.Errorf("the owner is told %+v", n)
+	}
+	var out struct {
+		Files []any
+		Total int
+	}
+	decode(t, e.do("GET", "/api/libraries/unreadable", remote, c, nil), &out)
+	if out.Files == nil || len(out.Files) != 0 || out.Total != 0 {
+		t.Errorf("files are blamed for it: %+v", out)
+	}
+	// It runs again, and says of these files that they are no videos.
+	os.WriteFile(bin, []byte("#!/bin/sh\ncase \"$*\" in *-version*) echo ffprobe version 7;; *) echo '{}'; exit 1;; esac\n"), 0o755)
+	e.s.InspectNow()
+	if n := e.notices(c); len(n) != 0 {
+		t.Errorf("it runs again, and the owner is told %+v", n)
+	}
+	var bad struct {
+		Files []struct {
+			Folder, Path string
+			Again        int64
+		}
+		Total int
+	}
+	decode(t, e.do("GET", "/api/libraries/unreadable", remote, c, nil), &bad)
+	if bad.Total != 9 || len(bad.Files) != 9 || bad.Files[0].Folder == "" || bad.Files[0].Path == "" || bad.Files[0].Again < time.Now().Unix() {
+		t.Errorf("the names of the files that cannot be read: %+v", bad)
+	}
+}

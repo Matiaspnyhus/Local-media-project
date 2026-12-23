@@ -77,30 +77,37 @@ func (s *Server) whyNotThere(ctx context.Context, itemID string) (text string, w
 		}
 		return "", false
 	}
-	// (A folder that is away is asked as well: its drive may have been
-	// plugged in this moment.)
-	for i, c := range copies {
-		why := library.Reach(ctx, c.path, c.rel, reachWait)
-		if ctx.Err() != nil {
-			return "", false
-		}
-		if why == "" {
-			return "", false
-		}
-		s.lookSoon(c.library)
-		if i > 0 {
-			continue // what is said is about the first
-		}
-		switch why {
-		case library.NotThere:
-			text = "This " + what + " is not where it was: it has been moved, renamed or deleted. Local Media is looking for it now. Try again in a moment."
-		case library.Shut:
-			text = "The file of this " + what + " is there, but it cannot be opened. Another program may be using it, or this program may not be allowed to read it."
-		case library.Silent:
-			text, wait = "The drive that this "+what+" is on does not answer. If it was asleep, it needs a moment: try again.", true
-		default:
-			text = "This " + what + " cannot be played now, because “" + c.name + "” cannot be reached. " + library.Folder{AwayWhy: why}.Reason()
-		}
+	// All are asked at once: one on a drive that does not answer must not
+	// keep the viewer from another that is there. (A folder that is away is
+	// asked as well: its drive may have been plugged in this moment.)
+	type answer struct {
+		of  int
+		why string
 	}
-	return text, wait
+	answers := make(chan answer, len(copies))
+	for i, c := range copies {
+		go func() { answers <- answer{i, library.Reach(ctx, c.path, c.rel, reachWait)} }()
+	}
+	whys := make([]string, len(copies))
+	for range copies {
+		a := <-answers
+		if a.why == "" || ctx.Err() != nil {
+			return "", false
+		}
+		whys[a.of] = a.why
+	}
+	for _, c := range copies {
+		s.lookSoon(c.library)
+	}
+	// What is said is about the first of them.
+	switch c, why := copies[0], whys[0]; why {
+	case library.NotThere:
+		return "This " + what + " is not where it was: it has been moved, renamed or deleted. Local Media is looking for it now. Try again in a moment.", false
+	case library.Shut:
+		return "The file of this " + what + " is there, but it cannot be opened. Another program may be using it, or this program may not be allowed to read it.", false
+	case library.Silent:
+		return "The drive that this " + what + " is on does not answer. If it was asleep, it needs a moment: try again.", true
+	default:
+		return "This " + what + " cannot be played now, because “" + c.name + "” cannot be reached. " + library.Folder{AwayWhy: why}.Reason(), false
+	}
 }

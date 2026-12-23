@@ -319,7 +319,7 @@ func SchemaVersion() int { return len(migrations) }
 // put aside first and the newest good copy used (see copies.go).
 func Open(dataDir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the folder in which Local Media keeps its own files cannot be opened: %w", err)
 	}
 	path := filepath.Join(dataDir, FileName)
 	note, err := mend(dataDir, path, time.Now())
@@ -342,12 +342,34 @@ func Open(dataDir string) (*sql.DB, error) {
 	}
 	if err != nil {
 		d.Close()
-		if Cause(err) == Damaged {
-			return nil, fmt.Errorf("the file that holds the list of your films and what has been watched is damaged, and there is no good copy of it.\n\nIt is %s\n\nIt has not been changed. If you move it somewhere else, Local Media starts as if it were new: your films are not touched, but the accounts and what has been watched have to start over. (%w)", path, err)
-		}
-		return nil, err
+		return nil, plainly(path, err)
 	}
 	return d, nil
+}
+
+// theFile is what the database is called in what people read.
+const theFile = "the file that holds the accounts, the list of your films and what has been watched"
+
+// plainly says what keeps the program from starting so that its owner can
+// do something about it. They see it in a window, after "Local Media could
+// not start:".
+func plainly(path string, err error) error {
+	var text string
+	switch Cause(err) {
+	case Damaged:
+		return fmt.Errorf("%s is damaged, and there is no good copy of it.\n\nIt is %s\n\nIt has not been changed. If you move it somewhere else, Local Media starts as if it were new: your films are not touched, but the accounts and what has been watched have to start over. (%w)", theFile, path, err)
+	case Full:
+		text = "the disk that Local Media keeps its own files on is full. Make some room on it, then start Local Media again."
+	case ReadOnly:
+		text = "Local Media may not write to its own folder. The folder, or the disk it is on, may be protected against writing."
+	case Busy:
+		text = "another program is using " + theFile + ". If Local Media was closed just now, wait a moment and start it again. Otherwise restart the PC."
+	case Failing:
+		text = "the disk that Local Media keeps its own files on reports a fault."
+	default:
+		return err
+	}
+	return fmt.Errorf("%s\n\nThe file is %s\n\n(%w)", text, path, err)
 }
 
 func migrate(d *sql.DB, dataDir string) error {
@@ -357,14 +379,14 @@ func migrate(d *sql.DB, dataDir string) error {
 	}
 	want := len(migrations)
 	if have > want {
-		return fmt.Errorf("database is from a newer version (schema %d, this program knows %d); install the newer program or restore a backup", have, want)
+		return fmt.Errorf("%s was last used by a newer version of Local Media, and this version cannot read it. Nothing was changed: install the newest version again, and everything is as it was. (It has layout %d, this version knows %d.)", theFile, have, want)
 	}
 	if have == want {
 		return nil
 	}
 	if have > 0 {
 		if _, err := Backup(d, dataDir, have); err != nil {
-			return fmt.Errorf("backup before upgrade failed, nothing was changed: %w", err)
+			return fmt.Errorf("this version has to change %s, and makes a copy of it before it does. That copy could not be made, so nothing was changed: %w", theFile, err)
 		}
 	}
 	for v := have; v < want; v++ {
@@ -374,7 +396,7 @@ func migrate(d *sql.DB, dataDir string) error {
 		}
 		if _, err := tx.Exec(migrations[v]); err != nil {
 			tx.Rollback()
-			return fmt.Errorf("upgrade to schema %d failed and was rolled back: %w", v+1, err)
+			return fmt.Errorf("this version could not bring %s up to date. It is as it was before, and the version you had still works with it. (step %d: %w)", theFile, v+1, err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v+1)); err != nil {
 			tx.Rollback()
