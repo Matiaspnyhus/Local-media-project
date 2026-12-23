@@ -1,0 +1,368 @@
+{
+ "repair:slow-jump": {
+  "head": "03309ec41a2224ea544cb490d4ecefbecb55c3f8",
+  "summary": "Repaired for films that are only repackaged, on fix/jump (local commit only). The next Mac run at GitHub still has to confirm it.\n\nCAUSE: ffmpeg's own reading limit (`-readrate 8 -readrate_initial_burst 60`), not commit 4f25b8c. That commit changed only the command line for converted pictures, and this film is played by method \"remux\". The slow and the fast runs of 12 and 13 November also used the same Mac image.\n\nHOW IT HAPPENS:\n- ffmpeg reads the first 60 s of the film at once. seg-10 is the first chunk past that. It is within the server's reach, so the server waits for it instead of restarting ffmpeg. The earlier jumps are in films under 60 s, so they never meet the limit.\n- ffmpeg 8.1.3 sleeps after nearly every packet. If the computer wakes it more than about 37 ms late (0.3 s of film at 8x), it takes itself to have been held up and starts counting afresh each time. I read this in its source and measured it: up to 20 ms late does no harm; 40 ms or more drops it below playing speed.\n- ffmpeg 6.1.1 does not do this. 8.1.3 also sleeps in full through any stretch without frames.\n\nEVIDENCE: with every ffmpeg sleep made 60 ms late on Linux (a preloaded shim, scratch folder only), the same e2e step waited 15.8 s for the jump before the repair and 0.6 s after.\n\nINFERRED, NOT MEASURED: that the Mac runner really wakes ffmpeg that late. The older 3 to 6 s wait fits the same cause with only some of the sleeps late. I cannot say why the slower runs began when they did.\n\nREPAIR (internal/hls/hls.go): ffmpeg is no longer given `-readrate` for an untouched picture. `Manager.hold` and the new `tooSoon` keep the same pace (60 s at once, then 8x) by when they take ffmpeg's output, and never hold back the chunk asked for or the one after it. `docs/decisions.md` has an entry.\n\nSTILL WEAK: a converted picture uses the same limit and has the same fault. With sleeps 60 ms late, a 90 s film took 61 s to convert with the limit and 1.4 s without. On a PC that wakes ffmpeg late, the converter could fall behind the viewer after the first minute. I left it alone because 4f25b8c's own tests (the `slowly` helper in hard_test.go) use that limit to slow a conversion down; they need another way to do that first.",
+  "tests": "All run on Linux, with ffmpeg 6.1.1 (on the PATH) and the shipped 8.1.3 (checksum checked).\n\n- `go vet ./...`: clean.\n- `internal/hls`, `internal/server`, `internal/playback`: pass with both converters. For `internal/playback` the 6.1.1 result was Go's cached pass from the 8.1.3 run.\n- 4f25b8c's tests are unmodified and pass.\n- After `make build`, `E2E_PORT=18701 node e2e/run.mjs` in Chromium: 24 of 24 steps with each converter; the jump took about 0.6 s.\n- With simulated late wake-ups on 8.1.3: old and new builds both pass 24 of 24, but the jump took 15.8 s on the old and 0.6 s on the new.\n\nNew tests in internal/hls/pacing_test.go:\n- `TestAViewerWhoWaitsIsNotHeldToTheReadingSpeed`: failed before on both converters (34 s), now under 1 s.\n- `TestFfmpegIsNotLeftToLimitItsOwnReading`: failed before on both, now passes.\n- `TestAJumpToWhereTheFullSpeedPartEnds`: failed before on 8.1.3 (11.7 s), now 0.5 s. An earlier version with a shorter still stretch passed on 6.1.1 before the repair, as expected.\n- `TestWhatNobodyAskedForIsReadAtTheReadingSpeed`: guards the pace; passed before and after.",
+  "not_done": [
+   "Not confirmed on a Mac or in Safari's engine: only Linux and Chromium were available here. The next Mac run at GitHub has to confirm it.",
+   "The Mac waking ffmpeg late is inferred, not measured. I added no new measurements to e2e/run.mjs; the step already prints when each chunk was asked for and answered.",
+   "Converted pictures still use ffmpeg's own limit and keep the same weakness. It is recorded in docs/decisions.md.",
+   "`make verify` was not run as one command, and `go test` was not run for packages other than hls, server and playback.",
+   "The status line in CLAUDE.md was not changed. Nothing was pushed."
+  ]
+ },
+ "build:library": {
+  "head": "4980ab4d828537857711f5fc67c2fa38535b1577",
+  "summary": "Identity, covers and library page of the film shelf are done and committed locally on look/shelf-2 (one commit, nothing pushed, folder clean).\n\nFILMS, NOT BOOKS. New mark: a film case with its disc half out, on a board. It is also icon.svg and apple-touch-icon.png. Setup, sign-in, empty library, nothing found and \"cannot reach\" show a lit screen or a bare shelf with films. Spine shading and the books drawing are gone. The board is a flat, thin strip.\n\nFIRST BOARD. The film left last has a real filled \"Carry on\" button with \"Stopped at 47:49 · 1 h 12 min left\" and a short progress bar beside it. \"Next up\" stands on its own board. The board is now the top edge of the words under each cover, so captions grow instead of clipping, also with text at 200%.\n\nCAPTIONS. Long titles end at a whole word, and the full title appears on keyboard focus (as a tooltip with the mouse). A word too long for its place makes the title smaller instead of breaking. \"Watched\", time left and \"Does not play on this device\" are in the caption, not on the cover.\n\nCOVERS WITHOUT A POSTER. 18 drawings in 12 colour sets, chosen only from title and year, so a film keeps its cover.\n\nSEARCH. Group counts, underlined matches, a clear button, and the tools line up with the page edge.\n\nSMALL THINGS. Helper text under the rare tools, a helpful line under a wrong password, a focus ring that stands off from filled buttons, right edges aligned on the phone, and a peek of the next cover on 320 px phones so the row is seen to slide. The line under Films/Shows ends where the boards end.\n\nSPEED with 1,000 invented films, processor slowed 6x, old and new build measured in turn: first list 0.9 to 1.1 s (was 1.6 to 1.8), 8,618 page elements (was 19,371), 8 to 22 scrolling pauses over 50 ms (was 57 to 62). Only covers near the screen are drawn.\n\nFOR THE NEXT BUILDERS. Colours now stand in two places in styles.css (day, and evening/TV/cinema), chosen by a class set in main.tsx. facts() in words.ts now keeps each fact in one piece and breaks lines only after a dot; ShowPage and Watch use it too. --side and the new --large in styles.css deal with very large text on small phones. Changing or reordering the lists of drawings or colours gives most films a different cover, so leave them alone after release. The wrong-password line (\"Use the ones chosen when Local Media was set up...\") is true only while there is one account; reword it in M6. All of this but the notes on facts() and --large is also in docs/decisions.md.",
+  "tests": "On the committed code unless noted.\n- make build: passes; TypeScript check clean.\n- Browser test (E2E_PORT=18711 node e2e/run.mjs): all 24 steps passed, exit 0.\n- go vet and go test ./...: all packages pass, with the ffmpeg on the PATH, not the pinned one that ships.\n- Camera, every screen: light 66 and dark 66 pictures, plus 22 TV pictures under the name SMART-TV; exit 0, no warnings of sideways scrolling or page errors. After that full run one styling line changed (how the setup intro, the \"Still needed\" line and the footer wrap), so only the setup and sign-in screens were taken again.\n- Pictures looked at in light and dark over several rounds: my own screens at full size, the show, player, settings and cannot-play screens on sheets. Faults found this way were corrected.\n- Own size checks, run just before that same styling line: home page in 58 states and sizes (320 to 1920 px, TV, 200% text), and nine other screens at 320 and 375 px, each also at 200% text (36 pages). No sideways scrolling, no target under 44 px, no word broken except a 46-letter folder name without spaces, right edges exactly on the margin.\n- Contrast computed for 29 colour pairs, day and night: text 5.2:1 or better, control edges 3.1:1 or better. The ring against the filled button itself is only about 2:1, which is why it stands off with a gap in between.\n- 400 invented titles: 4 of 50 rows of eight held two covers with the same drawing on the same colour; 1 of those pairs also shared the lighter colours.",
+  "not_done": [
+   "Not tried in Safari's engine, Chromium 87, a screen reader, a real TV, an iPhone or Windows. I only avoided features those browsers lack (or used them where older browsers simply skip them).",
+   "The Windows program and tray icon (cmd/localmedia/icon.ico) is unchanged: still the older blue triangle, so it does not match the new mark.",
+   "Two lookalike covers in one row can still happen, because a film's neighbours are deliberately not asked when its cover is chosen.",
+   "Left for other parts: the player collapsing in browsers without aspect-ratio (Chromium 87), the play button and left edges on the show page, and the order of verdict, buttons and reasons on the cannot-play page.",
+   "Raised by the engineering judge but not in my list, so not built: letters or another way to jump in a long library, and putting Open on another device, Look for new files and Sign out within reach in Settings. On a phone they still come after all the films.",
+   "The camera lets a film's place slip through when it leaves the player page, so phone and TV pictures can show a different first film than the PC ones. It comes from the camera, not the page; I did not change it."
+  ],
+  "pictures": "/tmp/claude-0/s/468649698126/scratchpad/final-shelf-2"
+ },
+ "check:slow-jump": {
+  "findings": [
+   {
+    "severity": "should",
+    "where": "internal/hls/hls.go: args (632), hold (974), tooSoon (1002), and the 'dry' case in wait (543)",
+    "problem": "The repair takes away the only brake on a run that sends nothing. If a viewer jumps past the point where the film's sound has ended, ffmpeg keeps the rest of the film in memory and sends nothing until it has read to the end. hold can only slow ffmpeg through its output, so ffmpeg now fills memory at full disk speed, and does it again each time the player retries. Before the repair the same pile-up grew at 8 times the film's speed. It is rare (the sound must end well before the picture, in a large film), but it could fill a PC's memory within seconds.",
+    "evidence": "Run by hand with the shipped 8.1.3, sound converted, on a made film of 60 Mbit/s and 6.7 GB whose sound ends at 20 s, started at 47.9 s. New command line: 7.8 GB of memory after 6 s, peak 8.2 GB. Old command line: 0.6 GB after 2 s, 2.9 GB after 43 s.\n\nThrough the manager with a 3.4 GB film, repaired: each of 4 requests started ffmpeg afresh, took 4.9 GB and was refused after about 2 s ('the converter stopped'). The log says 'not in the expected form', which is the recorded fault of an index over 32 KB sent with length zero. With the repair undone: the same peak (4.96 GB) and 3 requests timed out at 30 s.\n\nSound passed on untouched (AC-3) stops at 2.1 GB and then plays without sound after 1.7 s (43 s before the repair). In Chromium hls.js asked for the refused chunk 4 times in 7.5 s.",
+    "fix": "Find out beforehand where the chosen sound track ends, as SoundLasts already does for converted pictures, and give runs that start after that point a silent track. Tried by hand on 8.1.3 with '-itsoffset <start> -f lavfi -i anullsrc=r=48000:cl=stereo ... -shortest': the 3.4 GB film from the same place gave 202 fragments, none broken, with a 52 MB peak. At the very least, stop a run that has sent no header after a few seconds. This is no reason to take the repair out; the old code had the same weakness, only slower."
+   },
+   {
+    "severity": "should",
+    "where": "internal/hls/hls.go:677 (converted sound) with web/src/Watch.tsx:208 (hls.js); docs/decisions.md:192",
+    "problem": "Not caused by this repair: it is the same with the repair undone. In Chromium a film whose converted sound ends more than about one chunk before the picture stands still for good where the sound ends, with no message. A jump past that point never starts. docs/decisions.md:192 describes this case as handled; the server does answer, but the page does not play.",
+    "evidence": "Real page in Chromium, 300 s films with AC-3 sound. Sound ending at 297 s: plays to the end. At 293 s: stands at 292.9 s for 25 s (both versions). At 290 s: stands at 290.0 s (both versions). At 200 s: stands at 199.6 s with every chunk to the end loaded and answered 200 (repaired build). Jumps to 293, 250, 210 and 230 s in such films never played within 20 to 45 s in either version.\n\nThe film itself is fine: the same picture and sound as one ordinary MP4 had reached 298 s, 13 s after starting from 285 s. Chromium's own chunk player plays through the sound's end, but it does not start after a jump past it either.",
+    "fix": "Its own task. Fill converted sound with silence to the end of the picture. '-af apad -shortest' did that by hand for runs that start before the sound ends (0 s and 283.9 s); runs that start later need the silent track from the finding above. Add a page test with a film whose sound ends 10 s early, and correct docs/decisions.md:192."
+   },
+   {
+    "severity": "should",
+    "where": "docs/decisions.md:360 (the new entry); published versions v0.3.0 and v0.3.1, internal/hls/hls.go:573",
+    "problem": "The repair also cures a worse fault that the entry mentions only in half a sentence. With the old limit, films with a long still picture or a long gap in the sound failed outright, on a computer that wakes ffmpeg punctually. Both published versions still have that limit.",
+    "evidence": "Shipped 8.1.3 with no artificial lateness, repair undone, film played straight through. A film with an 80 s gap in its sound: chunks 31 and 32 each failed after 30 s with 'the converter did not produce this part in time', with sound copied and converted. A film with a 45 s still picture: chunk 21 failed the same way, both ways. Repaired: no such failure, longest wait 1.1 s. 'git show v0.3.1:internal/hls/hls.go' line 573 still passes -readrate 8 -readrate_initial_burst 60, and so does v0.3.0.",
+    "fix": "Say this plainly in the entry, and decide whether the repair goes into the next small release instead of waiting for M4."
+   },
+   {
+    "severity": "minor",
+    "where": "docs/decisions.md:360-366 and the comment in internal/hls/hls.go:652-658",
+    "problem": "The entry gives as general what holds for one test film: 'up to 20 ms late does no harm, 40 ms late drops it below playing speed'. Other films suffer from less lateness. That matters because converted pictures still use ffmpeg's limit. The entry also leaves out facts about the Mac runs.",
+    "evidence": "Speed after the first minute, shipped 8.1.3, every sleep made late by a fixed amount:\n- 24 frames a second with AC-3 (the test's film): 8x up to 15 ms, 0.65x at 40 ms.\n- The same without sound: 6.4x at 10 ms, 1.5x at 15 ms, 1.35x at 20 ms.\n- 25 frames a second with MP3 (the DivX kind, whose picture is converted): 8x at 20 ms, 0.70x at 30 ms.\n\nMac logs: five runs failed, not three. 45835738971 (9.8 s) and 45837838988 (11.1 s) failed at the same step. In all five the film also stood at 60 s for another 3.6 to 10 s after the chunk had arrived; my reading is that Safari's player wanted the next chunk too. Passing runs 43228160385, 43241557256 and 43267737076 waited 4 to 10 s after a change of sound for the same reason.",
+    "fix": "Correct the wording and add the missing facts. Do the converted pictures soon (the entry rightly says the same repair would do): films of the DivX kind drop below playing speed at 30 ms."
+   },
+   {
+    "severity": "minor",
+    "where": "internal/hls/hls.go:494 (s.lastSeg = n) together with tooSoon (1002)",
+    "problem": "A known older fault now costs more. A request that was given up before it was served still moves the mark the pace goes by. The converter then runs on to that place at full disk speed instead of 8 times playing speed, and throws away the chunks the viewer needs next.",
+    "evidence": "300 s film, viewer at chunk 1, chunks 0 to 6 made, then a request for chunk 47 that was already cancelled (Ahead and Behind set to 5 because the film is short). Repaired: 0.1 s later the converter was at chunk 42 and everything below 41 was gone. Undone: it reached chunk 13 in 3 s, throwing chunks away in the same way. In both, the viewer's next chunk needed a fresh start of ffmpeg (33 ms). The window is narrow, a few thousandths of a second by my reading of the code.",
+    "fix": "The one-line fix already tried in docs/design/M4-open-findings.md (line 465 onwards): 'if n >= 0 && ctx.Err() == nil { s.lastSeg = n }'."
+   }
+  ],
+  "checked": "Verdict: I could not refute the cause. For ordinary films I found nothing unsafe in the repair, and nothing that must be fixed before it stays in. The branch is unchanged (03309ec, clean); I worked in copies. The repair is already part of the working branch.\n\nTHE CAUSE\n- Repair undone, new tests kept: on the shipped 8.1.3, 3 of the 4 new tests fail (34 s, 12.6 s, and the command-line test). On 6.1.1, 2 of 4 fail. With the repair all four pass 3 of 3 on both converters. The three timing tests also passed 10 of 10 squeezed onto one busy processor.\n- 14 Mac runs whose logs give details: the chunk at one minute took 1.3 to 5.6 s in runs that passed this step and 9.8 to 16.4 s in the five that failed. Every slow wait was past a run's first 60 s of film; every wait inside it took 30 to 150 ms on the same machine. That points to ffmpeg's limit, not a slow machine.\n- Shipped converter with every sleep 75 ms late, undone against repaired: my harness 17.1 s against 32 ms; the browser test's jump 18.2 s against 0.6 s; Chromium's own chunk player (the nearest thing here to Safari's) 18.2 s against 0.5 s.\n\nTHE JUMPS\n- 11 made films: plain, key frames far apart, sound ending at 60, 200 and 290 s, sound starting late, a gap in the sound, a still picture, no sound, MP4, TV recording. Sound copied and converted. Played straight through, forwards, backwards, near the end, dragging about, three requests at once, after a pause.\n- Repaired, under the race detector: 4,786 answers, no races, longest wait 2.6 s (key frames 25 s apart, sound converted). With late sleeps and with 6.1.1: 4,716 more answers, no errors, longest 1.7 s.\n- Undone, a smaller set (without the three-at-once and pause patterns): 2,920 answers, 75 of them over 5 s and 6 failed after 30 s.\n- Same picture and sound in the chunks as before. The few differences come from which ffmpeg run made a chunk, which also varied in the old code. Neighbouring chunks join without gaps.\n- Errors in the repaired runs: 'a newer request moved the converter' when three chunks are asked for at once (just as often with the repair undone), and jumps into a long silent end with converted sound (same failures before, only slower; first finding).\n- The same kinds of jumps in the real page in Chromium with 8 films: as good or faster than before everywhere, except one sequence in the film whose sound ends at 60 s. There the page now shows its error message where it used to stand still; neither version plays there.\n- ffmpeg's memory while held back on a 60 Mbit/s film: 40 MB, against 41 MB before.\n\nTHE TESTS\n- Breaking the repair on purpose: never keeping the pace, and holding back the chunk asked for, are both caught. Two harmless changes go unnoticed singly and are caught together.\n- The older tests that slow the converter down use converted pictures only, so the repair did not weaken them.\n- go vet and gofmt are clean. All Go packages pass on 6.1.1; hls, server and playback also on 8.1.3. The browser test passes 24 of 24 with 8.1.3, with late sleeps and with 6.1.1.\n- It joins the other current branches I tried cleanly, except look/shelf-2, where only docs/decisions.md conflicts (both add an entry at the end).\n\nNOT DONE\n- No Mac, Safari engine or Windows here. That the Mac wakes ffmpeg late remains inferred; its next run has to confirm the repair.\n- 'make verify' was run in its parts, not as one command.\n- Only made films on a fast disk, no real films or hard disks.\n\nMy scripts and logs are in /tmp/claude-0/s/468649698126/scratchpad/check-jump. I deleted only my own three largest test films."
+ },
+ "build:show-player-settings": {
+  "head": "b39b6b7146510f71cc238b436c1b215684bf9d78",
+  "summary": "Everything on the list for the show page, player, lists and drawers is built and committed locally on look/shelf-2. The folder is clean and nothing was pushed. The identity, covers and library page from 4980ab4 are kept.\n\nSHOW PAGE\n- There is one filled button under the title, such as \"Play Season 1 · Episode 4\" or \"Carry on with ...\". It is in view on the phone without scrolling.\n- Cover, board, title, button and story share one left edge.\n- A faint wash of the cover's colour lies on the wall behind. It is left out on televisions and in high contrast.\n\nPLAYER\n- A padded wrapper holds the picture's place before the film loads, without aspect-ratio. The box is 16:9, except on a phone on its side, where it is limited to the window's height (796x390 in an 844x390 window). Tall films grow the box only on phones and tablets. Full screen still works.\n- The film's name is there at once, with length and file type at the end of the line.\n- All controls are in view at 1440x900 and at TV size.\n- The film-playing logic is untouched.\n\nCANNOT-PLAY PAGE\n- The order is verdict, buttons, reasons, in the markup too.\n\nLISTS\n- The new Choice.tsx writes the picked choice out in full on as many lines as it needs. The browser's own list lies over it and does the work.\n\nDRAWERS\n- \"Settings\" and \"Open on another device\" are named dialogs for screen readers. Tab, Shift+Tab, Escape and Close work as before.\n\nWORDS\n- No message on the pages mentions M4 or a later version any more. Each now says what the code does today.\n- The footer sentence says sound or picture is converted.\n\nALSO TOUCHED, FOR WHOEVER MERGES\n- Library.tsx: the drawer frame and the footer sentence.\n- covers.tsx: the title-size helper moved there from Library.tsx.\n- words.ts: one new helper for the film's full name.\n- docs/decisions.md: a new last section with the decisions and known gaps.",
+  "tests": "REQUIRED CHECKS, all run on the committed page code (only docs/decisions.md changed after the build)\n- make build: exit 0.\n- Browser test (E2E_PORT=18712 node e2e/run.mjs): \"All 24 steps passed in chromium\", exit 0. Nothing in e2e/ was changed.\n- Camera, every screen: 66 pictures in light, 66 in dark, plus 22 as a SMART-TV browser. All three runs exit 0. I looked at the pictures of my screens at full size in more than two rounds and corrected what I saw.\n- go vet and go test ./...: pass. Most Go results came from its cache, as no Go file changed. \"make verify\" was not run as one command, but each of its parts was.\n\nMY OWN MEASUREMENTS on the same build, in this machine's Chromium\n- Show page, 19 window sizes with 3 shows: the button is in view in 56 of 57 cases, with no sideways scrolling.\n- Film page, 66 film-and-size combinations: all controls in view at 1440x900 and TV size, no choice cut short, smallest touch target 44 px.\n- 320 and 375 px wide with ordinary letters, and 320, 390, 768 and 1440 px wide with doubled letters: no sideways scrolling, nothing cut, on 54 of 54 pages.\n- Broken words: none visible on 80 pages.\n- Contrast: 49 of 49 page-and-cover combinations pass 4.5:1 for text and 3:1 for control edges.\n- Keyboard, dialogs, order of the cannot-play page and full screen: all well.\n- Place in the film (run before the last change, which was styles only): kept 8 of 8 times after closing, Back and going elsewhere, the same as in the earlier build.",
+  "not_done": [
+   "Not checked in Safari's engine, in Chromium 87 itself, with a real screen reader, on a real phone or TV, or in Windows' own high contrast. Everything ran in this machine's Chromium; I only checked that the built styles use none of the features those older browsers lack.",
+   "Two sentences from the PC still end in \"arrives in a later version\" (internal/playback/playback.go). They show only where the PC's converter cannot convert pictures at all. I left them because branch prog/play changes that file and keeps them from viewers; if it is not merged, they still need changing.",
+   "In a 320x454 window, one of the three test shows has the bottom 11 px of its play button cut off.",
+   "In low windows some of the film page needs scrolling. At 1280x585 and on small upright phones it is the \"Why is this converting?\" line; on a phone on its side it is the lists as well.",
+   "The show page's button goes by the episode furthest into the show, while \"Next up\" on the home page goes by the one watched most recently. They can differ for someone who jumps about, because the show page is not told when episodes were watched.",
+   "If a film's page is loaded directly instead of from the library, a two-line name moves the picture down by about one line (up to 21 px) when the PC answers.",
+   "Three sentences must change when the work behind them lands: subtitles stored as pictures and a missing picture (both in Watch.tsx), and what the converter can do (Settings.tsx). The Settings one would also be wrong if someone replaced the shipped converter with one that cannot convert pictures.",
+   "The browser's own opened lists cannot be photographed by the camera, so I have not seen them open.",
+   "A name such as E-AC-3 can still part at its hyphen at the end of a line."
+  ],
+  "pictures": "/tmp/claude-0/s/468649698126/scratchpad/s2b/final"
+ },
+ "build:large-library-tv": {
+  "head": "a965bf1c8fd80c5bf855e3a93c81817470f4d920",
+  "summary": "Branch look/shelf-2, three local commits on top of b39b6b7 (814a4db, 079321c, a965bf1). Nothing pushed, folder clean. The film shelf keeps its look. The film-playing logic is untouched; Watch.tsx lost one unused word on the cover.\n\nLARGE LIBRARIES. Only covers near the screen are drawn, in stretches of 24 films (web/src/Wall.tsx). A cover is one element, and the cards are memoised with stable handlers. Going back from a film keeps the scroll place and the keyboard focus (0 px drift).\nMeasured with 1,000 films in processor time x6, because the machine was too busy to trust the clock. Order: this look before / now / cinema (the best look in round 1), all run on the same machine at the same time:\n- PC, first films: 1,821 / 1,027 / 2,634 ms\n- PC, scrolling: 8,969 / 6,432 / 11,349 ms\n- PC, back from a film: 1,644 / 1,014 / 1,820 ms\n- Phone, first films: 1,992 / 1,214 / 2,804 ms\n- Phone, scrolling: 7,290 / 3,293 / 3,212 ms\n- Phone, back from a film: 2,076 / 949 / 2,215 ms\nPage elements: 8,427 before, 6,413 now. After scrolling: 11,058 before, 6,851 now.\nThe 50 ms pause goal was NOT reached (see not_done).\n\nLETTERS, from 40 films on (web/src/Letters.tsx). They are a row on PC and TV; on phones and tablets a button A-Z opens large letters at the lower edge. For the keyboard they are one Tab stop: arrow keys move along, Enter jumps, Shift+Tab returns to the same letter. They follow the PC's order: The, A and An do not count, figures and signs stand under #, and accented initials come after Z.\n\nPHONE. Looking for new files, opening on another device, the support bundle and signing out are now also in Settings.\n\nTV. With one begun film, a whole row of films with its captions fits (it ends at line 1,025 of 1,080). A twentieth of the screen is free on every side, and the focus frame is about 8 px thick. I also fixed a fault I had introduced myself, where the player filled the screen and pushed its choices out of view.\n\nLARGE TEXT AND SMALL WINDOWS. 200% text, 320 px, a phone on its side and tablets from 744 to 1024 px were looked at and corrected. None scrolls sideways.\n\nOLD BROWSERS. `node e2e/look.mjs --old` removes the styles and browser functions Chromium 87 lacks. All 66 pictures come out, with only small differences.\n\nCOLOURS. There is one list with the day and evening values side by side. web/colours_test.go fails if a colour is set twice or contrast drops too low.\n\nDecisions, measurements and open points are in docs/decisions.md (last section).",
+  "tests": "Run on the final code; the last commit after these runs changed only docs/decisions.md.\n- gofmt (web, cmd, internal): nothing to change. go vet ./...: ok.\n- go test ./...: all packages pass, including the new colour test. The internal packages came from Go's cache, as their code did not change.\n- make build: ok.\n- Browser test (E2E_PORT=18713): all 25 steps pass in Chromium. One step is new: it copies in 36 films with awkward names and checks that every letter leads to the first film the PC puts there, by keyboard. Its first run failed because Shift+Tab after a jump could come back to another letter; I fixed the page, not the test.\n- My own keyboard and touch script for letters, sheet, drawers and return, at PC, TV, phone, phone on its side, 320 px and tablet: all good. It is not in the repository.\n- Camera, every screen: 66 pictures each in light and dark. In these two runs, made side by side with the machine's load at 30 to 50, 7 of the 132 timed out after 30 s (phone and TV pictures of the film that is being converted). All 7 came out when retaken one run at a time, and I added them to the sets.\n- Camera as SMART-TV: 22 of 22. Camera with --old: 66 of 66.\nI looked at a selection of the final pictures (PC, phone, TV, light and dark), not at all 220.",
+  "not_done": [
+   "Pauses while scrolling are not down to 50 ms. The longest was 164 ms (processor time x6) on the busy machine and 83 to 99 ms in quieter hours; the cinema look measured 197 ms alongside. Every painted frame costs a little for each film on the page. Removing far films from the page would cure it, but would break the browser's own page search and the scroll bar.",
+   "Typing the first letter in the search box has a slightly longer single pause than before (131 against 97 ms on the PC, 155 against 106 ms on the phone, processor time x6), although the total work is lower. Left as it is, and not mentioned in docs/decisions.md.",
+   "Accented initials (É, Å, Ø) stand after Z, not beside E, A or O, because the PC sorts them that way. Changing it means changing sortTitle and the names already in the database, so I left the Go code alone.",
+   "Not tried in a real Chromium 87 (only simulated), Safari's engine, a real television or its remote control, a real phone, or a screen reader. The new browser test step has run only in Chromium on Linux, not yet on the Mac or Windows machines at GitHub.",
+   "At 1,024 px wide, Next up still stands on a second board.",
+   "The camera can show another first film from one run to the next, because a film it opens for the player pictures is sometimes remembered as begun. This was so before and is not repaired."
+  ],
+  "pictures": "/tmp/claude-0/s/468649698126/scratchpad/shelf-final"
+ },
+ "review:laptop-tv-craft": {
+  "findings": [
+   {
+    "severity": "must",
+    "where": "Names under the covers, laptop and TV. /home/user/Local-media-project/.claude/worktrees/shelf-2/web/src/styles.css lines 190 (.title) and 195 (.own); web/src/covers.tsx lines 54-57 (tight); web/src/Library.tsx lines 667, 700, 707, 714 (tight gets the whole name); web/src/words.ts line 60 (shorten)",
+    "problem": "A name with one long word is shrunk until the word fits on one line, and nothing stops the shrinking. Ordinary home-video file names become unreadable beside normal neighbours. The size is also worked out from words that are cut off and never shown.",
+    "evidence": "Seen in the real program with a folder of small home videos I made myself. 'Christmas2019AtGrandmasHouse' is 7.1 px on the laptop (neighbours 16) and 10.3 px on the TV (neighbours 26); 'LenaThirdBirthdayParty2019' is 8.2 / 11.7 px; 'VID20190713153022' is 12.3 / 17.6 px. Pictures: /tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/x/home-pc-light.png and home-tv-dark.png. With long titles: 'Counterrevolutionaries' 10.1 / 14.5 px, 'Donaudampfschifffahrtsgesellschaftskapitän' 5.3 / 7.6 px, a nine-character Japanese title 11.9 / 17.1 px. 'Straße der verlorenen…' is 8.5 px although the long word causing it is not shown (out/a/pc-long-whole-light.png, out/tv/tv-long-whole-dark.png). Code: font-size is min(var(--size), room / longest / wider) with no lower limit.",
+    "fix": "Set a floor: font-size: max(.8rem, min(...)) for .title and .own. The long word then breaks onto two or three readable lines, because overflow-wrap: break-word is already there. Tried on the live page: out/t/floor-pc.png. Give tight() only the part of the name that is shown, and let shorten() cut inside a word when there is no space before the limit (it currently returns the whole title)."
+   },
+   {
+    "severity": "should",
+    "where": "Drawn covers, laptop and TV, day and night. web/src/covers.tsx (drawings from line 98, 'a lit screen' at line 135)",
+    "problem": "With no posters at all the library still reads as a wall of illustrated paperbacks, not films: flat colour, large serif title, small year, one simple picture. This is what every new installation shows, because posters need a TMDB key typed in under Settings. It is the first point of the must-fix list, and it is only met when there are posters.",
+    "evidence": "/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/a/pc-bare-down-light.png, pc-bare-light.png, pc-bare-down-dark.png, out/b/full-bare-light.png, out/x/home-pc-light.png. Of 24 covers in view only the film reel says 'film'. Only 3 of the 18 drawings are about film, and the lit screen looks like a landscape painting on an easel (out/d4.png).",
+    "fix": "Give every drawn cover a narrow band along its top edge, like a film case, with the app's own play triangle and 'FILM · 2009', and drop the small year under the title. Tried in two forms, side by side in out/d6.png. A near-black band with the word FILM reads as film cases at once by day (out/x/mock-band-light.png), but I did not try it at night, where near-black on the pine wall could be lost. A band in the cover's own dark second colour, or a darker shade of a dark cover, with triangle and year only, works by day, at night and on the TV (out/x/case-pc-light.png, case-pc-dark.png, case-tv-dark.png). I recommend the second colouring plus the word FILM; that exact combination is not tried. Shows need their own word. Where the title stands below the drawing, move the drawing down about 20 units, or the band cuts off the balloon and the kite. Of the five pale grounds, sage on green gives 4.48:1, just under 4.5; the others give 4.55 to 6.94. A small triangle before the year without a band changes nothing (out/x/mock-foot-light.png). Also redraw the lit screen without legs or landscape, and swap two or three everyday drawings (umbrella, kite, window) for a clapperboard, a ticket and a projector."
+   },
+   {
+    "severity": "should",
+    "where": "Show page by day, laptop. web/src/styles.css line 405 (.wash) and the comment above it",
+    "problem": "Behind a dark poster the sage wall turns a dirty grey, out to the left window edge and behind the Back button. It looks like a stain, which is exactly what the comment there says it avoids.",
+    "evidence": "Measured in the pictures: the wall is (232,235,223), but (214,215,208) left of a dark poster and (217,215,212) beside the drawn plum cover. A pale cover is fine (226,232,214). Pictures: /tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/show/dark-pc-light-18.png, none-pc-light.png, enlarged in out/c9.png. At night it looks right.",
+    "fix": "By day use contrast(.12) brightness(1.78) saturate(7) instead of contrast(.3) brightness(1.55) saturate(2.4). Tried: the stain is almost gone and plum gives a soft rose (out/t/wash-a-dark.png, wash-a-plum.png). Or leave the wash out by day, which is perfectly clean (out/t/wash-none-dark.png)."
+   },
+   {
+    "severity": "should",
+    "where": "First pages on a laptop while nothing has been begun (one film, few films, home videos). web/src/styles.css line 279 (.switch-bar) and line 79 (glow on body)",
+    "problem": "A visible rectangle lies behind the Films / Shows bar. The bar is painted in the flat wall colour, but at that height the wall has its glow. It looks like a painting error on the very first page a household sees.",
+    "evidence": "The box runs from x 110 to 1330 and y 86 to 143. At night it is (24,33,29) amid (32,43,37) and (30,41,35); by day (232,235,223) amid (238,241,230) and (237,239,229). Pictures: /tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/a/pc-one-dark.png, pc-few-light.png, out/x/home-pc-light.png, enlarged in out/c7.png and c8.png. It does not appear on a TV, or once something is begun.",
+    "fix": "End the glow above the bar: radial-gradient(70rem 13.2rem at 50% -8rem, var(--glow), transparent). Tried, the box is gone (out/t/glow-short.png). Or give the bar its colour only once it sticks to the top."
+   },
+   {
+    "severity": "should",
+    "where": "Short pages on a laptop: one film, empty library, nothing found. web/src/styles.css (main and footer)",
+    "problem": "The footer with its line, support button and technical sentence floats in the middle of the window with nothing below it. The page looks unfinished in exactly the states a new household sees first.",
+    "evidence": "With one film the footer stands at y 497 to 650 of 900, then 250 px of nothing (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/a/pc-one-light.png). On the empty and nothing-found pages the line is at y 433 and the text ends at 590 (/tmp/claude-0/s/468649698126/scratchpad/review-designer/dark/pc-empty.png, pc-search-none.png).",
+    "fix": "Make the page a column with min-height: 100vh and push the footer down with margin-top: auto. Both properties are old enough for Chromium 87 and Safari 15. Not tried."
+   },
+   {
+    "severity": "should",
+    "where": "TV start page with several begun films and Next up, the everyday case. web/src/styles.css lines 538-552",
+    "problem": "The names of the first row of films are cut by the lower edge of the screen. The comment in the stylesheet promises the row 'with their names, all without scrolling'; that is only true with one begun film.",
+    "evidence": "At 1920x1080 the names start at y 1055 and their first line ends at 1088 of 1080. The edge that is kept clear is at 1026. Pictures: /tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/tv/tv-many-dark.png, tv-bare-dark.png.",
+    "fix": "Tried together, everything fits including two-line names and the year (first line ends at 998): .tv .now and .tv .now.alone with --cover: 6.2rem; .tv .go with .3rem at its sides; at most two lines for names in the upper row; episodes as 'S2 E3 · 44 min' on one line (fullName in words.ts already writes S2 E3). Picture: out/x/tv-together.png. The button is then a little tight. 6.6rem would be easier and by calculation still ends at about 1013. The two caption changes alone end the first line at 1034 (out/t/tv-names.png)."
+   },
+   {
+    "severity": "should",
+    "where": "TV browsers that count the screen as 960 by 540. web/src/styles.css lines 74-75 (.tv font-size)",
+    "problem": "The comment promises the same size 'however many dots its browser says it has', but the 16 px floor wins below 1182 px of width. Everything becomes about a quarter larger and no film is in sight on the first page.",
+    "evidence": "Provable from max(16px, 1.354vw): at 960 px, 1.354vw is 13 px. Seen at 960x540 with double density: Next up drops to a second board, the first row of films starts at y 790 of 540, and the search hint is cut to 'Search films and sh…' (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/b/tv960-many-dark.png). 1280x720 is fine. That Android TV, Google TV and Fire TV usually count this way is from general knowledge, not measured on a set.",
+    "fix": "Drop the floor on a TV: html.tv { font-size: 1.354vw; }. Tried: the page is then the same as at 1920, with the first row at y 377 to 511 (out/x/tv960-no-floor.png)."
+   },
+   {
+    "severity": "should",
+    "where": "TV library, first press down into the films. web/src/styles.css line 535 (.tv .library::before)",
+    "problem": "The page scrolls a little and the headings 'Continue watching' and 'Next up' are sliced in half in mid-air, at an invisible line 54 px below the upper edge. They stay like that while one moves along the first row. Buttons and names are sliced the same way further down.",
+    "evidence": "/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/x/tv-cut.png: only the lower halves of the letters show. In /tmp/claude-0/s/468649698126/scratchpad/review-designer/tv/tv-shows.png the pink button is a strip 16 px high.",
+    "fix": "Let the strip fade out: height: calc(var(--rim) + 1.4rem); background: linear-gradient(var(--wall) var(--rim), transparent). Tried (out/t/tv-fade.png): the rest of the heading all but disappears. Side effect: on the unscrolled page the fade also dims the upper edge of the search box and the mark (out/x/tv-together.png), so use it only once the page has scrolled, or let the header lie above it."
+   },
+   {
+    "severity": "should",
+    "where": "Drawn covers with a very long title below the drawing. web/src/covers.tsx, last part of fit() ('while (rest && lines.length < 7)')",
+    "problem": "The title runs up over the drawing. The last resort always allows seven lines, whatever the height of the box.",
+    "evidence": "'Tilly & the Well-Tempered, Semi-Detached, Slightly-Haunted House on Tallow Street (Extended Edition)' gets six lines of 14.5 units, 94 in all, in a room of 82. Its first line crosses the legs of the screen (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/c5.png, c6.png).",
+    "fix": "Allow Math.floor(height / (14.5 * 1.08)) lines instead of 7, and end after a whole word with '…' (now it replaces the last letter, wherever that is). Not tried."
+   },
+   {
+    "severity": "minor",
+    "where": "TV start page with one begun film. web/src/styles.css line 545 (.tv .now.alone) and the button's min-width at line 234",
+    "problem": "Two left edges beside the cover: the film's name and the progress line below it do not start at the same place, because the button is wider than the cover above it.",
+    "evidence": "Name at x 314.4, 'Stopped at' and bar at 344.1; button 180 px wide, cover 151 px (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/tv/tv-oneBegun-dark.png, enlarged in out/d3.png). On the laptop both stand at 297.6.",
+    "fix": "One shared width for cover and button. The repair tried for the cut names also cures this: cover and button both 161 px, name and bar both at 324.8 (out/x/tv-together-one.png)."
+   },
+   {
+    "severity": "minor",
+    "where": "TV captions. web/src/Library.tsx lines 607, 637, 667 (44 letters for laptop and TV alike); web/src/styles.css line 197 (.meta)",
+    "problem": "Shortened names leave '…' alone on a last line and take up to six lines. Year lines break with a '·' left hanging at the end.",
+    "evidence": "'How / Wilhelmina / Lost the / Yellow / Observatory / …' and 'Semi-Detached,…' (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/d2.png). 25 of 309 lines with a dot break on the TV, for example '2020 · / 2 h 27 min'; none do on the laptop.",
+    "fix": "About 28 letters on a TV, count the '…' in the width, and drop a comma before it (not tried). .tv .shelf .meta { font-size: .82rem; } leaves no broken year line (tried: 0 of 308)."
+   },
+   {
+    "severity": "minor",
+    "where": "Laptop windows of ordinary height (1920x1080 at Windows' 125 %, about 1536x730 inside the browser)",
+    "problem": "The names of the first row of films are just out of sight below the upper boards.",
+    "evidence": "Names start at y 716 of 730, covers are whole (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/b/hd-many-light.png). At 1366x657 the covers themselves are cut; they end at 716 (out/b/small-many-light.png).",
+    "fix": "Save about 40 px above in low windows: smaller covers on the upper boards, and the episode's length on the episode's line. Not tried."
+   },
+   {
+    "severity": "minor",
+    "where": "Drawn covers side by side. web/src/covers.tsx, choose()",
+    "problem": "The same drawing on the same colour can stand next to itself.",
+    "evidence": "'24 Quarrys' and '31 Gardens' are neighbours with the same mustard boat, one mirrored (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/a/pc-bare-light.png). Counted with 20,000 invented names in rows of eight: 302 of 2,500 rows (12 %) hold such a pair, and 81 pairs stand directly side by side. The builder knows of it.",
+    "fix": "More drawings, which also helps against the bookshelf impression, or a second choice when one of the seven films before has the same one."
+   },
+   {
+    "severity": "minor",
+    "where": "Search results, laptop and TV. web/src/styles.css line 311 (.slip)",
+    "problem": "This is the one library view without a board: covers lie in bordered boxes. It is the only place that looks like a template. A matter of taste, not on the must-fix list.",
+    "evidence": "/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/t/search-as-is.png; /tmp/claude-0/s/468649698126/scratchpad/review-designer/tv/tv-search.png.",
+    "fix": "Take the box away and stand cover and words on a short board, as the begun film does. Tried on the laptop by day, it belongs to the look at once: out/t/search-boards.png (there the covers still float a few px above the board; they should stand on it)."
+   },
+   {
+    "severity": "minor",
+    "where": "TV search page. web/src/styles.css line 541 (.tv .top)",
+    "problem": "The heading 'Search results' almost touches the frame round the search box.",
+    "evidence": "The frame ends at y 145 and the letters begin about 12 px below it (/tmp/claude-0/s/468649698126/scratchpad/review-designer/tv/tv-search.png).",
+    "fix": "Give the heading about 1rem of space above on the TV's search page only, so the start page loses no height."
+   },
+   {
+    "severity": "minor",
+    "where": "Black-edged posters at night, laptop and TV. web/src/styles.css line 157 (.cover outline)",
+    "problem": "Posters with a black edge run into the dark wall. The thin outline is black too, so it does not help at night.",
+    "evidence": "'A Lantern for Violet' in /tmp/claude-0/s/468649698126/scratchpad/designer-review-b/out/d1.png. Seen, not measured.",
+    "fix": "A light outline at night: rgba(255, 255, 255, .14). Tried, the edge is there and the other covers do not suffer (out/d5.png)."
+   },
+   {
+    "severity": "minor",
+    "where": "Settings and setup card, laptop (setup also on a TV). web/src/styles.css line 386 (.needed)",
+    "problem": "Small misalignments. In Settings, 'Go back to version v0.3.1' and the arrow of 'What this device can play' do not start on their column's edge. The filled-in setup card has an empty strip under its button.",
+    "evidence": "'Go back' starts at x 953, everything else in its column at 940; the arrow at about 149, its column at 141 (/tmp/claude-0/s/468649698126/scratchpad/review-designer/dark/pc-settings.png). Below 'Finish setup' there are 68 px on the laptop against 28 px at the sides, and about 110 against 46 on the TV (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/light/pc-setup-filled.png, /tmp/claude-0/s/468649698126/scratchpad/review-designer/tv/tv-setup-filled.png). The strip is the space reserved for 'Still needed: …'.",
+    "fix": "Pull both quiet items out by their padding, as the switch bar's quiet button already does. Drop the reserved height when nothing is missing; the line stands below the button, so nothing above it moves. Not tried."
+   },
+   {
+    "severity": "minor",
+    "where": "Player page on a TV, the row of choices below the film",
+    "problem": "'E-AC-3' is broken in two in the Sound list and in the explanation, and 'Open in another player' is lower than the lists beside it.",
+    "evidence": "'(E-' at the end of one line and 'AC-3)' on the next; the button is 75 px high, the lists 91 px (/tmp/claude-0/s/468649698126/scratchpad/designer-review-b/tv-dark/tv-player.png, tv-player-how.png).",
+    "fix": "Non-breaking hyphens in names of sound formats; the same height for the button and the lists. Not tried."
+   }
+  ],
+  "checked": "VERDICT. With posters it is finished and unmistakably a shelf of films: day and night, laptop and TV, also with 400 films (the letter bar and letter plates on the boards are good). Without any posters it still reads as illustrated paperbacks, and that is what a new installation shows. The first pages (one film, few films, empty) have two flaws that look unfinished: a box behind the Films/Shows bar and a floating footer. One finding is a 'must': names shrink to 7 px.\n\nMUST-FIX LIST OF THE FIRST ROUND. Seen as done: mark and sign-in, setup and empty scenes about film; flat thin boards; filled 'Carry on' button; play-next button on the show page; long titles cut at a word; 'Watched' and 'Does not play on this device' in the captions; Next up on its own board; show page on one left edge; footer sentence; limited progress bar on a laptop; clear keyboard frame by day, at night and on the TV. Only partly met: 'a shelf of films, not books' (not without posters).\n\nWHAT I RAN. The localmedia program already built in the folder (commit a965bf1), with the preinstalled Chromium only, one browser at a time, on ports 18732 and 18742. I used the project's camera and my own scripts in /tmp/claude-0/s/468649698126/scratchpad/designer-review-b.\n- Laptop at 1440x900, light and dark: 400 films with and without posters (top and scrolled), one film, one begun film, few films. The page of 16 awkward titles was looked at by day.\n- 400 films also at 1536x730, 1366x657 and 1920x970.\n- TV, recognised by its browser name, always dark, at 1920x1080: many, bare, one, one begun, few, long titles, scrolled, keyboard on films, letters and 'Carry on'. Also 1280x720 and 960x540.\n- Show page with a dark poster, a drawn cover, a fresh show and a very long name. Player, Settings, cannot-play, search, setup and sign-in pages.\n- The real program with twelve small home videos I made with ffmpeg.\nSome evening and TV pictures in /tmp/claude-0/s/468649698126/scratchpad/review-designer came from an earlier, stopped attempt at this review with the identical program file (same checksum); I looked at them and used them as evidence.\n\nREPAIRS. Those marked 'tried' were tried only on the live page through my own scripts, never in the folder, and each mostly in one or two states. 'Not tried' means it is a proposal. Paths beginning with out/ in the findings are inside /tmp/claude-0/s/468649698126/scratchpad/designer-review-b/.\n\nFAILURES. No script of mine failed. No sideways scrolling was reported in the states my scripts opened.\n\nNOT DONE, NOT CHECKED. make verify and e2e/run.mjs were not run. Not checked: Safari, a real Chromium 87 (I did not go through every CSS property for old browsers), a real TV, real Windows, phone layouts, screen readers, enlarged text, reduced motion, and text contrast across the page (only the five proposed band colours were calculated). That some TVs count their screen as 960x540 is general knowledge, not measured. The near-black band was not tried at night, and the recommended mix of own-colour band plus the word FILM was not tried as such.\n\nSTATE LEFT BEHIND. Nothing in the folder was changed (git status empty, same commit, same program file), nothing was committed. All servers and browsers I started have ended and both ports are free."
+ },
+ "review:iphone": {
+  "findings": [
+   {
+    "severity": "must",
+    "where": "Film page with the phone turned on its side: web/src/styles.css 700-703 (.screen::before in the block for a phone on its side)",
+    "problem": "The lowest part of the film is off the screen, and that is where subtitles and the time line are. Whoever turns the phone to watch has to push the page up first. The picture is made as tall as the whole window, but it only starts below the bar with Back and the title.",
+    "evidence": "Measured. 844x338: picture from y 74 to 412, so 74 px are cut; with a long film name from 98 to 436, so 98 px. 667x325: 68 to 393, long name 89 to 414. Home-screen app 844x390: ends at 464. A real subtitle switched on in the film was completely out of sight after turning (act2-subtitle-turned.png) and only appeared once the page was moved (act2-subtitle-in-place.png). The iPhone reviewer of the old page had already warned of this in docs/design/look-round-1.md. Pictures: /tmp/claude-0/s/468649698126/scratchpad/iphone-eyes-2/shots/ (also F-turned.png).",
+    "fix": "In that block: .watch { --bar: 4.7rem } .watch.long { --bar: 6.2rem } and .screen::before { padding-top: min(56.25%, calc(100vh - var(--bar))); padding-top: min(56.25%, calc(100svh - var(--bar))) }. Tried as an added style (the svh line): the picture then ends at 337 of 338 and at 318 / 315 of 325, with a short and a long name. 4.7rem alone is not enough: a long name still loses 23 px. Add a floor of about 10rem so the picture does not become tiny at 200% text (floor not tried). Watch.tsx need not change."
+   },
+   {
+    "severity": "must",
+    "where": "Films / Shows bar, pressed while far down the page: web/src/Library.tsx 143-146 (pickTab)",
+    "problem": "The bar stays at the top so that one can switch from anywhere, but the page keeps its scroll position. Pressing Shows lands in the middle of the alphabet or at the foot of the page, not at the first show. It looks as if the shows began there.",
+    "evidence": "Seen at 390x664. Long library, 5000 px down in Films, then Shows: the first shows in view are Rainy Detectives, Rainy Street, Rainy Ward, number 52 of 75 (long-U-shows.png); on its side number 73 of 75. Short library, 1900 px down: the page jumps to its foot, the covers of the three shows are half hidden under the bar (first cover at y -52) and the rest of the screen is 'Open on another device', 'Look for new files' and so on (act-tab-after.png). Side by side in I-acts.png.",
+    "fix": "In pickTab: if the bar is stuck at the top when a tab is chosen, scroll so that the first board of the chosen wall begins just under it. Keeping a separate place for each tab would also do. Leave the page alone if the bar is not stuck. Not tried."
+   },
+   {
+    "severity": "should",
+    "where": "Show page with the phone on its side: web/src/styles.css 706-707 (.show-head as a grid), and 650-652 for windows up to 719 px",
+    "problem": "The cover floats in the air above its board. A cover standing on a board is the idea of this look, so it reads as broken. On a small iPhone the board and the colour wash also stop at a hard edge right beside the words.",
+    "evidence": "Measured gap between cover and board, the same at 844x338 and 667x325: The Tide Office 40.2 px, Northbound 64.3 px, Allotment Wars (no description) 0. The grid stretches .show-cover to the height of the words, and the board hangs at its lower end. At 667 px board and wash end at x 144, beside words that begin at 152. Pictures F-show.png and F-show667.png (above as it is, below repaired).",
+    "fix": ".show-head { align-items: start } in the block for a phone on its side. Tried as an added style: the gap is 0 for all three shows at both widths. For windows up to 719 px on their side, also let the wash reach across the page or hide it there, and end the board at the cover's width; that part was not tried."
+   },
+   {
+    "severity": "should",
+    "where": "First screen with the phone on its side: web/src/styles.css 568-583 and 700-709, web/src/Library.tsx 27 (NARROW)",
+    "problem": "'Carry on' can never be seen without scrolling, and this is the screen one comes back to after watching sideways. The header takes two rows, and the covers are sized from the width without taking off the strips beside the camera notch, so the fourth begun film stands alone on a second board.",
+    "evidence": "'Carry on' stands at 390-434 of 338 (844 wide), 392-436 of 341 (852), 397-441 of 378 (932), 381-425 of 325 (812), 372-416 of 325 (667). Cover tops at 844: 177, 177, 177, 480. The search box ends at x 707 while every other right edge is at 773. Picture LS-home.png. On the small phone the same happens on the 'does not play' page: its main button is at 355-400 of 325.",
+    "fix": "In the block for a phone on its side: one header row with only Settings in it (let NARROW match this case too, so the other tools go into the drawer as they do upright), .search { flex: 1 1 10rem; max-width: none }, .top { flex-wrap: nowrap; margin-bottom: .75rem }, and covers sized from the height: --cover: max(4.6rem, min(8.3rem, calc((100vh - 13rem) / 1.5))), followed by the same line with 100svh, because Safari's vh leaves out its bars. Tried as an added style with vh, which equals svh here: 'Carry on' is in view at all five sizes (for example 258-302 of 338), four films stand on one board, the page is 400 px shorter and nothing scrolls sideways. Pictures act4-home-844-repaired.png and act4-home-667-repaired.png."
+   },
+   {
+    "severity": "should",
+    "where": "Back from a film in Safari before version 27: web/src/memory.ts 55-72 and web/src/Library.tsx 68-97",
+    "problem": "When nothing was under 'Continue watching' and one begins a film further down, Back first shows the right place. Then the fresh lists arrive, a new board appears at the top and everything slides down by more than half a screen. The film just left is suddenly somewhere else. Chromium holds the page still by itself, so a test there does not show it.",
+    "evidence": "With holding the page still switched off, as in older Safari: page 600 px down, the film was at y 138 and ends at 493; page 1200 px down, 298 becomes 653 of 664, so practically out of view (act3-jump-600.png). In ordinary Chromium the same steps give 138 to 139 and 298 to 298. WebKit announced scroll anchoring for Safari 27. Not seen in Safari itself.",
+    "fix": "When the fresh lists arrive after Back, measure the pressed film before and after drawing and scroll by the difference, only where CSS.supports('overflow-anchor', 'auto') is false and the page is not at its very top. Not tried."
+   },
+   {
+    "severity": "should",
+    "where": "'Continue watching' row on the upright phone after Back: web/src/Library.tsx (Lead and Film are different components), web/src/memory.ts 61-69",
+    "problem": "After watching a film from further along the row, that film moves to the front, but the row stays where it was. The film just watched and its 'Carry on' button are out of sight to the left, and the keyboard or VoiceOver position is lost.",
+    "evidence": "Fourth film opened, then Back with the new order: the row stays 396 px along, the film stands at x -390, and the focus is on the page itself (act-row-after.png, also in I-acts.png). I supplied the new order myself; that the PC really sorts this way is in internal/server/routes_library.go 530 (p.updated_at DESC).",
+    "fix": "Once the fresh lists are in, if the film that was opened is now first, slide the row to its beginning and focus the film again by its data-key. Not tried."
+   },
+   {
+    "severity": "should",
+    "where": "Search on the phone: web/src/Library.tsx 250-276 (the field) and 337-363 (the results)",
+    "problem": "The blue 'search' key on the iPhone's keyboard does nothing, so the keyboard stays and covers more than a third of the screen. In the space above it there is only one result.",
+    "evidence": "After Enter the field still has the focus, and the code has no key handler and no form. On an iPhone 14 about 411 px of page remain above the keyboard (worked out from its known sizes). In that space: 'Search results' 124-150, '1 show' 174-195, first card 203-349, '6 films' 373-393; the second card starts at 401 (act-search-411.png). The iPhone reviewer of the old page named the same thing.",
+    "fix": "On Enter call blur() on the field, which puts the keyboard away. On the phone hide the 'Search results' heading from view only and tighten the space around the counts. Keep the words in the page: e2e/run.mjs 797 and e2e/look.mjs 190 wait for them. Not tried."
+   },
+   {
+    "severity": "should",
+    "where": "Everything that can be pressed: web/src/styles.css 98 (tap highlight made transparent) and 132-135, 213-218 (reactions only for a mouse)",
+    "problem": "Nothing on the page reacts to a finger. The phone's own grey flash is switched off and nothing replaces it, so one cannot tell whether a touch was felt or which cover it hit.",
+    "evidence": "Six things held in the pressed state (the browser confirmed it): 'Carry on', Settings, a cover, Shows, 'Play Season 1 · Episode 4', an episode. The picture before and during was identical in all six. styles.css has no :active rule at all, and the mouse rules do not apply on a phone.",
+    "fix": "Add :active looks from colours that already exist, after the mouse rules: buttons to --hover, main buttons and .film:active .go to --accent-deep, .film:active .cover slightly dimmed. Not tried."
+   },
+   {
+    "severity": "should",
+    "where": "Bars around a film on a light-mode phone: web/index.html 9-10 and web/src/App.tsx 69-72",
+    "problem": "When a film opens the page goes dark, but the colour given to the phone's own bars stays the pale daytime one. In the evening a phone set to light keeps a bright strip next to the dark film page.",
+    "evidence": "From the code: opening a film only switches a class; nothing in web/src touches theme-color. Pale #e8ebdf beside the film page's #0f1512 is 15.3 to 1. By published browser data Safari 15 to 18 colours its bars from this tag, and from Safari 26 only the home-screen app does. Not seen in Safari.",
+    "fix": "Where App.tsx switches the class, also set both theme-color tags to the film room's wall colour, and put the old values back on leaving. Leave index.html itself as it is: web/colours_test.go checks it."
+   },
+   {
+    "severity": "should",
+    "where": "'Cannot reach your films': web/src/App.tsx 23-32 and 74-83, web/src/api.ts 17-27",
+    "problem": "'Try again' shows no sign that it is trying, so one presses it again and again. The page also asks the same question twice, once in the red box and once below it.",
+    "evidence": "With the PC not answering, the screen was exactly the same 1.5 s after the press. The code has no waiting state here and no time limit on the request. The box says 'Is the PC on and the program running?', the line under it 'Is the PC switched on and awake, and is this device on the same Wi-Fi?' (D390-lost.png).",
+    "fix": "While it waits, show 'Trying…' and disable the button, as the sign-in button already does. Keep one question: put 'and is this device on the same Wi-Fi?' into a single sentence."
+   },
+   {
+    "severity": "minor",
+    "where": "Link to copy under 'Open in another player', phone on its side: web/src/styles.css 479 and 674",
+    "problem": "The link has 13.6 px letters there. Safari enlarges the page when such a field is touched and leaves it enlarged. The rule that prevents this only covers windows up to 719 px, and most iPhones are wider on their side.",
+    "evidence": "Measured 13.6 px at 844x338, 16 px upright. WebKit's source (WKWebViewIOS.mm) enlarges by 16 divided by the letter size unless that is within 10%, which here gives about 18%. Not seen in Safari.",
+    "fix": "Give .whole-link font-size: 1rem in the block for a phone on its side too."
+   },
+   {
+    "severity": "minor",
+    "where": "Lines of small facts: web/src/words.ts 48-52, web/src/Library.tsx 647-651",
+    "problem": "Lines often end in a loose dot, which looks like something is missing.",
+    "evidence": "'Stopped at 0:01 ·' / '1 h 52 min left', '8 episodes ·' / '1 watched' under every show in I-acts.png, '10 episodes ·' / '3 watched' at 320 px in M320-show.png, 'Fog, Then More Fog ·' at 200%.",
+    "fix": "Where the place is narrow, write the two facts on two lines without the dot, as ShowPage.tsx 133 already does for a started episode."
+   },
+   {
+    "severity": "minor",
+    "where": "Show page on the smallest iPhone, 320x454: web/src/styles.css (--poster on the phone)",
+    "problem": "The Play button is cut off at the bottom of the screen. The craft judge's list asks for it to be visible on the phone without scrolling. It is met from 375 px up, not here, and this is the kind of phone that stays on Safari 15.",
+    "evidence": "Play stands at 416-465 of 454 (M320-show.png). At 375, 390 and 430 px it stands at 393-442, in view.",
+    "fix": "Up to 345 px width use a cover of 8rem instead of 9rem. By calculation the button then ends at about 441. Not tried."
+   },
+   {
+    "severity": "minor",
+    "where": "'Continue watching' with a single film, upright phone: web/src/styles.css 601",
+    "problem": "The board stops just short of the right edge of the screen, while all others run off it.",
+    "evidence": "The board ends at x 384.6 of 390, 369.6 of 375 and 424.6 of 430. The first film's right margin applies even when it is the only one (F-lead.png, left).",
+    "fix": ".now .shelf > .lead:last-child { margin-right: 0 }. Tried: the board reaches the edge and the row does not start to slide (F-lead.png, right)."
+   },
+   {
+    "severity": "minor",
+    "where": "Progress bars in daylight: web/src/styles.css 45 and 161",
+    "problem": "The part of the bar that is not filled is hardly visible by day. In bright light one sees a line but not how long the whole bar is, so not how much is left. The time beside it does say so.",
+    "evidence": "Calculated: #b9c1ae on the wall 1.54 to 1, on a card 1.74 to 1; in the evening 2.33 and 2.04. It was 1.29 on the old page, where a reviewer complained of it. web/colours_test.go does not test this pair.",
+    "fix": "Draw a thin line round the bar in --edge (3.1 to 1 on the wall by day), for example box-shadow: inset 0 0 0 1px var(--edge)."
+   },
+   {
+    "severity": "minor",
+    "where": "Settings drawer on the phone and going back: web/src/Library.tsx (setPanel) and web/src/App.tsx 39-52",
+    "problem": "The drawer fills the phone's screen, so swiping back is the natural way out of it. That does not close the drawer; it leaves Local Media.",
+    "evidence": "The browser's history has 2 entries before and after opening Settings; going back then landed on the empty page that was open before.",
+    "fix": "Either accept it, because Close stays in view while scrolling, or give the open drawer its own history entry that Back closes. This changes behaviour, not only looks, so the lead should decide."
+   },
+   {
+    "severity": "minor",
+    "where": "Words read on an iPhone: web/src/Library.tsx 391, 524, 528 and web/src/Settings.tsx 48, 291-292",
+    "problem": "'This PC' is wrong when one is holding a phone, and in 'Put the other device on the same Wi-Fi as this PC' it is confusing.",
+    "evidence": "D390-connect.png, M320-settings-panel.png and the lines named.",
+    "fix": "Say 'the PC with your films' or 'your PC'. Leave the two sentences about 'this PC's video player' in OpenElsewhere.tsx: they appear on the PC itself and e2e/run.mjs 965 and 979 wait for them."
+   },
+   {
+    "severity": "minor",
+    "where": "Two pages the server sends itself: internal/server/server.go 344 and 530",
+    "problem": "'Setup is not finished' and 'Local Media does not answer to this address' are plain black on white with nothing of this look, and glaring white on a phone set to dark. For some people one of them is the first thing they see of the program.",
+    "evidence": "Opened both at 390x664 in light and dark: the same white page each time, no dark colours declared (G-bare.png).",
+    "fix": "Add <meta name=\"color-scheme\" content=\"light dark\"> and a few inline styles with the wall and text colours for day and evening. The security policy already allows inline styles."
+   },
+   {
+    "severity": "minor",
+    "where": "Lists for a screen reader: web/src/styles.css 166, 309, 354, 423; Library.tsx 341, 527, 571; Wall.tsx 126; ShowPage.tsx 93",
+    "problem": "Safari's VoiceOver does not announce lists whose bullets are switched off, so 'list, 18 items' is lost for covers, results, steps and episodes.",
+    "evidence": "From the code: all four have list-style: none, and web/src contains no role=\"list\". Known Safari behaviour; not heard with VoiceOver.",
+    "fix": "Add role=\"list\" to these ul and ol elements."
+   }
+  ],
+  "checked": "WHAT I RAN (only the preinstalled Chromium, one at a time, against the binary already in the folder, ports 18731 and 18741)\n- Tours of the screens with pictures. The upright phone (390x664) got every screen in light and in dark. The other sizes got a selection: 375x547, 320x454, 430x739, the home-screen app at 390x797 with the home strip, on its side 844x338 with the notch strips and 667x325, 200% text as Safari does it (195x332), and doubled letters. A second library of about 182 films and 75 shows was looked at upright, on its side and at 200%. I looked at the pictures myself.\n- Behaviour under a thumb: search, Back from results, from the wall and from the sliding row, switching tabs, the letter sheet, the drawer, turning the phone, a wrong password, the PC not answering, the pressed state.\n- The project's own browser test: all 25 steps passed.\n- Contrasts calculated for both colour sets. The style and script features that differ in Safari 15 were gone through in the code; I found no missing fallback.\n- Repairs described as 'tried' were added as extra styles in my own browser only.\n\nGOOD, WORTH KEEPING: at every size toured, no sideways scrolling, no target under 44 px, no text cut off, no page errors. Fields have 16 px letters upright. The home strip is kept clear. Back from a search result returns to the same place with the words kept. The letter sheet fits even at 200%. The focus frame is very clear. Text contrast holds in light and dark. The heading typeface is bundled and holds all Western letters, so titles on drawn covers should break the same way on an iPhone.\n\nWHAT FAILED OR WAS CORRECTED: nothing of the app's own checks failed. My first test of the pressed state was not valid (the browser had not registered a press); I repeated it properly. I first put the list jump after Back down as happening in every browser; exact measuring showed that, once the page is scrolled, it happens only where the page is not held still, as in Safari before 27.\n\nNOT CHECKED: Safari or any other engine, a real iPhone, VoiceOver, the real keyboard, bars and turning, and the iPhone's own text typeface. Everything said about Safari comes from the code, WebKit's public source and published announcements; bugs.webkit.org and webkit.org could not be reached from here. A library of 1,000 films on a phone was not tried. The setup form was not looked at on a phone, because the server only allows it on the PC.\n\nSEEN, NOT COUNTED AS FAULTS OF THE LOOK: when the phone comes back to an open page after lying aside, the lists are not asked for again (0 requests), so something watched on another device still shows its old place until the page is reloaded. At 200% text the main button is about one and a half screens down (Carry on at 475-519, Play at 474-555 of 332).\n\nLEFT BEHIND: nothing changed or committed in the folder (HEAD a965bf1, clean). My servers and browsers are stopped and both ports are free. Pictures and scripts are in /tmp/claude-0/s/468649698126/scratchpad/iphone-eyes-2 (pictures in shots/)."
+ }
+}
