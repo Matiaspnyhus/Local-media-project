@@ -296,6 +296,36 @@ func TestLongSearchesHoldUpOnlyTheirOwnLibrary(t *testing.T) {
 	})
 }
 
+// The program can be closed, and so be updated, while a disk does not
+// answer. What a film begins with is read by the program itself, and unlike
+// ffprobe such a read cannot be stopped.
+func TestTheProgramClosesWhileADiskDoesNotAnswer(t *testing.T) {
+	takes(t, &cutWait, 100*time.Millisecond)
+	g := newGrowing(t)
+	usual, asked, answer := readHead, make(chan bool, 10), make(chan bool)
+	readHead = func(string) string {
+		asked <- true
+		<-answer
+		return ""
+	}
+	t.Cleanup(func() { readHead = usual })
+	defer close(answer)
+	if chunks := g.play(); !begins(chunks, plainChunk, 2) {
+		t.Errorf("while the disk does not answer the chunks are %v seconds long, want the plain ones, %v", chunks, plainChunk)
+	}
+	<-asked
+	closed := make(chan bool)
+	go func() {
+		g.s.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(15 * time.Second):
+		t.Error("the program was still not closed after 15 seconds")
+	}
+}
+
 // A search that fails is not made again at every Play either, only because
 // the film's file has grown. (That is what it does to most films that are
 // being copied to the disk: the part that is missing has no key frames.)

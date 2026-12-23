@@ -519,7 +519,23 @@ func (f cutFilm) grewFrom(was cutFilm) bool {
 // headOf stands for what a file begins with. That stays the same while the
 // rest is being written, and is another in every film. It is "" for a file
 // that is too short to tell, or cannot be read.
-func headOf(path string) string {
+//
+// A read on a disk that does not answer cannot be called off. When ctx ends
+// it is left to itself, so that the program can be closed all the same.
+func headOf(ctx context.Context, path string) string {
+	head := make(chan string, 1)
+	go func() { head <- readHead(path) }()
+	select {
+	case h := <-head:
+		return h
+	case <-ctx.Done():
+		return ""
+	}
+}
+
+// readHead does the reading for headOf. Tests replace it to stand in for a
+// disk that does not answer.
+var readHead = func(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -668,7 +684,7 @@ func (s *Server) plainCuts(ctx context.Context, path string, durationMs int64) h
 func (s *Server) findCuts(run *cutSearch, key, fileID, stamp, path string, mtime, durationMs int64) {
 	defer s.background.Done()
 	h := s.helpers
-	run.film.Head = headOf(path)
+	run.film.Head = headOf(s.ctx, path)
 	if h.aloneAt(s.ctx, fileID, run) {
 		var library string
 		var size, date int64
