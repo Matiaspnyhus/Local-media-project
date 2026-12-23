@@ -44,11 +44,11 @@ func (s *Server) whyNotThere(ctx context.Context, itemID string) (text string, w
 	if !ids.Valid(itemID) {
 		return "", false
 	}
-	type copied struct{ library, name, path, rel string }
+	type copied struct{ library, name, path, away, rel string }
 	var copies []copied
 	var kind string
 	missing := 0
-	rows, err := s.db.Query(`SELECT i.kind, l.id, l.name, l.path, f.rel_path, f.missing FROM items i JOIN versions v ON v.item_id=i.id
+	rows, err := s.db.Query(`SELECT i.kind, l.id, l.name, l.path, l.away_why, f.rel_path, f.missing FROM items i JOIN versions v ON v.item_id=i.id
 		JOIN files f ON f.version_id=v.id AND f.part_index=0 JOIN libraries l ON l.id=f.library_id
 		WHERE i.id=? ORDER BY f.away, f.size DESC`, itemID)
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *Server) whyNotThere(ctx context.Context, itemID string) (text string, w
 	for rows.Next() {
 		var c copied
 		var gone bool
-		if err := rows.Scan(&kind, &c.library, &c.name, &c.path, &c.rel, &gone); err != nil {
+		if err := rows.Scan(&kind, &c.library, &c.name, &c.path, &c.away, &c.rel, &gone); err != nil {
 			continue
 		}
 		if gone {
@@ -100,9 +100,20 @@ func (s *Server) whyNotThere(ctx context.Context, itemID string) (text string, w
 		s.lookSoon(c.library)
 	}
 	// What is said is about the first of them.
-	switch c, why := copies[0], whys[0]; why {
+	c, why := copies[0], whys[0]
+	if c.away == library.Another {
+		why = c.away // it is another drive that was asked just now
+	}
+	switch why {
 	case library.NotThere:
-		return "This " + what + " is not where it was: it has been moved, renamed or deleted. Local Media is looking for it now. Try again in a moment.", false
+		text := "This " + what + " is not where it was: it has been moved, renamed or deleted. "
+		if s.saves.mu.Lock(); s.saves.cause != "" {
+			text += "Local Media cannot note where it is now, because " + cannotSave[s.saves.cause] + "."
+		} else {
+			text += "Local Media is looking for it now. Try again in a moment."
+		}
+		s.saves.mu.Unlock()
+		return text, false
 	case library.Shut:
 		return "The file of this " + what + " is there, but it cannot be opened. Another program may be using it, or this program may not be allowed to read it.", false
 	case library.Silent:
