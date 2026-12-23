@@ -418,9 +418,7 @@ func (s *Server) copiesOf(itemID string) ([]*version, error) {
 }
 
 // playedVersion is the copy of a film or episode that this device plays,
-// or nil if no copy is there. Playing a film and remembering a pick of
-// sound and subtitles both ask here, so a pick is always read against the
-// file it was made on.
+// or nil if no copy is there.
 //
 // Unlike the lists, it looks at the disk when there are several copies (see
 // onDisk). So until the library is next looked over, a list may still speak

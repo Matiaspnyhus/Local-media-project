@@ -81,6 +81,8 @@ type helpers struct {
 	// the rest of what the server holds in memory about films being played
 	// (see playerClocks).
 	clocks playerClocks
+	// offers neither (see playOffers).
+	offers playOffers
 
 	// convert is what the converter on this PC can do (see convert.go).
 	convert *conversion

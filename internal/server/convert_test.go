@@ -1339,6 +1339,114 @@ func TestWhatIsInAReplacedFileIsReadWhenItIsPlayed(t *testing.T) {
 	}
 }
 
+// inTwoLanguages makes a film with sound and subtitles in two languages, in
+// this order.
+func inTwoLanguages(t *testing.T, path, sound, first, second string) {
+	t.Helper()
+	srt := filepath.Join(t.TempDir(), "in.srt")
+	if err := os.WriteFile(srt, []byte(numbered([]string{"Words"})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	made(t, "make "+filepath.Base(path), "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-i", srt,
+		"-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:s", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", sound, "-c:s", "srt",
+		"-metadata:s:a:0", "language="+first, "-metadata:s:a:1", "language="+second, "-metadata:s:s:0", "language="+first, "-metadata:s:s:1", "language="+second, path)
+}
+
+// The page says which track was picked by its place in the list it was given.
+// The fault: a film or an episode was replaced by another file, Play offered
+// what is in the new one, and the pick was read against the old one. With the
+// tracks in another order, English was picked and Norwegian was remembered,
+// for an episode for the whole show.
+func TestAPickInAReplacedFileIsWhatWasPicked(t *testing.T) {
+	e := newConvertEnv(t)
+	season := filepath.Join(e.media, "TV", "Changing Show", "Season 01")
+	if err := os.MkdirAll(season, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first, second := filepath.Join(season, "Changing Show - S01E01.mkv"), filepath.Join(season, "Changing Show - S01E02.mkv")
+	asItIs := filepath.Join(e.media, "Changing Film (2003).mkv")
+	inTwoLanguages(t, first, "ac3", "eng", "nor")
+	inTwoLanguages(t, second, "ac3", "eng", "nor")
+	inTwoLanguages(t, asItIs, "aac", "eng", "nor")
+	c := e.setup()
+	settled(t, e)
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	// The library is not looked over again until the end.
+	inTwoLanguages(t, first, "ac3", "nor", "eng")
+	inTwoLanguages(t, asItIs, "aac", "nor", "eng")
+
+	play := func(id, method string) (p playAnswer) {
+		t.Helper()
+		w := e.do("POST", "/api/items/"+id+"/play", remote, c, nil)
+		decode(t, w, &p)
+		if p.Plan.Method != method || len(p.Audio) != 2 || len(p.Subtitles) != 2 {
+			t.Fatalf("play: %d %s", w.Code, w.Body)
+		}
+		if p.HLS != "" {
+			e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+		}
+		return p
+	}
+	// starts is the languages a film starts with.
+	starts := func(p playAnswer) string {
+		audio, sub := selected(p)
+		for _, s := range p.Subtitles {
+			if s.Key == sub {
+				return p.Audio[audio].Language + " " + s.Language
+			}
+		}
+		return p.Audio[audio].Language
+	}
+	// pick picks the sound and the subtitles of a language from what was
+	// offered, as the page does.
+	pick := func(id string, from playAnswer, language string) {
+		t.Helper()
+		body := map[string]any{"audioLang": language, "subLang": language, "subsOn": true}
+		for _, a := range from.Audio {
+			if a.Language == language {
+				body["audioIndex"] = a.Index
+			}
+		}
+		for _, s := range from.Subtitles {
+			if s.Language == language {
+				body["subKey"] = s.Key
+			}
+		}
+		if w := e.do("PUT", "/api/items/"+id+"/choice", remote, c, body); w.Code != 200 || len(body) != 5 {
+			t.Fatalf("pick %v: %d %s", body, w.Code, w.Body)
+		}
+	}
+
+	one, two := e.episode(c, "Changing Show", 1, 1).ID, e.episode(c, "Changing Show", 1, 2).ID
+	for _, language := range []string{"en", "no"} {
+		p := play(one, "audio")
+		if p.Audio[0].Language != "no" || p.Audio[1].Language != "en" {
+			t.Fatalf("the episode's new file has Norwegian first, and Play offers %+v", p.Audio)
+		}
+		pick(one, p, language)
+		if got := starts(play(one, "audio")); got != language+" "+language {
+			t.Errorf("%s was picked, and the episode starts again with %s", language, got)
+		}
+		if got := starts(play(two, "audio")); got != language+" "+language {
+			t.Errorf("%s was picked, and the next episode starts with %s", language, got)
+		}
+	}
+
+	// A film that is sent as it is, is offered by what the library knows, and
+	// what is picked from that is remembered for what it was called.
+	film := e.firstItem(c, "Changing Film")
+	p := play(film, "direct")
+	if p.Audio[0].Language != "en" {
+		t.Fatalf("the library knows the old file, which has English first, and Play offers %+v", p.Audio)
+	}
+	pick(film, p, "no")
+	e.do("POST", "/api/libraries/scan", remote, c, nil)
+	settled(t, e)
+	if got := starts(play(film, "direct")); got != "no no" {
+		t.Errorf("Norwegian was picked, and the film starts with %s when the library has been looked over", got)
+	}
+}
+
 // A picture that is no larger than the setting's frame arrives at its own
 // size, also when it was filmed with the phone held upright. (Fitted by its
 // height, this clip came out 270 by 480, with the answer saying that nothing

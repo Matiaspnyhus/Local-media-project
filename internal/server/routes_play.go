@@ -273,17 +273,17 @@ const playedFile = ` FROM items i JOIN versions v ON v.item_id=i.id JOIN files f
 //
 // The page says which sound track is playing and which subtitle is showing
 // (audioIndex and subKey), whichever of the two the viewer just changed.
-// What is kept of them, their language and kind, is read from the server's
-// own record of the file. A page loaded before those two were added sends
+// What is kept of them, their language and kind, is read from what Play has
+// offered (see playOffers). A page loaded before those two were added sends
 // only two languages and whether subtitles were on, which is kept as it
 // comes.
 //
 // A film kept as several copies has one record for all of them. The pick
-// is read against the copy this device plays, which is the one it was made
-// on. On a device that plays another copy, whose tracks may be different
-// ones in a different order, it is used as a pick made in one episode is
-// used in the next: the track of the same language and kind, and the same
-// place only among several such (see playback.Choose).
+// is read against the copy it was made on. On a device that plays another
+// copy, whose tracks may be different ones in a different order, it is used
+// as a pick made in one episode is used in the next: the track of the same
+// language and kind, and the same place only among several such (see
+// playback.Choose).
 func (s *Server) handleChoice(w http.ResponseWriter, r *http.Request) {
 	itemID := chi.URLParam(r, "id")
 	var in struct {
@@ -310,16 +310,14 @@ func (s *Server) handleChoice(w http.ResponseWriter, r *http.Request) {
 	}
 	mem := playback.Memory{AudioLang: playback.Lang(in.AudioLang), SubLang: playback.Lang(in.SubLang), SubsOn: in.SubsOn}
 	if in.AudioIndex != nil && in.SubKey != nil {
-		if ver, err := s.playedVersion(currentUser(r), itemID); err == nil && ver != nil {
-			if ft, err := s.loadTracks(ver.fileID, ver.probed, ver.container); err == nil {
-				// A pick the file does not have (it changed meanwhile) is
-				// not kept as one; the languages sent with it still are.
-				if m, ok := playback.Remember(ft.media.Audio, ft.subs, *in.AudioIndex, *in.SubKey); ok {
-					// A subtitle sent along with a change of sound is the one
-					// the app itself had showing, not a pick (see AfterPick).
-					u := currentUser(r).ID
-					mem = playback.AfterPick(ft.media.Audio, ft.subs, s.loadPrefs(u), s.loadMemory(u, scope), m)
-				}
+		if ft, ok := s.offered(currentUser(r), itemID); ok {
+			// A pick the file does not have (it changed meanwhile) is
+			// not kept as one; the languages sent with it still are.
+			if m, ok := playback.Remember(ft.media.Audio, ft.subs, *in.AudioIndex, *in.SubKey); ok {
+				// A subtitle sent along with a change of sound is the one
+				// the app itself had showing, not a pick (see AfterPick).
+				u := currentUser(r).ID
+				mem = playback.AfterPick(ft.media.Audio, ft.subs, s.loadPrefs(u), s.loadMemory(u, scope), m)
 			}
 		}
 	}
@@ -416,6 +414,60 @@ func (s *Server) clockAhead(sessionID, itemID string) int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.ahead[sessionID+" "+itemID]
+}
+
+// playOffers is what Play has offered each viewer of a film: its sound tracks
+// and its subtitles, in the order the page lists them. The page says which of
+// them was picked by its place in those lists, so that is what a pick is read
+// against.
+//
+// What the library knows about the film is not always the same. Its file may
+// have been replaced since the library was looked over, and Play may then have
+// offered what is in the new one. The fault: English was picked, the second
+// track of the new file, and Norwegian was remembered, the second track of the
+// old one, for an episode for the whole show. Nor will it do to look at what
+// is in the file now: a film that is sent as it is, is still offered by what
+// the library knows.
+//
+// An offer is kept by sign-in and film, in memory. After a restart, until Play
+// is pressed again, a pick is read against what the library knows.
+type playOffers struct {
+	mu   sync.Mutex
+	made map[string]fileTracks // by sign-in and item
+}
+
+// maxOffers bounds the offers that are kept. As with maxClockNotes, they are
+// all dropped when there are this many.
+const maxOffers = 1000
+
+// noteOffer records what Play offers this sign-in of an item.
+func (s *Server) noteOffer(sessionID, itemID string, ft fileTracks) {
+	o := &s.helpers.offers
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.made == nil || len(o.made) >= maxOffers {
+		o.made = map[string]fileTracks{}
+	}
+	o.made[sessionID+" "+itemID] = ft
+}
+
+// offered is what the viewer's page lists for an item: what Play last offered
+// this sign-in or, where that is not known, what the library knows about the
+// copy this device plays.
+func (s *Server) offered(u *User, itemID string) (ft fileTracks, ok bool) {
+	o := &s.helpers.offers
+	o.mu.Lock()
+	ft, ok = o.made[u.SessionID+" "+itemID]
+	o.mu.Unlock()
+	if ok {
+		return ft, true
+	}
+	ver, err := s.playedVersion(u, itemID)
+	if err != nil || ver == nil {
+		return ft, false
+	}
+	ft, err = s.loadTracks(ver.fileID, ver.probed, ver.container)
+	return ft, err == nil
 }
 
 // playCaps is what this device says it can play. What this PC can do for
@@ -652,6 +704,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			Forced: t.Forced, Selected: i == choice.Subtitle, URL: "/api/files/" + fileID + "/subtitles/" + t.Key + shift})
 	}
 	out["audio"], out["subtitles"], out["pictureSubtitles"] = audio, subs, ft.pictures
+	s.noteOffer(u.SessionID, itemID, ft)
 	writeJSON(w, http.StatusOK, out)
 }
 
