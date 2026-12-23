@@ -2,6 +2,7 @@ package subs
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -460,7 +461,14 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 		begun   bool   // there is something in this syllable already
 		now     look   // how letters are drawn at this place in the text
 		gone    []span // when they are not seen, drawn so
+		// The same in the words of the instructions, here and at the last
+		// letter. That is only kept for a line that is timed to music.
+		said, before drawnAs
+		told         bool // there was an instruction since the last letter
 	)
+	if strings.Contains(raw, `\k`) || strings.Contains(raw, `\K`) {
+		said = drawnAs{}
+	}
 	// piece has what follows be a piece of its own if it is seen at other
 	// times than what stands before it.
 	piece := func() {
@@ -475,6 +483,13 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 	for i := 0; i < len(raw); {
 		c := raw[i]
 		if c != '{' {
+			if told {
+				if begun && now.lasts > 0 && !maps.Equal(said, before) {
+					now.redrawn()
+					piece()
+				}
+				before, told = maps.Clone(said), false
+			}
 			begun = true
 			if now.timing == "" {
 				// In no syllable. If it was said when the next begins ("\kt"),
@@ -503,12 +518,12 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 			var over *span
 			for _, tag := range strings.Split(raw[i+1:i+end], `\`)[1:] {
 				tag = strings.TrimSpace(tag)
-				name, said := tag, ""
+				name, asks := tag, ""
 				if cut := strings.IndexAny(tag, "&( ,"); cut >= 0 {
-					name, said = tag[:cut], tag[cut:]
+					name, asks = tag[:cut], tag[cut:]
 				}
 				during := over
-				if _, times, ok := strings.Cut(said, "("); ok && name == "t" {
+				if _, times, ok := strings.Cut(asks, "("); ok && name == "t" {
 					time, ok := turnTime(times, dur)
 					if !ok {
 						time = span{dur, dur} // it never comes to it
@@ -518,13 +533,13 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 				if strings.Contains(tag, ")") {
 					over = nil
 				}
-				if begun && now.lasts > 0 && redraws(tag) {
-					now.redrawn()
-					piece()
+				if said != nil {
+					said.say(tag, during != nil)
+					told = true
 				}
 				switch {
 				case name == "pos" || name == "move":
-					if place := strings.Split(strings.Trim(said, "() "), ","); !l.pinned && len(place) > 1 {
+					if place := strings.Split(strings.Trim(asks, "() "), ","); !l.pinned && len(place) > 1 {
 						l.x, l.y = readNumber(place[0]), readNumber(place[1])
 					}
 					l.pinned = true

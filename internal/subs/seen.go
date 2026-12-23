@@ -261,22 +261,67 @@ func (l *look) sing(tag string) {
 	l.timing, l.sung, l.lasts = kind, l.sung+l.lasts, ms
 }
 
-// redrawn is for an instruction that has the letters after it drawn in
-// another way than those before it. If both are in one syllable of a line
-// timed to music, the converter counts all of the syllable's time as that of
-// the first of them. The others are sung when it is over, at once.
+// redrawn is for letters that are drawn in another way than those before
+// them. If both are in one syllable of a line timed to music, the converter
+// counts all of the syllable's time as that of the first of them. The others
+// are sung when it is over, at once.
 func (l *look) redrawn() { l.sung, l.lasts = l.sung+l.lasts, 0 }
 
-// redraws says whether an instruction is one of those that have the letters
-// after it drawn in another way. (It may ask for what is so already, and
-// change nothing. That is not looked into.)
-func redraws(tag string) bool {
+// drawnAs is the way letters are drawn, as far as a line's instructions have
+// said: what the last one of each name asked for. What is not in it is as
+// the line's style has it. Two of them that are equal are one way.
+//
+// (An instruction can ask for just what the style has already, for its own
+// colour say. Styles are not looked into here, so that counts as another
+// way.)
+type drawnAs map[string]string
+
+// drawnBy names the instructions that have letters drawn in another way. The
+// longer names stand before those that they begin with.
+var drawnBy = []string{"alpha", "xbord", "ybord", "xshad", "yshad", "blur", "bord", "shad", "fscx", "fscy", "fsc", "fsp",
+	"frx", "fry", "frz", "fax", "fay", "1a", "2a", "3a", "4a", "1c", "2c", "3c", "4c", "be", "fn", "fr", "fs",
+	"b", "c", "i", "p", "r", "s", "u"}
+
+// say takes in an instruction. turns says that it is one of those in
+// "\t(...)", so that letters only turn into what it asks for.
+func (d drawnAs) say(tag string, turns bool) {
 	begins := func(name string) bool { return strings.HasPrefix(tag, name) }
 	// A fade, a frame and a place go for the whole line.
-	if slices.ContainsFunc([]string{"fad", "clip", "iclip", "pos", "pbo"}, begins) {
-		return false
+	at := slices.IndexFunc(drawnBy, begins)
+	if at < 0 || slices.ContainsFunc([]string{"fad", "clip", "iclip", "pos", "pbo"}, begins) {
+		return
 	}
-	return slices.ContainsFunc([]string{"alpha", "1", "2", "3", "4", "c", "b", "i", "u", "s", "f", "x", "y", "r", "p"}, begins)
+	names := drawnBy[at : at+1]
+	what := strings.TrimSpace(argument(tag[len(names[0]):]))
+	switch names[0] {
+	case "r": // everything as the line's style has it, or the one named
+		clear(d)
+	case "alpha":
+		names = []string{"1a", "2a", "3a", "4a"}
+	case "bord":
+		names = []string{"xbord", "ybord"}
+	case "shad":
+		names = []string{"xshad", "yshad"}
+	case "c":
+		names = []string{"1c"}
+	case "fr":
+		names = []string{"frz"}
+	case "b", "i", "u", "s", "p", "be", "blur", "frx", "fry", "frz", "fax", "fay":
+		// Not bold, not slanted, not turned: so nearly every style has it.
+		if what == "0" && !turns {
+			what = ""
+		}
+	}
+	if turns {
+		what = "turns into " + what
+	}
+	for _, name := range names {
+		if what == "" {
+			delete(d, name)
+		} else {
+			d[name] = what
+		}
+	}
 }
 
 // gone says when letters drawn this way are not seen, in a line that is up
