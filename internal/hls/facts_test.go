@@ -251,6 +251,16 @@ func TestPictureFactsFromOddAnswers(t *testing.T) {
 			t.Errorf("a picture turned by %s was read as turned by %d (%v), want %d", turn, f.Rotation, err, want)
 		}
 	}
+	// Edges that are not to be seen.
+	for note, want := range map[string][2]int{
+		`"crop_top":60,"crop_bottom":60,"crop_left":0,"crop_right":0`: {640, 360}, `"crop_left":8,"crop_right":"8"`: {624, 480}, `"crop_top":1`: {640, 479},
+		`"crop_top":240,"crop_bottom":240`: {640, 480}, `"crop_left":4294967295`: {640, 480}, `"crop_top":-20,"crop_left":null,"crop_right":"wide"`: {640, 480},
+	} {
+		f, _, err := parsePicture([]byte(stream(`"start_time":"0","side_data_list":[{"rotation":90},{` + note + `}]`)))
+		if err != nil || f.Width != want[0] || f.Height != want[1] || f.Rotation != 90 {
+			t.Errorf("a picture with the note %s was read as %d by %d, turned by %d (%v), want %v", note, f.Width, f.Height, f.Rotation, err, want)
+		}
+	}
 	// No start given for the picture: the first frame stored says it.
 	f, _, err = parsePicture([]byte(`{"packets":[{"pts_time":"0.042000"}],"streams":[{"width":640,"height":480,"start_time":"N/A"}],"format":{"format_name":"avi"}}`))
 	if err != nil || f.StartMs != 42 || f.EndMs != 0 {
