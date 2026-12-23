@@ -84,7 +84,10 @@ func only(kinds []string, way, name string) []string {
 // "http:". A full path never begins like that; any other is told to be a
 // file's. It then still counts from the folder the helper is started in.
 func named(path string) string {
-	if filepath.IsAbs(path) {
+	// A path with a drive's letter is a full one, and left as it is on every
+	// system, so that what Windows is told can be tested anywhere.
+	drive := len(path) > 2 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
+	if drive || filepath.IsAbs(path) {
 		return path
 	}
 	return "file:" + path
