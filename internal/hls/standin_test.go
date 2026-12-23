@@ -49,6 +49,7 @@ const (
 	toGrow  = 'm' // take up this many megabytes of memory more
 	toWork  = 'w' // keep the processor busy from now on
 	toBreed = 'g' // start a program of its own that holds on to its outputs and is not ended along with it
+	toShut  = 'c' // close its outputs, and stay
 )
 
 // This runs before anything else when the test program starts. The first
@@ -126,6 +127,9 @@ func init() {
 			if err := child.Start(); err != nil {
 				os.Exit(5)
 			}
+		case toShut:
+			os.Stdout.Close()
+			os.Stderr.Close()
 		}
 		test.Write([]byte{'.'})
 	}

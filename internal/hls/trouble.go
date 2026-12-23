@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Trouble is why a film cannot go on, for two readers. Say is for the
@@ -104,6 +105,33 @@ func (spec Spec) notStarted(why error) *Trouble {
 	return &Trouble{
 		Say: "The PC could not start the converter that " + spec.title() + " needs on this device. A virus scanner may have removed it. Install Local Media again on the PC, then press play again.",
 		Err: fmt.Errorf("the converter could not be started: %w", why),
+	}
+}
+
+// nothingCame is the Trouble when the converter did nothing at all for so
+// long that it was given up.
+func (spec Spec) nothingCame(silence time.Duration) *Trouble {
+	return &Trouble{
+		Say: "Nothing is coming from the disk that " + spec.title() + " is on. It may be asleep, very busy or not connected. Check that disk, then press play again.",
+		Err: fmt.Errorf("the converter of %s did nothing at all for %v while somebody waited for it", filepath.Base(spec.Path), silence),
+	}
+}
+
+// nothingCameOfIt is the Trouble when it was at work for so long, and had
+// nothing to show for it.
+func (spec Spec) nothingCameOfIt(silence time.Duration) *Trouble {
+	return &Trouble{
+		Say: "The PC has been working on " + spec.title() + " for a while, and nothing has come of it. The file may be damaged at this point. Skip ahead a little, or press play again.",
+		Err: fmt.Errorf("the converter of %s was at work for %v while somebody waited for it, and sent nothing", filepath.Base(spec.Path), silence),
+	}
+}
+
+// tooSlow is the Trouble when the converter gets on, but not fast enough
+// for whoever waits.
+func (spec Spec) tooSlow(waited time.Duration) *Trouble {
+	return &Trouble{
+		Say: "The PC needs too long to prepare this part of " + spec.title() + ". It may be busy with something else, or the disk the film is on may be slow. Give it a moment, then press play again.",
+		Err: fmt.Errorf("the converter of %s did not get a part done within %v", filepath.Base(spec.Path), waited),
 	}
 }
 
