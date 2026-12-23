@@ -504,3 +504,174 @@ Four reviewers looked at the finished look, each from one side: the iPhone, the 
 **How it was checked:** in the preinstalled Chromium only, in light and dark, at seven sizes of a phone on its side, five of a phone upright, several of a PC and three of a television, with no film, one, three, 21 with awkward names and 400 invented ones, with letters at double size, with Chromium's imitation of the contrast themes, and with its holding of the page switched off as in Safari. For Chromium 87 and Safari 15 every style and every browser function in the page's own code was gone through by hand. That found one more gap, now closed: the first Safari 15 does not know `overflow-wrap: anywhere`.
 
 **Not checked:** a real iPhone or Safari's engine, VoiceOver or any other real screen reader, a real Chromium 87, a real television, and the contrast themes on Windows itself.
+
+## 2026-12-23: How Play decides, finished
+
+The branch saved when the usage ran out in November (`m4/play-2`) and its 16 open findings. In the program since today; checked twice by people who did not write it, and what they found is repaired.
+
+- **One place decides** (`planOf`). The lists, a film's page and Play all ask it, so a list cannot promise what Play then refuses.
+- **What this PC's ffmpeg can do is asked in the background**, once after the start and again after a minute if it failed. A list waits at most 2 seconds for the answer and says "unknown" of a film that would need converting; Play waits up to 20 seconds, and only where the answer could change how the film is sent. If the PC is what is lacking, the words name the PC, not the device.
+- **"Not smooth in 4K" is advice, not a ban.** Such a film is converted where the PC can; where it cannot, it is sent as it is. A copy the device had doubts about comes after every copy that plays without one, and before one that may not play at all.
+- **A copy that Play passes over is still played when the other one turns out to be no better**, or is gone. (The first form of this rule answered that the film was not available.)
+- **Of two copies that both need converting, the one that comes out better is played**: size as shown, then setting, then amount of picture, then least work for the PC. The sizes old films come in (240, 288, 360, 576 lines) are told apart, so that a DVD does not pass for a 720p picture.
+- **Facts about a picture, and looks that failed, are kept in memory**, not in the database. A failed look is remembered for a minute. A look that takes too long answers "try again in a moment" (503). Each library has its own places for looks, so films on a dead disk do not hold up films on a healthy one.
+- **A film that is still being written** is searched once at a time; the last list of its cuts is used and lengthened. It used to be read through at every Play. The rough list that a failed search leaves behind is used only while the file still grows. Once the film is all there, a search from the time of the copying is stopped and the film gets its exact list; before, the last chunks of such a film were never made.
+- **A file that was replaced by another** is played as the file it is now: it is inspected again when its size or date no longer match. If the new file does not play, the other copies are weighed again without it.
+- **A pick of sound or subtitles is read against what Play last offered** that sign-in for that film (kept in memory), because that is the list the page shows. Read against the library's notes, the wrong language was remembered for a file that had been replaced.
+- **Leaving a film with Back keeps the place** at the very second. The page saved it only after the player had been taken off the page, so there was nothing left to read the time from, and up to ten seconds were lost (or a whole jump). The browser test holds it now.
+- **The program closes even while a disk is silent.** Whatever waits for a film's disk in the background gets two seconds, and is then left to itself. Before, it never closed.
+
+Known, and left: for about a minute after the last write to a file that keeps no older date (a download), the rough list is still used, and its last chunks fail. If a film's file is replaced while somebody watches it and they then change the sound, the number of the track is read against the new file. The silent disk was a pretended one, on Linux.
+
+Open, on purpose: a cap on how many films are converted at once (with the measured speeds); the page does not use everything it is now told (`pcCannot`, `convertsPictures`, "try again"); a replaced file that is sent as it is still goes by the library's notes until the next look (15 minutes at most).
+
+## 2026-12-23: The library never loses what was watched
+
+The first of three library pieces. The other two are not begun: films that hide each other because their names are alike (and episodes grouped wrongly), and look-ups at TMDB with a way to put a wrong one right. Database step 7 only adds columns, tables and indexes; the released layout is brought up to date in a test, with every kind of row in every table.
+
+- **A drive that is away is not an empty folder.** A look first reads everything, with patience for a slow drive and an end to it for one that hangs, and then stores it in one short go. What a drive did not say does not count: a folder that cannot be read leaves what is known of it as it was, and so does a library folder that was full and is suddenly empty. Such files are "away" (`files.away`), which is not the same as `missing`; `missing` keeps its meaning, because Relay reads it.
+- **A film is known by its content.** A fingerprint is taken in the background (two readers, at most half of the time), and again when size or date change. A moved or renamed film keeps its marks, also into another library folder or on a drive with a new letter. A file with the same content as a film that is known already is one more copy of it, whatever its name; two files that are both new are one film only if their names agree.
+- **A folder can be taken out and put back.** What was watched in it is kept aside (`kept_marks`) and given back by content, or by place and size. A folder inside another one, or around it, is refused.
+- **One rule for "watched"** (`library/marks.go`): a film counts as watched from 92 % on, and stays so until the viewer says otherwise; watching it again never undoes it. A place counts from one minute or 2 % of the film on, whichever comes first. A page that has played nothing changes nothing.
+- **A damaged or lost database does not mean starting over.** It is looked over at every start (about a quarter of a second for 50,000 files), given a name that says so, never deleted, and replaced by the newest good copy. There is one copy a day, seven are kept, apart from the updater's own.
+- **How often it looks**: every folder every 15 minutes, a folder that is away every 15 to 30 seconds. After the update, every film is opened once in the background, two at a time and at most half of the time, to take its fingerprint; that wakes a sleeping disk once, and a folder kept in the cloud may fetch its files for it.
+- **No file name can stop the program.** A Turkish capital letter did, again and again. A file that makes the program stumble is left out alone, and its name is in the log.
+
+Three people who did not write it checked it the same day. What they found is repaired:
+
+- **A drive that does not answer locks nothing.** Drives are asked before the lock on the library folders is taken, all at once and with a limit (15 seconds, 3 for a folder that is away already), and never while somebody holds it. The program closes whatever a drive does: it waits at most 10 seconds for work in the background.
+- **Two drives that exchanged letters** exchange the paths of their folders; three in a circle work too. A new drive with the old letter is taken for the new one when most films are on it by name and size. A drive with the known serial number is accepted under any letter, also when all its films are new.
+- **What was watched since the last copy is read out of a damaged database**, row by row: marks, kept marks and the people added since, as far as they can be read. The notice tells the owner how much that was. The file put aside is never changed. A new database is called `localmedia.db.restoring` while it is made and `localmedia.db.restored` when it is ready, so that a power cut in between does no harm. At the first start after an update, where there is no copy yet, a new database is made from what can be read, and everybody signs in again. Not carried over: sign-ins, settings, chosen sound and subtitles, folders added since, and a password changed since (the old one counts again; the notice says so).
+- **A copy gets its name only once it is complete and has been looked over.** Until then it is called `making-a-copy.tmp`.
+- **When the sign-ins cannot be read**, people are told that and what helps, instead of "Wrong user name or password".
+- **Marks, and the sound and subtitles chosen, go with the file** as they were when the look began, so they no longer run through a season when many episodes are renamed at once. A new copy in another library folder gets what everybody had watched of the film of the same title and year; the two stay two entries.
+- **Nothing is stored for the wrong film**: not what was read from a file that changed or was renamed meanwhile, and not the answer of a look-up for a name the film no longer has.
+- **A film that cannot be opened is left in peace**: tried again after 1 minute, then 2, 4 and so on up to 12 hours, and after the fourth try the owner's list says why. ffprobe used to be started for it over and over.
+- **A full disk is called by its name** wherever something is saved, and a look that could not save anything says so (`POST /api/libraries/scan` answers 500 then).
+
+Three more people looked at those repairs in the evening. What they found, repaired too:
+
+- **Renumbering episodes stays within one title and one season.** When a whole season is renumbered at once, the marks go with the files. The code for that took in files from other seasons and other titles, and then stopped with an error at every later look: no new film would ever have been found again.
+- **Two shows of one name from different years** (more than one year apart) give each other no marks. An old series and its remake are two series.
+- **When a folder is put on its drive's new letter by hand**, the drive that folder is on is asked first, so one other drive that does not answer stands in nobody's way. A whole drive that is a library folder is called after its new letter.
+- **A drive with only a few of the films on it is not the drive.** A stick to which some films were copied used to be taken for the drive itself when both came with one letter. It has to have at least half of them, by name and size.
+- **A look that failed is always told**, also when the folder was taken out while it ran.
+
+- **How it was tested**: a test lives through random months of moving, renaming, copying, unplugging and watching (`LM_SEEDS` says how many), and compares with what a person would expect. Most of the faults above that nobody had thought of came from it.
+
+New for the page, not offered by any page yet: `PUT /api/items/{id}/watched`, `DELETE /api/items/{id}/place`, the library folders with their state (add, take out, moved), `GET` and `POST /api/libraries/unreadable` (each file with a sentence, `why`), `DELETE /api/notices/{id}`.
+
+Relay (another program of the owner's) keeps working: its tables, columns and routes are still there. One thing is different for it: a film on an unplugged drive used to become `missing` at the next look and so left Relay's list; now it stays, and `files.away` says that it cannot be reached. Relay should ask for `missing=0 AND away=0`. Columns it may use later: `files.away`, `libraries.away_since`, `items.presence` (0 no file, 1 playable, 2 not reachable now).
+
+Known and left: when a drive is replaced by a larger one with the same films, what is watched on the old one *after* the new one was added does not come along when the old folder is taken out, and neither does anything if the old folder is taken out first; two home videos with one name and one year in two folders share their marks, because nothing tells them from two copies of one film; a film that was replaced under another file name while its folder was taken out loses its mark, and the sound and subtitles chosen are forgotten when a folder is taken out (both need more columns); a mark can be lost if a folder is taken out and put back before the films in it have their fingerprints; on Linux, a folder that is suddenly empty and was a mount point shows its films as there until the next look; adding a folder at a path that belongs to a drive in the drawer is refused; the window for choosing a folder asks drives without a limit; a name written in two forms of Unicode is still two films; a page that does not send `playedMs` can still move a place; the sample database for the new layout is written when it is released (`LM_WRITE_SAMPLE=1`).
+
+What nobody can know, and the program does not pretend to: which of two identical files was moved while neither was seen. Not run on a real Windows PC: everything about drive letters and serial numbers, tried with pretended drives only (GitHub's Windows PC runs a test of the call itself), and how long a dead network drive makes the program wait there. Two USB drives plugged in the other way round belong on the owner's checklist.
+
+## 2026-12-23: Accounts that can be put right, more than one person, and safety
+
+The server's half. **The pages for it do not exist yet**, so until they do nobody can reach most of it, and the entry "Set a new password" in the menu of the icon beside the clock must not be released before the page `/new-password` is there (it would open the ordinary sign-in page).
+
+- **A sign-in lasts 180 days from its last use**, no longer from when it was made. The use is written at most once an hour. Sign-ins from earlier versions carry on; nobody has to sign in again because of the update.
+- **A forgotten password is set anew on the PC itself**: from the icon's menu, or with `localmedia --new-password`, also while a copy is running. Both open a page with a code that is good for 15 minutes, for one new password, and only on that PC. It ends the owner's other sign-ins and nobody else's. Wrong tries never stand in its way.
+- **Changing one's own password** asks for the present one and ends that person's other sign-ins.
+- **Everybody sees their own devices**, can name them, sign one out, or all the others. The owner sees everybody's. Signing out also stops what is playing there.
+- **The owner can add people**, give them a new password and take them out. Each has places, marks and languages of their own; none of them sees folders, settings, updates, the support file or other people. A table in `internal/server/whose_test.go` says of every route whose it is; a new route without a line there fails the test.
+- **Wrong passwords**: after five *different* ones from one place within ten minutes, that place waits (one IPv6 network counts as one place). The same wrong one for the same name counts once, so a program that goes on with an old password keeps nobody out. They are counted before the slow check: 60 wrong sign-ins at once now cost at most 93 MB of memory; it was 1.1 GB. A new password forgets the wrong tries at that person's old one, and so works at once on the device that had tried them, but never those at anybody else's: whoever finds a phone left signed in as the owner must not get new guesses at the owner's password by setting somebody else's again and again.
+- **A PC whose clock was years behind for a while signs nobody out**: a last use is never written down as earlier than the sign-in itself.
+- **A program keeps the name it was given** when it signs in anew; a browser does not, because two that look the same are two devices.
+- **Only the program itself begins a line of its log.** Whatever else is written there (what a page reports, a file's name, ffmpeg's complaints) is set in by four spaces, so nobody can put words into the program's mouth in a support file.
+- **The folder picker** answers only the program's own page, judges a path before opening anything and follows links only within the PC. A network folder has to be given a drive letter in Windows first.
+- **A helper program opens one file and no other** (`internal/onefile`): a file made to look like a film but holding a list of other files is refused. Every start of ffmpeg or ffprobe on a file goes through it; a test looks through the source for ones that do not.
+- **The support file** loses IPv6 addresses, people's names (also where they are joined to digits or written in capitals), and account names in folder paths, besides what was taken out before.
+- **Going back to the version before keeps what was decided since the update.** That version cannot read the new layout of the database, so the copy from before the update takes its place. The copy is first given the people, passwords, sign-ins, settings and folders of today, and what has been watched and chosen, all in one step. Before that repair, a phone that had been signed out was signed in again, and the old password counted again; the published versions have no way of putting that right. If it cannot be done, nothing is changed and the page says why. **What stays behind**: the places in films that were added since the update, and the names given to devices. A device that signed in more than 180 days ago signs in once more. A library folder that was taken out and added again since the update is known by its path, and the films in it by where they are; without that, all of them were back at their beginning.
+- **From a data folder with a # in its path there is no going back** to v0.3.1 or earlier, and the page says so: those versions cut the path at that sign and would open the database of another place, the one from before the update.
+- **The database is exchanged before the program's files**, because this version reads the earlier layout and not the other way round: a power cut at any moment leaves a program that starts, and one whole database or the other.
+- **Going back is written down as "failed"** (with `wentBack` beside it), because the published versions install every newer version by themselves, except one that failed. Without that they would be back on the new one after 20 seconds.
+- **A password's length is counted in letters**, not in bytes: four Norwegian letters used to count as eight.
+- **When the database cannot be read at the moment**, signing in and every other page say so (500) instead of "Wrong user name or password", and nobody is signed out for it.
+- **The log is put aside at 5 MB also while the program runs**, and not only when it starts.
+
+A test goes back to v0.3.1 as it was published, built from the repository's history (`TestGoingBackToThePublishedVersion`). GitHub's Linux, Windows and Mac machines must run it at every push (`LM_REQUIRE_RELEASED=1`); elsewhere it is left out when that version is not at hand.
+
+Known and left: when a damaged database is replaced by a copy, the sign-ins and passwords of that copy count, so a phone that was signed out since is signed in again (**to be looked at before the next version**); what a page may report has no limit per minute yet; the page has to say before going back what stays behind.
+
+To tell the owner when it is released: another program that signs in here (Relay) needs the new password after a change, and has to sign in once more.
+
+## 2026-12-23: HDR in normal colour, interlaced films, upright clips, true colours
+
+What a converted picture looks like. Built in `internal/hls` (`plan.go`, `size.go`, `convert.go`), switched on in the server the same day. `docs/design/M4.md` section 3 has the order of the steps.
+
+- **HDR becomes normal colour**: HDR10, HDR10+ (treated as HDR10), HLG, and Dolby Vision 7, 8.1 and 8.4 through either of ffmpeg's two ways (`tonemapx`, or `zscale` and `tonemap`); Dolby Vision 5 only through the first, which the converter we ship has. An ffmpeg that can do neither gives a refusal in plain words, never a grey picture. The notes about HDR alone make a 10- or 12-bit film HDR, because some files say it nowhere else.
+- **The design's own numbers were wrong.** With them a lamp of 4,000 nits came out darker than one of 1,000. The curve is now `mobius` with a peak of 1,000, and `reinhard` for HLG. Greys come out within one step of 255, colours within three; with the shipped converter HLG is up to 13 steps lighter in dark greys, and strong colours of Dolby Vision 5 drift, the strongest by up to 78 of 255 (a pure blue comes out as a lighter one).
+- **A film that does not say its colours** counts as BT.709 from 720 stored lines and as BT.601 below, as browsers do. The steep gamma that European DVDs claim is ignored, as browsers do too.
+- **Half-pictures** (TV recordings, many DVDs) are made whole wherever a frame is marked as made of two. HEVC half-pictures and clips stored turned are left alone. Films marked as whole that do have comb lines are not found out.
+- **Sizes**: an upright clip is fitted as if it lay down (1080x1920 stays as it is), and a picture up to an eightieth larger than its setting is left alone (1920x1088 and 1920x1090).
+- **Recordings that change in the middle** (size, colours, half-pictures) keep the form of their beginning. Without that, a chunk played through to and the same chunk jumped to were one picture apart.
+- An ffmpeg without `colorspace`, `setparams`, `sidedata` or `setpts` counts as one that cannot convert pictures. Both that we use have them.
+
+Found by two checks the same day, and repaired:
+
+- **Films stored in nothing but grey** had milky blacks and dull whites with the shipped converter, which takes every such picture for full range. They are told to it as full range now, and get their (empty) colours before anything is made smaller.
+- **Cinema films on American DVDs**, kept in Matroska, lost up to one picture in ten. Eight places of six seconds are looked at. If all of them hold a film's pictures and are in step with each other, it is converted at 23.976 pictures a second; if only some do, or the turns of the pictures are broken somewhere (at a chapter, for example), it stays at 29.97 and is moved by a quarter of a tick, so that no two pictures share one.
+- VP8's one word about its colours is ignored, as browsers do. The label "gbr" counts only where the pixel format is not known. Films with a palette, grey films of 9 to 14 bits and films of less than 16 lines are converted too.
+- `hls.FactsVersion` is 2. Whoever stores the facts about a picture stores that number with them.
+
+Known, and left: films stored whole but marked as half-pictures lose a little fine detail where things move; a DVD that is film in all eight places but has video between them loses a fifth of the pictures in the video parts; a TV recording that begins a few seconds before the channel's clock starts again loses those seconds.
+
+Not tried: real recordings in Dolby Vision, HDR10+ or from an iPhone (the test films carry notes made by hand), and the converted colours on an iPhone or a TV. Not kept yet: what a look at a film found out is lost at a restart (`hls.FactsVersion` is there for when it is stored).
+
+## 2026-12-23: Taking subtitles out of a film
+
+`internal/subs` is finished as far as the file goes: nothing calls it yet. Its package comment is the description to build on (folder, errors, the exact words for putting a track into the picture); `burn_test.go` runs those words on both converters.
+
+- **ffmpeg only copies.** The package judges each copied track and writes the files itself, so both converters give the same result.
+- **One bad track costs only itself**, and one bad caption only that caption (`Track.Lost`). **A film that lacks its end gives what there is, and says so** (`EndMissing`). It was refused at first, but then a download that will never be whole would never have subtitles. It is still refused (`ErrNotReadThrough`, worth another try later) when the drive fails, when the file changes while it is read, or when nothing can be made of it yet.
+- **Three marks say that something is wrong with the film's file itself**: `EndMissing`, `MissingMs` (how much is missing in the middle; only when the converter complained, never in an MP4, never more than an hour at a stretch) and `FileDamaged` (the converter complained, so captions may be missing). A film in good order has none of them, also with long pauses in its sound.
+- **A film's length goes by its pictures and sounds**, not by one stray caption at the end.
+- **Limits**: 100 tracks; 300 fonts, 200 MB each and 600 MB together; what is left out is counted.
+- **It never waits for ever**: it gives up after 3 minutes in which nothing moves (10 on a Mac), and after 1 minute when ffprobe or the drive does not answer.
+- **Plain words from a styled track** follow what can be seen on the screen, as both converters draw it: hidden words are not shown, words revealed later appear later, drawings are left out, song syllables are marked as such.
+
+What cannot be known or is not right yet: a hole in the middle of a DVD's file is never noticed, and one in a TV recording only sometimes; a film of the kind `.mpg` or `.vob` whose first caption comes later than about five seconds shows no subtitles (it needs a longer look in three places at once, see `internal/probe`); a recording (`.ts`, `.m2ts`, `.vob`) that was cut short looks like a shorter film; words hidden by `\clip` or turned edge-on still appear in the plain version; text in an old encoding other than Western European keeps its lines but shows wrong letters, as in the server today; a picture caption that has been up for more than two minutes is missing after a jump until the next one comes. Only films made for the tests were used, no real discs or fan-made scripts.
+
+For whoever connects it: ask `Load` first, and `Extract` only when it says nothing is there; one folder per film, named by the file's size and date, and not before the file has stopped changing; something has to remove old folders (fonts alone can take 600 MB); a picture track without one caption is not to be put into the picture, because ffmpeg then refuses the whole film; all times are on the film's own clock (`StartMs`). A script beside a film has to go through `Script` before it is drawn into the picture.
+
+## 2026-12-23: The graphics card's test is built, but has no button
+
+`internal/hwprobe`, designed in `docs/design/M4-hardware.md` (which replaces what `M4.md` said about graphics cards). It makes its own short films, tries the exact commands on the NVIDIA card, the Intel graphics and the processor, looks at what comes out, measures speeds, and writes a report in which no names or paths should be left. It changes nothing about how films are played. Films go to the card only once a report from the owner's PC has been read.
+
+**No part of it has run on a graphics card.** The Windows job at GitHub runs what can be run there without one. The rest waits for the owner's PC.
+
+What the checks changed, beyond single words:
+- a card that stood still while its speed was measured is slow, and the report says how slow; it used to be "too slow" without a number;
+- when the program or the PC goes down right after a run, the report says that the test did not get far enough, and blames neither the card nor itself;
+- what was not done in time because the PC was busy gets a second turn, but after two that did not help there are no more: something hangs then, and the test would take three times as long;
+- small mistakes in a picture (2 in 100 brighter, a slight green cast) are noticed with ordinary films and not with HDR ones. The limits are guesses until a report from a real card has been read.
+
+Whoever builds the button has to know:
+- closing the program has to end the test *and wait for it*, or the next start says that the PC went down while the card was being tried;
+- a film that starts ends the test;
+- the words for the owner are in section 4 there.
+
+## 2026-12-23: The converter keeps going when something is wrong
+
+The first of two converter pieces. The second (films that are out of the ordinary: absurd lengths, odd picture sizes) is not begun.
+
+- **Never half a chunk.** What is open when ffmpeg ends is a whole chunk only if ffmpeg came to the end of its work, and a converted one only if its picture reaches the next cut. Otherwise it is dropped and ffmpeg is started once more, also for the request that started it. The same goes for one that something else on the PC ended before it had sent anything. (On Windows that is told by the number 1, or that of a crash; elsewhere such a program has no number.)
+- **When the disk with the film drops out**, ffmpeg says so and ends as if the film were over. The program heeds what it says: the half chunk is dropped, it tries once more, and then the viewer is told, within a second. That holds for a disk that fails as the film is opened, too, which happens at every jump. The film goes on when the disk is back. (What ffmpeg calls invalid data is damage in the file and not the disk; then the film goes on behind it.)
+- **A bad spot in a film can be skipped**: a jump beyond where ffmpeg gave up starts it there anew.
+- **When the PC's own disk is full and somebody jumps**, the chunks of the place they left are given up first.
+- **A converter that falls silent is ended**: after 30 seconds in which it does nothing at all while somebody waits (a sleeping disk may take that long), then once more with 15. Reading on, sending, or saying that another picture is done is not silence; one that only keeps the processor busy gets 45 seconds, and no second try. Ending one takes three seconds at most, whatever it does.
+- **The pace of a converted picture is set by the program, not by ffmpeg.** ffmpeg's own limit stopped altogether while a film stood still: twenty seconds of still picture sent nothing for twenty seconds.
+- **The viewer is where they were last given a chunk, or where they are waiting for one now**, not where a request was once given up. A jump that is given up costs nothing.
+- **What went wrong is said in words for the viewer**: what happened to which film, and what to do next. The log has the reason once for each film that is open. Neither names a folder.
+- **The first chunk's header is kept in memory**, and is the first one that has the sound in it.
+- **A film whose sound ends before its picture, or pauses in the middle, is sent on without sound.** Started at such a place, ffmpeg sends nothing until the sound is back and keeps all it reads in memory. There the picture is sent alone, and the sound joins in again where it comes back. **That does not help in Chrome yet**: it takes a stretch without sound for one that has not come, and stands still where it begins (it did so before as well; three seconds at the very end do no harm). Up to one chunk of sound is lost at each edge of a pause. The cure for both is to send silence where there is no sound; it is not begun. Nobody can say beforehand where these places are; they are found while the film plays, and remembered as long as it is open. In a large film with an untouched picture such a place used to take up to 5 GB of memory; it is about half a gigabyte now.
+
+The tests put a stand-in in ffmpeg's place that they direct over a connection (`standin_test.go`): send this, fall silent, use the processor, end. It ends by itself when the test program is gone.
+
+Known, and left: a disk for the chunks that hangs at the moment a folder is made or removed holds up every film that is open; damage inside a film makes the two chunks behind it come out as "past the end"; key frames more than a minute apart.
+
+For the page, not done yet: when a chunk is answered with 500, go on asking as today, because a drive that is back after a second must not end the film; when that does not help, show the sentence that comes with the answer (`{"error": …}`).
+
+Only compiled, not run, for Windows and the Mac by hand: how much of the PC a program uses (`usage_*.go`). GitHub's Windows and Mac machines run the package's tests at every push.

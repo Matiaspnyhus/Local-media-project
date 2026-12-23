@@ -4,6 +4,15 @@ The helpers were stopped in the middle of their work when the owner's usage ran 
 
 Bases, for applying a branch later: `3b5dbf3` for `m4/hls-2`, `m4/handoff-2`, `m4/subs`; `b4b67f2` for `m4/lessons` and `m4/play-2`.
 
+**What became of them (23 December 2026)**
+
+- *Section 1 (Play joined with the converter)*: repaired, all 16.
+- *Section 2 (devices, lessons, stepping down)*: **still open.** The branch was not taken up again; its code is in the history only.
+- *Section 3 (the converter)*: repaired, except what `docs/decisions.md` names as left in its entry of 23 December.
+- *Section 4 ("Open in another player")*: in the program since November. The findings of its second check were not gone through again one by one; the browser test passes in Safari's engine, and Windows and Mac run its tests at every push.
+- *Section 5 (subtitles)*: repaired, all 11, in `internal/subs`. Nothing calls the package yet.
+- *Section 6 (the decision rules)*: in the program since November.
+
 ## 1. The join of Play and the picture converter (commit b4b67f2): an independent check
 
 State: 16 problems found. A repair was begun on `m4/play-2` (three commits and one marked unfinished); it was not finished, not verified, and its author's report was lost with it, so read its commits. Problems that belong to the decision rules or the converter themselves are for whoever works on those.
