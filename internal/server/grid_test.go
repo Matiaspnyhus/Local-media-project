@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
@@ -48,6 +50,36 @@ func TestAChunkRequestThatWasOvertakenIsAskedToTryAgain(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%v: answered %d, want %d", err, w.Code, want)
 		}
+	}
+}
+
+// When the converter knows why a film does not go on, what it has to say to
+// the viewer is what the page is given. The log has the converter's own line
+// about it then, and not a second one from here; the list of problems that
+// goes into a support bundle has it too.
+func TestAViewerIsToldWhyAFilmDoesNotGoOn(t *testing.T) {
+	e := newEnv(t)
+	trouble := &hls.Trouble{Say: "The disk is full. Make some room on it.", Err: errors.New("the converter stopped: chunk 3 could not be written")}
+	for err, say := range map[error]string{
+		fmt.Errorf("asked for again: %w", trouble): trouble.Say,
+		errors.New("something nobody thought of"):  "This part could not be prepared.",
+	} {
+		w := httptest.NewRecorder()
+		e.s.hlsFailed(w, "chunk 3", err)
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), say) || strings.Contains(w.Body.String(), "chunk 3") {
+			t.Errorf("%v: answered %d %s", err, w.Code, w.Body)
+		}
+	}
+	onDisk, err := os.ReadFile(filepath.Join(e.s.dataDir, "logs", "localmedia.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(onDisk); strings.Contains(text, "could not be written") || !strings.Contains(text, "something nobody thought of") {
+		t.Errorf("the log:\n%s", text)
+	}
+	noted := fmt.Sprint(e.s.events.all())
+	if !strings.Contains(noted, "could not be written") || !strings.Contains(noted, "something nobody thought of") {
+		t.Errorf("the list of problems: %s", noted)
 	}
 }
 

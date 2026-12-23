@@ -3,7 +3,6 @@ package hls
 import (
 	"bufio"
 	"encoding/binary"
-	"errors"
 	"io"
 )
 
@@ -12,13 +11,11 @@ import (
 // fragment starts.
 
 // boxHeader reads one box header. raw is the header exactly as read, and
-// payload how many bytes of the box follow it.
+// payload how many bytes of the box follow it. The error is io.EOF only if
+// there is no further box at all, and not if one has begun.
 func boxHeader(r *bufio.Reader) (typ string, raw []byte, payload int64, err error) {
 	raw = make([]byte, 8, 16)
 	if _, err = io.ReadFull(r, raw); err != nil {
-		if err == io.ErrUnexpectedEOF {
-			err = io.EOF
-		}
 		return
 	}
 	size := int64(binary.BigEndian.Uint32(raw[:4]))
@@ -26,12 +23,15 @@ func boxHeader(r *bufio.Reader) (typ string, raw []byte, payload int64, err erro
 	if size == 1 {
 		raw = raw[:16]
 		if _, err = io.ReadFull(r, raw[8:]); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
 			return
 		}
 		size = int64(binary.BigEndian.Uint64(raw[8:]))
 	}
 	if size < int64(len(raw)) {
-		err = errors.New("the converter's output is not in the expected form")
+		err = errOddOutput
 		return
 	}
 	return typ, raw, size - int64(len(raw)), nil

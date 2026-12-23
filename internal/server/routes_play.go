@@ -693,7 +693,13 @@ func hlsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, context.Canceled):
 		writeErr(w, http.StatusConflict, "The player moved elsewhere in the film.")
 	default:
-		writeErr(w, http.StatusInternalServerError, "This part could not be prepared.")
+		// What the converter itself has to say about it is for the viewer.
+		say := "This part could not be prepared."
+		var trouble *hls.Trouble
+		if errors.As(err, &trouble) {
+			say = trouble.Say
+		}
+		writeErr(w, http.StatusInternalServerError, say)
 	}
 }
 
@@ -756,7 +762,9 @@ func (s *Server) hlsFailed(w http.ResponseWriter, what string, err error) {
 	if !errors.Is(err, hls.ErrNoSession) && !errors.Is(err, hls.ErrPastEnd) && !errors.Is(err, hls.ErrSuperseded) && !errors.Is(err, context.Canceled) {
 		// The error quotes ffmpeg, which names files by their full path.
 		why := s.pathless(err.Error())
-		s.log.Printf("converting: %s failed: %s", what, why)
+		if trouble := (*hls.Trouble)(nil); !errors.As(err, &trouble) { // one of those has the converter's own line in the log
+			s.log.Printf("converting: %s failed: %s", what, why)
+		}
 		s.events.add(clientEvent{Time: time.Now().UTC().Format(time.RFC3339), Kind: "convert-failed", Detail: what + ": " + why})
 	}
 	hlsError(w, err)
