@@ -8,26 +8,13 @@
 import { memo, startTransition, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { Near } from './covers'
-import { placeLeft } from './memory'
+import { firstBelow, placeLeft } from './memory'
 
 const STRETCH = 24
 const AT_ONCE = 3 // stretches that are there from the first moment
 const EACH_TIME = 8 // and how many follow at a time
 const NEAR = 1000 // from this many px beyond the screen a cover is drawn
 const FAR = 4000 // and from this many it is an empty sheet again
-
-// Things in rows, from the top of the page to its end. firstBelow is the
-// first of them that begins below a line across the window.
-export function firstBelow(rows: HTMLCollection, line: number): number {
-  let from = 0
-  let to = rows.length
-  while (from < to) {
-    const middle = (from + to) >> 1
-    if (rows[middle].getBoundingClientRect().top > line) to = middle
-    else from = middle + 1
-  }
-  return from
-}
 
 export interface WallHandle {
   films: () => HTMLCollection | undefined // those that are there so far
@@ -59,7 +46,7 @@ export function Wall<T extends { id: string }>({ items, className, from, draw, h
   const [there, setThere] = useState(back + AT_ONCE)
   useEffect(() => {
     if (there >= stretches.length) return
-    const t = window.setTimeout(() => startTransition(() => setThere(there + EACH_TIME)), 0)
+    const t = window.setTimeout(() => startTransition(() => setThere((n) => Math.max(n, there + EACH_TIME))), 0)
     return () => window.clearTimeout(t)
   }, [there, stretches.length])
 
@@ -115,7 +102,7 @@ export function Wall<T extends { id: string }>({ items, className, from, draw, h
     () => ({
       films: () => list.current?.children,
       film(index) {
-        if (index >= (list.current?.children.length || 0)) flushSync(() => setThere(Infinity))
+        if (index >= (list.current?.children.length || 0)) flushSync(() => setThere((n) => Math.max(n, Math.floor(index / STRETCH) + AT_ONCE)))
         return list.current?.children[index]
       },
     }),
@@ -123,7 +110,7 @@ export function Wall<T extends { id: string }>({ items, className, from, draw, h
   )
 
   return (
-    <ul className={className} ref={list}>
+    <ul className={className} role="list" ref={list}>
       {stretches.slice(0, there).map((s, i) => (
         <Stretch key={i} start={s.start} items={s.items} draw={draw} near={i >= near[0] && i <= near[1]} />
       ))}

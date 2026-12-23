@@ -1,12 +1,14 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { api, type ApiError, type Home, type Item, type Show, type State } from './api'
 import { BareShelf, Name } from './brand'
 import { Cover, blankCover, tight } from './covers'
 import { LETTERS_FROM, Letters, letterStarts } from './Letters'
-import { forget, kept, leavePlace, meet, renew, sessionStorageGet, sessionStorageSet, useArrive } from './memory'
+import { firstBelow, forget, kept, leavePlace, meet, redraw, renew, sessionStorageGet, sessionStorageSet, slideTo, useArrive, type Tab } from './memory'
+import { useMessage } from './said'
 import { PlaybackCard, SettingsCard, UpdateCard } from './Settings'
 import { Wall, type WallHandle } from './Wall'
-import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle, shorten, timeLeft } from './words'
+import { NEEDS, count, episodeNumber, facts, formatLength, formatTime, hasOwnTitle, seams, shorten, timeLeft } from './words'
 
 type Panel = '' | 'settings' | 'connect'
 
@@ -21,19 +23,26 @@ function useMedia(query: string): boolean {
   }, [query])
   return is
 }
-// As narrow as a phone. There the rarer buttons stand at the foot of the
-// page and in the settings, really, and not only to the eye: the keyboard
-// goes through them in the order they are seen.
-const NARROW = '(max-width: 719px)'
-// The search does not fit between the name and the tools, and stands below them.
-const SLIM = '(max-width: 719px), (max-width: 840px) and (min-height: 500px)'
+// A phone, held upright or on its side. There the rarer buttons stand at the
+// foot of the page and in the settings, really, and not only to the eye: the
+// keyboard goes through them in the order they are seen.
+const NARROW = '(max-width: 719px), (max-width: 960px) and (max-height: 500px) and (orientation: landscape)'
+// The search does not fit between the name and the tools, and stands below
+// them. (On a phone on its side it does, where every line counts.)
+const SLIM = '(max-width: 840px) and (min-height: 501px), (max-width: 840px) and (orientation: portrait)'
 // Wide enough for a row of letters beside Films and Shows, and with a mouse
 // to point at one of them. (em is the size of letters the reader has asked for.)
 const ROOMY = '(min-width: 75em) and (pointer: fine)'
 // Wide enough for Look for new files on the same line as Films and Shows.
 // (Where it is not, that stands in the settings only.)
 const AMPLE = '(min-width: 36em)'
+// A low window: a laptop with enlarged letters, or a phone on its side. What
+// is written on the upper boards is kept short there, and on a television, or
+// the films below them would be out of sight.
+const LOW = '(min-width: 720px) and (max-height: 760px)'
 const television = () => document.documentElement.classList.contains('tv')
+// On a touch screen the keyboard covers what was found, until it is put away.
+const touched = () => window.matchMedia('(pointer: coarse)').matches
 
 export function Library({
   state,
@@ -49,11 +58,12 @@ export function Library({
   const [home, setHome] = useState<Home | null>(kept.home)
   const [movies, setMovies] = useState<Item[] | null>(kept.movies)
   const [shows, setShows] = useState<Show[] | null>(kept.shows)
-  const [tab, setTab] = useState<'films' | 'shows'>(() => (sessionStorageGet('tab') === 'shows' ? 'shows' : 'films'))
+  const [tab, setTab] = useState<Tab>(() => (sessionStorageGet('tab') === 'shows' ? 'shows' : 'films'))
   const [query, setQuery] = useState(kept.query)
-  const [found, setFound] = useState<{ items: Item[]; shows: Show[] } | null>(null)
+  const [found, setFound] = useState(kept.found)
   const [error, setError] = useState('')
-  const [note, setNote] = useState('')
+  const [, setNote, scanNote] = useMessage()
+  const [, tell, told] = useMessage()
   const [urls, setUrls] = useState<string[]>([])
   const [panel, setPanel] = useState<Panel>('')
   const isOwner = state.user?.role === 'owner'
@@ -61,9 +71,11 @@ export function Library({
   const slim = useMedia(SLIM)
   const roomy = useMedia(ROOMY) || television()
   const ample = useMedia(AMPLE)
+  const brief = useMedia(LOW) || television()
   const top = useRef<HTMLHeadingElement>(null)
   const searchBox = useRef<HTMLInputElement>(null)
   const wall = useRef<WallHandle>(null)
+  const bar = useRef<HTMLDivElement>(null)
 
   const load = useCallback(() => {
     const fail = (e: ApiError) => (e.status === 401 ? onSignedOut() : setError(e.message))
@@ -75,7 +87,7 @@ export function Library({
         kept.home = h
         meet(h.continue)
         meet(h.nextUp)
-        setHome(h)
+        redraw(() => flushSync(() => setHome(h)), top)
       })
       .catch(fail)
     api
@@ -83,14 +95,14 @@ export function Library({
       .then((r) => {
         kept.movies = renew(kept.movies, r.items)
         meet(kept.movies)
-        setMovies(kept.movies)
+        redraw(() => flushSync(() => setMovies(kept.movies)), top)
       })
       .catch(fail)
     api
       .shows()
       .then((r) => {
         kept.shows = renew(kept.shows, r.shows)
-        setShows(kept.shows)
+        redraw(() => flushSync(() => setShows(kept.shows)), top)
       })
       .catch(fail)
   }, [onSignedOut])
@@ -109,18 +121,36 @@ export function Library({
   useEffect(() => {
     const q = query.trim()
     kept.query = query
-    if (!q) return setFound(null)
+    if (!q) {
+      kept.found = null
+      setFound(null)
+      return
+    }
+    let current = true // an answer that comes after another letter was typed is not shown
     const t = window.setTimeout(() => {
       api
         .search(q)
         .then((r) => {
+          if (!current) return
           meet(r.items)
-          setFound(r)
+          kept.found = { q, ...r }
+          setFound(kept.found)
         })
         .catch(() => undefined)
     }, 200)
-    return () => window.clearTimeout(t)
+    return () => {
+      current = false
+      window.clearTimeout(t)
+    }
   }, [query])
+  // Whoever does not see the page is told what was found, once the typing
+  // has stopped for a moment.
+  const [known] = useState(found)
+  useEffect(() => {
+    if (!found || found === known || found.q !== query.trim()) return
+    const t = window.setTimeout(() => tell(foundAll(found)), 800)
+    return () => window.clearTimeout(t)
+  }, [found, known, query, tell])
 
   const rescan = () => {
     setNote('Looking for new files…')
@@ -140,9 +170,33 @@ export function Library({
     }
     api.logout().then(done, done)
   }
-  const pickTab = (t: 'films' | 'shows') => {
-    setTab(t)
+  // Films and Shows keep their own places. Far down in one of them the bar
+  // with their names is at the upper edge of the window; the other list then
+  // begins just below it, or goes on where it was left. (stood is where the
+  // page was put by this: if it is still there, a list too short to reach the
+  // bar is no reason to forget the other one's place.)
+  const stood = useRef(-1)
+  const pickTab = (t: Tab) => {
+    if (t === tab) return
+    const strip = bar.current!
+    const list = () => (tab === 'films' ? movies : shows) || []
+    const begins = () => strip.parentElement!.getBoundingClientRect().top - strip.getBoundingClientRect().top
+    const under = () => strip.getBoundingClientRect().bottom
+    const deep = begins() < -1
+    const back = deep || window.scrollY === stood.current ? kept.lists[t] : undefined
+    const films = wall.current?.films()
+    if (deep && films) {
+      const i = firstBelow(films, under() - 1)
+      if (films[i]) kept.lists[tab] = { id: list()[i].id, below: films[i].getBoundingClientRect().top - under() }
+    } else if (window.scrollY !== stood.current) delete kept.lists[tab]
+    flushSync(() => setTab(t))
     sessionStorageSet('tab', t)
+    if (!deep && !back) return
+    const i = back ? ((t === 'films' ? movies : shows) || []).findIndex((it) => it.id === back.id) : -1
+    const film = i >= 0 ? wall.current?.film(i) : undefined
+    // (Twice: the first may bring the bar up to the edge, or away from it.)
+    for (let n = 0; n < 2; n++) window.scrollBy(0, film ? film.getBoundingClientRect().top - under() - back!.below : begins())
+    stood.current = window.scrollY
   }
   const empty = !!movies && !!shows && movies.length === 0 && shows.length === 0
   const underlined = useMemo(() => underliner(query), [query])
@@ -200,11 +254,10 @@ export function Library({
         {hint && <span className="hint">After copying films into your folder</span>}
       </button>
     )
-  const scanNote = note && <p className="say" role="status">{note}</p>
   // What is needed now and then. On a phone it all stands at the foot of the
   // page, and in the settings too: below a thousand films nobody would find it.
   const rareTools = (inDrawer: boolean) => (
-    <div className="rare">
+    <div className={narrow ? 'rare rows' : 'rare'}>
       {narrow && connectButton(inDrawer)}
       {(narrow || inDrawer) && !empty && scanButton('quiet', true)}
       {isOwner && (
@@ -233,13 +286,13 @@ export function Library({
   const slip = useCallback(
     (it: Item) => (
       <li key={it.id}>
-        <button className="slip" data-key={`found:${it.id}`} onClick={() => play(it.id, 'found')}>
+        <button className="slip" data-key={`found:${it.id}`} onClick={() => play(it.id, 'found')} aria-describedby={it.overview && `story-${it.id}`}>
           {itemCover(it, showOf(it, shows))}
           <span className="slip-words">
-            {titleOf(it, underlined)}
-            <span className="meta">{itemFacts(it)}</span>
+            {titleOf(it, Infinity, underlined)}
+            <span className="meta facts">{itemFacts(it)}</span>
             {needs(it)}
-            {it.overview && <span className="overview">{it.overview}</span>}
+            {story(it)}
             {progress(it)}
           </span>
         </button>
@@ -248,7 +301,7 @@ export function Library({
     [play, shows, underlined],
   )
   const searchField = !empty && (
-    <div className="search" role="search">
+    <div className="search" role="search" key="search">
       <label htmlFor="search" className="visually-hidden">
         Search
       </label>
@@ -259,6 +312,9 @@ export function Library({
         placeholder="Search films and shows"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && touched()) e.currentTarget.blur()
+        }}
         autoComplete="off"
         autoCapitalize="none"
         autoCorrect="off"
@@ -275,20 +331,25 @@ export function Library({
     </div>
   )
 
+  const tools = (
+    <nav className="tools" aria-label="Tools" key="tools">
+      {!narrow && connectButton()}
+      {opener('settings', 'Settings')}
+      {!narrow && signOutButton}
+    </nav>
+  )
+
   return (
     <main className="library">
       <header className="top">
         <h1 ref={top} tabIndex={-1}>
           <Name />
         </h1>
-        {!slim && searchField}
-        <nav className="tools" aria-label="Tools">
-          {!narrow && connectButton()}
-          {opener('settings', 'Settings')}
-          {!narrow && signOutButton}
-        </nav>
-        {slim && searchField}
+        {/* (With their keys the two change places when a phone is turned, and
+            whoever was typing in the search still is.) */}
+        {slim ? [tools, searchField] : [searchField, tools]}
       </header>
+      <div className="visually-hidden">{told}</div>
 
       {panel === 'settings' && (
         <PanelFrame title="Settings" onClose={closePanel}>
@@ -338,15 +399,15 @@ export function Library({
               {found.shows.length > 0 && (
                 <>
                   <h3>{count(found.shows.length, 'show', 'shows')}</h3>
-                  <ul className="slips">
+                  <ul className="slips" role="list">
                     {found.shows.map((sh) => (
                       <li key={sh.id}>
-                        <button className="slip" data-key={`found:${sh.id}`} onClick={() => show(sh.id, 'found')}>
-                          <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} />
+                        <button className="slip" data-key={`found:${sh.id}`} onClick={() => show(sh.id, 'found')} aria-describedby={sh.overview && `story-${sh.id}`}>
+                          <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} show />
                           <span className="slip-words">
                             <span className="title" style={tight(sh.title)}>{underlined(sh.title)}</span>
-                            <span className="meta">{showFacts(sh)}</span>
-                            {sh.overview && <span className="overview">{sh.overview}</span>}
+                            <span className="meta facts">{showFacts(sh)}</span>
+                            {story(sh)}
                           </span>
                         </button>
                       </li>
@@ -370,13 +431,13 @@ export function Library({
               {home.continue.length > 0 && (
                 <section style={{ '--halves': home.continue.length * 2 + 3 } as CSSProperties} aria-labelledby="continue">
                   <h2 id="continue">Continue watching</h2>
-                  <Shelf items={home.continue} from="continue" shows={shows} onPlay={play} lead />
+                  <Shelf items={home.continue} from="continue" shows={shows} onPlay={play} brief={brief} lead />
                 </section>
               )}
               {home.nextUp.length > 0 && (
                 <section style={{ '--halves': home.nextUp.length * 2 } as CSSProperties} aria-labelledby="next">
                   <h2 id="next">Next up</h2>
-                  <Shelf items={home.nextUp} from="next" shows={shows} onPlay={play} />
+                  <Shelf items={home.nextUp} from="next" shows={shows} onPlay={play} brief={brief} />
                 </section>
               )}
             </div>
@@ -388,7 +449,7 @@ export function Library({
               <p className="dim">
                 {isOwner
                   ? 'Copy a video into the folder and press "Look for new files".'
-                  : 'The owner of this PC can add some.'}
+                  : 'The person who set up Local Media can add some.'}
               </p>
               {scanButton('primary')}
               {scanNote}
@@ -397,7 +458,7 @@ export function Library({
           {movies && shows && !empty && (
             <section aria-labelledby="library-heading">
               <h2 id="library-heading" className="visually-hidden">Your library</h2>
-              <div className="switch-bar">
+              <div className="switch-bar" ref={bar}>
                 <div className="switch" role="group" aria-label="What to show">
                   <button aria-pressed={tab === 'films'} onClick={() => pickTab('films')}>
                     Films <span className="number">({movies.length})</span>
@@ -438,7 +499,7 @@ export function Library({
   )
 }
 
-const showFacts = (sh: Show) => facts(count(sh.episodes, 'episode', 'episodes'), sh.watched > 0 && `${sh.watched} watched`)
+const showFacts = (sh: Show) => facts(sh.year, count(sh.episodes, 'episode', 'episodes'), sh.watched > 0 && `${sh.watched} watched`)
 const stopped = (it: Item) => it.positionMs >= 1000 && `Stopped at ${formatTime(it.positionMs)}`
 const started = (it: Item) => !it.played && it.positionMs > 0
 const itemFacts = (it: Item) =>
@@ -449,16 +510,26 @@ const itemFacts = (it: Item) =>
     it.played && '✓ Watched',
   )
 
-const foundWords = (items: Item[]) => {
+const filmsAndEpisodes = (items: Item[]) => {
   const episodes = items.filter((it) => it.kind === 'episode').length
   const films = items.length - episodes
-  return [films && count(films, 'film', 'films'), episodes && count(episodes, 'episode', 'episodes')].filter(Boolean).join(' and ')
+  return [films && count(films, 'film', 'films'), episodes && count(episodes, 'episode', 'episodes')].filter(Boolean)
+}
+const foundWords = (items: Item[]) => filmsAndEpisodes(items).join(' and ')
+const foundAll = (r: { q: string; items: Item[]; shows: Show[] }) => {
+  const all = [r.shows.length && count(r.shows.length, 'show', 'shows'), ...filmsAndEpisodes(r.items)].filter(Boolean)
+  const last = all.pop()
+  return last ? `${all.length ? all.join(', ') + ' and ' : ''}${last} found` : `No films or shows were found for ${r.q}`
 }
 
-// Below a shelf there is room for one thing: how much of it is left, or
-// else when it was made and how long it takes.
-const shelfFacts = (it: Item) =>
-  it.played ? '✓ Watched' : started(it) ? facts(timeLeft(it) || stopped(it)) : itemFacts(it)
+// Below a shelf there is room for little: when it was made, and how much of
+// it is left or else how long it takes.
+const shelfFacts = (it: Item) => {
+  const year = it.kind !== 'episode' && it.year ? <span className="year">{it.year}</span> : null
+  return it.played ? facts(year, '✓ Watched')
+    : started(it) ? facts(year, timeLeft(it) || stopped(it))
+    : facts(year, it.durationMs > 0 && formatLength(it.durationMs))
+}
 
 type Words = (title: string) => ReactNode
 
@@ -468,44 +539,47 @@ type Words = (title: string) => ReactNode
 function underliner(query: string): Words {
   const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const wanted = plain(query).match(/[\p{L}\p{N}]+/gu) || []
-  return (title) =>
-    (title.normalize('NFC').match(/[\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+/gu) || []).map((part, i) => {
+  return (given) => {
+    const title = given.normalize('NFC')
+    const all: ReactNode[] = []
+    let at = 0
+    let done = 0
+    for (const part of title.match(/[\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+/gu) || []) {
       const hit = Math.max(0, ...wanted.filter((w) => plain(part).startsWith(w)).map((w) => w.length))
-      return hit ? (
-        <span key={i}>
-          <u>{part.slice(0, hit)}</u>
-          {part.slice(hit)}
-        </span>
-      ) : (
-        part
-      )
-    })
+      if (hit) {
+        all.push(<Fragment key={at}>{seams(title, done, at)}<u>{seams(title, at, at + hit)}</u></Fragment>)
+        done = at + hit
+      }
+      at += part.length
+    }
+    return [...all, <Fragment key="rest">{seams(title, done)}</Fragment>]
+  }
 }
 
 // PanelFrame is a drawer that opens between the top of the page and the
 // shelves. To a screen reader it is a dialog named by its heading, but not
 // one that shuts off the rest of the page: Tab leads into the drawer, along
 // it and out of it again, to the shelves below. Close and Escape put it
-// away, and the keyboard back on the button that opened it.
+// away, wherever the keyboard is by then, and the keyboard back on the
+// button that opened it.
 function PanelFrame({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const frame = useRef<HTMLElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
     // On a phone the button may have been at the foot of the page.
     if (frame.current && frame.current.getBoundingClientRect().top < 0) frame.current.scrollIntoView()
+    // (The sheet with letters, which can lie over all this, comes first.)
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) close.current()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
   }, [])
   return (
-    <section
-      className="panel"
-      role="dialog"
-      aria-labelledby="panel-title"
-      tabIndex={-1} // so that after a click between its buttons, Escape still finds it
-      ref={frame}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.nativeEvent.isComposing) onClose()
-      }}
-    >
+    <section className="panel" role="dialog" aria-labelledby="panel-title" tabIndex={-1} ref={frame}>
       <div className="panel-head">
         <h2 id="panel-title" ref={heading} tabIndex={-1}>
           {title}
@@ -521,11 +595,11 @@ function Connect({ urls }: { urls: string[] }) {
   return (
     <div data-testid="connect">
       {urls.length === 0 ? (
-        <p className="say warn">No home network address was found. Is this PC connected to your Wi-Fi or network?</p>
+        <p className="say warn">No home network address was found. Is the PC with your films connected to your Wi-Fi or network?</p>
       ) : (
         <div className="connect">
-          <ol className="steps">
-            <li>Put the other device on the same Wi-Fi as this PC.</li>
+          <ol className="steps" role="list">
+            <li>Put the other device on the same Wi-Fi as the PC with your films.</li>
             <li>
               Scan the code with its camera, or type this address into its browser:
               {urls.map((u) => (
@@ -553,27 +627,39 @@ function Connect({ urls }: { urls: string[] }) {
 
 // Shelf is a row (or as many rows as it takes) of covers standing on a
 // board, with what they are called written below it. With lead, the first
-// has more to say and the button to carry on with.
+// has more to say and the button to carry on with. On a phone the row can be
+// pushed sideways, and it follows the keyboard: a browser leaves it where it
+// is as soon as any part of a film can be seen.
+const followKeyboard = (e: FocusEvent) => {
+  try {
+    if (!e.target.matches(':focus-visible')) return
+  } catch {
+    // The first Safari 15 does not know that question.
+  }
+  slideTo(e.target)
+}
 const Shelf = memo(function Shelf({
   items,
   from,
   shows,
   onPlay,
+  brief,
   lead,
 }: {
   items: Item[]
   from: string
   shows: Show[] | null
   onPlay: (id: string, from: string) => void
+  brief?: boolean
   lead?: boolean
 }) {
   return (
-    <ul className="shelf">
+    <ul className="shelf" role="list" onFocus={followKeyboard}>
       {items.map((it, i) =>
         lead && i === 0 ? (
           <Lead key={it.id} it={it} show={showOf(it, shows)} from={from} alone={items.length === 1} onPlay={onPlay} />
         ) : (
-          <Film key={it.id} it={it} show={showOf(it, shows)} from={from} onPlay={onPlay} />
+          <Film key={it.id} it={it} show={showOf(it, shows)} from={from} onPlay={onPlay} brief={brief && it.kind === 'episode'} />
         ),
       )}
     </ul>
@@ -590,22 +676,25 @@ const Film = memo(function Film({
   from,
   letter,
   onPlay,
+  brief,
 }: {
   it: Item
   show?: Show | null // an episode's, undefined for as long as it is not known
   from: string
   letter?: string // which begins with this one
   onPlay: (id: string, from: string) => void
+  brief?: boolean // an episode in two lines: its show, then S2 E3
 }) {
+  const most = longest(from)
   return (
     <li>
-      <button className="film" data-key={`${from}:${it.id}`} onClick={() => onPlay(it.id, from)} title={fullTitle(it)}>
+      <button className="film" data-key={`${from}:${it.id}`} onClick={() => onPlay(it.id, from)} title={hint(it, most, brief)}>
         {itemCover(it, show)}
         {progress(it)}
         <span className={letter ? 'caption begins' : 'caption'}>
           {letter && <span className="letter" aria-hidden="true">{letter}</span>}
-          {titleOf(it, (t) => short(t, 44))}
-          <span className="meta">{shelfFacts(it)}</span>
+          {brief ? titled(it.showTitle || it.title, most) : titleOf(it, most)}
+          <span className="meta facts">{brief ? facts(`S${it.season} E${it.episode}${it.episodeEnd ? `–${it.episodeEnd}` : ''}`, shelfFacts(it)) : shelfFacts(it)}</span>
           {needs(it)}
         </span>
       </button>
@@ -628,15 +717,23 @@ const Lead = memo(function Lead({
 }) {
   const episode = it.kind === 'episode'
   const long = ((episode && it.showTitle) || it.title).length > 32
+  const most = episode ? 44 : 60
+  const told = !!it.overview && (!episode || alone)
   return (
     <li className={long ? 'lead long' : 'lead'}>
-      <button className="film" data-key={`${from}:${it.id}`} onClick={() => onPlay(it.id, from)} title={fullTitle(it)}>
+      <button
+        className="film"
+        data-key={`${from}:${it.id}`}
+        onClick={() => onPlay(it.id, from)}
+        title={hint(it, most)}
+        aria-describedby={told ? `story-${it.id}` : undefined}
+      >
         <span className="stand">
           {itemCover(it, show)}
           <span className="lead-words">
-            {titleOf(it, (t) => short(t, episode ? 44 : 60))}
-            {!episode && <span className="meta">{facts(it.year, it.durationMs > 0 && formatLength(it.durationMs))}</span>}
-            {it.overview && (!episode || alone) && <span className="overview">{it.overview}</span>}
+            {titleOf(it, most)}
+            {!episode && <span className="meta facts">{facts(it.year, it.durationMs > 0 && formatLength(it.durationMs))}</span>}
+            {told && story(it)}
           </span>
         </span>
         <span className="caption carry-on">
@@ -645,9 +742,7 @@ const Lead = memo(function Lead({
             Carry on
           </span>
           <span className="stopped">
-            {stopped(it) && <span>{stopped(it)}</span>}
-            {stopped(it) && timeLeft(it) && '\u00a0· '}
-            <span>{timeLeft(it)}</span>
+            <span className="facts">{facts(stopped(it), timeLeft(it))}</span>
             {progress(it)}
             {needs(it)}
           </span>
@@ -658,14 +753,15 @@ const Lead = memo(function Lead({
 })
 
 const ShowCard = memo(function ShowCard({ sh, letter, onShow }: { sh: Show; letter?: string; onShow: (id: string, from: string) => void }) {
+  const most = longest('shows')
   return (
     <li>
-      <button className="film" data-key={`shows:${sh.id}`} onClick={() => onShow(sh.id, 'shows')} title={sh.title}>
-        <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} />
+      <button className="film" data-key={`shows:${sh.id}`} onClick={() => onShow(sh.id, 'shows')} title={hint(sh, most)}>
+        <Cover id={sh.id} title={sh.title} year={sh.year} has={sh.poster} show />
         <span className={letter ? 'caption begins' : 'caption'}>
           {letter && <span className="letter" aria-hidden="true">{letter}</span>}
-          <span className="title" style={tight(sh.title)}>{short(sh.title, 44)}</span>
-          <span className="meta">{showFacts(sh)}</span>
+          {titled(sh.title, most)}
+          <span className="meta facts">{showFacts(sh)}</span>
         </span>
       </button>
     </li>
@@ -675,43 +771,67 @@ const ShowCard = memo(function ShowCard({ sh, letter, onShow }: { sh: Show; lett
 // (What follows are the parts of a film's place. They are plain functions
 // and not components of their own, which would each cost a little more.)
 
-const fullTitle = (it: Item) => (it.kind === 'episode' && it.showTitle ? `${it.showTitle} · ${it.title}` : it.title)
+// How many letters of a name are written below a board: some three lines of
+// it, or on the upper boards of a television two.
+const longest = (from: string) => (!television() ? 44 : from === 'continue' || from === 'next' ? 20 : 28)
+
+// hint is what a mouse that rests on a film is told: its whole name where
+// that is not all there to be seen, and what it is about.
+function hint(it: Item | Show, most: number, brief?: boolean): string | undefined {
+  const names = 'showTitle' in it && it.showTitle ? [it.showTitle, it.title] : [it.title]
+  return [(brief || names.some((n) => n.length > most)) && names.join(' · '), it.overview].filter(Boolean).join('\n\n') || undefined
+}
+
+// story is what a film is about. For a screen reader it is no part of the
+// button's name but comes after it (aria-describedby).
+const story = (it: Item | Show) =>
+  it.overview && (
+    <span className="overview" id={`story-${it.id}`} aria-hidden="true">
+      {it.overview}
+    </span>
+  )
 
 // short is a title that stops after a whole word when it is very long. The
 // rest of it is there for a screen reader, and is shown when the keyboard
 // is on the film.
 function short(title: string, most: number): ReactNode {
   const [start, rest] = shorten(title, most)
-  if (!rest) return title
+  if (!rest) return seams(title)
   return (
     <>
-      <span className="cut">{start}</span>
-      <span className="rest">{rest}</span>
+      <span className="cut">{seams(title, 0, start.length)}</span>
+      <span className="rest">{seams(title, start.length)}</span>
     </>
   )
 }
+const titled = (title: string, most: number) => (
+  <span className="title" style={tight(shorten(title, most)[0])}>
+    {short(title, most)}
+  </span>
+)
 
 const needs = (it: Item) => it.playable === 'no' && <span className="needs">{NEEDS}</span>
 
-function titleOf(it: Item, words: Words) {
+function titleOf(it: Item, most = Infinity, words: Words = (t) => short(t, most)) {
+  const style = (t: string) => tight(shorten(t, most)[0])
   const name = it.kind === 'episode' ? it.showTitle || '' : it.title
   if (it.kind !== 'episode')
     return (
-      <span className="title" style={tight(name)}>
+      <span className="title" style={style(name)}>
         {words(name)}
       </span>
     )
   // Read out, copied or searched for, this is one line: "The Tide Office ·
   // Season 1 · Episode 4". On the page it is two.
   return (
-    <span className="title" style={tight(name)}>
+    <span className="title" style={style(name)}>
       {words(name)}
       <span className="visually-hidden"> · </span>
       <span className="which">
         <span>Season {it.season} · </span>
         <span>{episodeNumber(it)}</span>
       </span>
-      {hasOwnTitle(it) && <span className="own" style={tight(it.title)}>{words(it.title)}</span>}
+      {hasOwnTitle(it) && <span className="own" style={style(it.title)}>{words(it.title)}</span>}
     </span>
   )
 }
@@ -719,9 +839,9 @@ function titleOf(it: Item, words: Words) {
 // An episode wears its show's cover, once the shows are known.
 const showOf = (it: Item, shows: Show[] | null) => (it.kind === 'episode' && shows ? shows.find((s) => s.id === it.showId) || null : undefined)
 function itemCover(it: Item, show?: Show | null) {
-  if (it.kind !== 'episode' || !it.showId) return <Cover id={it.id} title={it.title} year={it.year} has={it.poster} />
+  if (it.kind !== 'episode' || !it.showId) return <Cover id={it.id} title={it.title} year={it.year} has={it.poster} show={it.kind === 'episode'} />
   if (show === undefined) return blankCover
-  return <Cover id={it.showId} title={it.showTitle || it.title} year={show?.year} has={!!show?.poster} />
+  return <Cover id={it.showId} title={it.showTitle || it.title} year={show?.year} has={!!show?.poster} show />
 }
 
 function progress(it: Item) {

@@ -5,6 +5,8 @@
 // picked on a single line and cuts it off where the line ends. So the page
 // writes that itself, on as many lines as it takes, and the list lies over
 // it: there to be used, but not seen.
+import { whole } from './words'
+
 export function Choice({
   name,
   value,
@@ -31,7 +33,7 @@ export function Choice({
           ))}
         </select>
         <span className="picked-words" aria-hidden="true">
-          {picked[1]}
+          {whole(picked[1])}
         </span>
       </span>
     </label>
