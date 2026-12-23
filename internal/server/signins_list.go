@@ -136,6 +136,37 @@ func (s *Server) sameLine(user, id string) ([]string, error) {
 	return out, nil
 }
 
+// nameKept is the name that a program keeps when it signs in anew: the one
+// its person gave to the line it has in the list. Most programs sign in every
+// time they run and never use an old sign-in again. So all of those run out
+// in the end, and a name that is only on them would go with them.
+//
+// The sign-ins that still stand come first, since naming a line writes the
+// name on those. If there are none, the last one that was made has it. A
+// browser keeps no name in this way: two that look the same are two devices.
+func (s *Server) nameKept(user, userAgent string) (string, error) {
+	program, is := programName(userAgent)
+	if !is {
+		return "", nil
+	}
+	rows, err := s.db.Query(`SELECT device_name, given_name FROM sessions WHERE user_id=?
+		ORDER BY revoked_at IS NULL AND last_seen_at >= ? DESC, rowid DESC`, user, time.Now().Add(-sessionLife).Unix())
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var calls, given string
+		if err := rows.Scan(&calls, &given); err != nil {
+			return "", err
+		}
+		if name, is := programName(calls); is && name == program {
+			return given, nil
+		}
+	}
+	return "", rows.Err()
+}
+
 // asker is what can be asked of the database, by itself or in the middle
 // of a transaction.
 type asker interface {
