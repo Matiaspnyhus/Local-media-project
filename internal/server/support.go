@@ -44,7 +44,12 @@ func newLogger(dataDir string, out io.Writer) (*logger, error) {
 }
 
 func (l *logger) Printf(format string, args ...any) {
-	line := time.Now().UTC().Format("2006-01-02T15:04:05Z") + " " + fmt.Sprintf(format, args...) + "\n"
+	// Only the program begins a line at the edge, with the time. What it
+	// writes down may hold line breaks that are not its own (in what
+	// somebody's page reports, in what a helper complains of, in a film's
+	// name), and what follows one must not pass for a line of the program's.
+	said := reLineEnd.ReplaceAllString(fmt.Sprintf(format, args...), "\n    ")
+	line := time.Now().UTC().Format("2006-01-02T15:04:05Z") + " " + said + "\n"
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.file.WriteString(line)
@@ -56,6 +61,8 @@ func (l *logger) Printf(format string, args ...any) {
 var (
 	reIPv4  = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
 	reToken = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
+	// Whatever a reader of the log may take for the end of a line.
+	reLineEnd = regexp.MustCompile("\r\n|[\n\r\v\f\u0085\u2028\u2029]")
 )
 
 // redact removes addresses and anything long enough to be a secret. (Names
