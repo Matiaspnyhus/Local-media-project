@@ -152,6 +152,13 @@ type Plan struct {
 	// lacks what this film needs or has not said yet what it can do, or it
 	// is too slow (TooSlow is then set as well).
 	PCCannot bool `json:"pcCannot"`
+	// Doubtful says that the film is sent with its own picture although
+	// something speaks against that on this device, because this PC cannot
+	// convert it (see advised). It may stutter, look wrong or not play at
+	// all. That beats no film, but not another copy of the same film with
+	// nothing against it: whoever has several asks here. (The page is not
+	// told; it knows of no field for it yet.)
+	Doubtful bool `json:"-"`
 	// Video says what the picture is converted to. It is empty unless the
 	// method is convert.
 	Video Video `json:"video"`
