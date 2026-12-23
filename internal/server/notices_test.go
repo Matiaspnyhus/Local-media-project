@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/db"
+	"github.com/Matiaspnyhus/Local-media-project/internal/library"
 )
 
 // notices is what the first screen tells the owner, by the id of each.
@@ -195,5 +196,24 @@ func TestAnInspectorThatDoesNotRun(t *testing.T) {
 	decode(t, e.do("GET", "/api/libraries/unreadable", remote, c, nil), &bad)
 	if bad.Total != 9 || len(bad.Files) != 9 || bad.Files[0].Folder == "" || bad.Files[0].Path == "" || bad.Files[0].Again < time.Now().Unix() {
 		t.Errorf("the names of the files that cannot be read: %+v", bad)
+	}
+	// (They would be tried again in an hour.) The owner does not want to
+	// wait for that.
+	os.WriteFile(bin, []byte("#!/bin/sh\ncase \"$*\" in *-version*) echo ffprobe version 7;; *) echo '{\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"h264\"}],\"format\":{\"format_name\":\"matroska\",\"duration\":\"60\"}}';; esac\n"), 0o755)
+	e.s.InspectNow()
+	if _, failed, _ := library.Pending(e.s.db); failed != 9 {
+		t.Errorf("%d files are still held to be unreadable before they are due", failed)
+	}
+	var again struct{ Trying int }
+	decode(t, e.do("POST", "/api/libraries/unreadable", remote, c, nil), &again)
+	for range 500 {
+		if _, failed, _ := library.Pending(e.s.db); failed == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	decode(t, e.do("GET", "/api/libraries/unreadable", remote, c, nil), &out)
+	if again.Trying != 9 || out.Total != 0 || len(out.Files) != 0 {
+		t.Errorf("tried again (%d of them), there are still %d that cannot be read", again.Trying, out.Total)
 	}
 }

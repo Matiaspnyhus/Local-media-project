@@ -70,6 +70,16 @@ func BadFiles(q queryer, limit int) ([]BadFile, error) {
 	return out, rows.Err()
 }
 
+// TryAgain makes the files that could not be read, and those that could not
+// be opened a moment ago, due now. It returns how many there are.
+func TryAgain(d *sql.DB) (int64, error) {
+	res, err := d.Exec(`UPDATE files SET retry_at=0 WHERE missing=0 AND away=0 AND (probed=2 OR retry_at>0)`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // ProbePending runs ffprobe on every file that has not been inspected, or
 // has changed since it was. See Inspect.
 func ProbePending(ctx context.Context, d *sql.DB, ffprobe string) (ProbeResult, error) {

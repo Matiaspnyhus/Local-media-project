@@ -61,6 +61,7 @@ func (s *Server) routeTable() []Route {
 		{"POST", "/api/libraries", Owner, s.handleAddLibrary},
 		{"POST", "/api/libraries/scan", Owner, s.handleScan},
 		{"GET", "/api/libraries/unreadable", Owner, s.handleUnreadable},
+		{"POST", "/api/libraries/unreadable", Owner, s.handleTryAgain},
 		{"DELETE", "/api/libraries/{id}", Owner, s.handleRemoveLibrary},
 		{"POST", "/api/libraries/{id}/moved", Owner, s.handleLibraryMoved},
 		{"DELETE", "/api/notices/{id}", Owner, s.handleDismissNotice},

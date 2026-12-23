@@ -223,6 +223,19 @@ func (s *Server) handleUnreadable(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "total": total})
 }
 
+// handleTryAgain is the owner saying that those files should be tried again
+// now, and not when they are next due. That goes on beside everything else:
+// the first screen says how far it is (inspection).
+func (s *Server) handleTryAgain(w http.ResponseWriter, r *http.Request) {
+	n, err := library.TryAgain(s.db)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, s.saved(err))
+		return
+	}
+	s.inspectSoon()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "trying": n})
+}
+
 // handleScan is the owner, or a program of theirs that has put a new film
 // into a library folder, asking for a look now.
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
