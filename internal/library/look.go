@@ -86,7 +86,7 @@ type entry struct {
 	missing, away               bool
 
 	seen    bool     // there is a file under its path
-	now     stamp    // with this size and date
+	now     stamp    // with this size and date (also for one that is replaced, see below)
 	reprint *printed // and this fingerprint, if it was taken in this look
 	unknown bool     // whether there is one could not be found out (nor for one whose folder is away)
 	gone    bool     // there is none any more (for another library folder: known only where it was asked)
@@ -148,6 +148,7 @@ type spot struct {
 	old   printed  // and this is what it was
 	left  string   // the library folder (its path) that it was moved from, if there may be more to find there: another file in its place, or the one that was there after all
 	at0   string   // where it was there
+	swap  bool     // and what is there now is the one that was here: the two have changed places
 }
 
 func (s *spot) fingerprint() string {
@@ -461,7 +462,23 @@ func (l *look) match() error {
 
 	// Then files that have no fingerprint to compare: the first builds took
 	// none, and a file can be renamed before it has one. The same size and
-	// date have to do, if there is only one such file.
+	// date have to do, if there is only one such file. (One in another
+	// library folder has to be asked after here too. Taken for one that is
+	// still there, a film that was moved here would count as new, and what
+	// was watched of it would stay behind.)
+	open := map[stamp]bool{}
+	for _, s := range l.spots {
+		if s.from == nil {
+			open[s.at] = true
+		}
+	}
+	ask = nil
+	l.each(func(e *entry) {
+		if !e.printed && e.at.size >= smallest && open[e.at] {
+			ask = append(ask, e)
+		}
+	})
+	l.ask(ask)
 	bare := map[stamp][]*entry{}
 	l.each(func(e *entry) {
 		if !e.printed && e.at.size >= smallest && e.left() {
@@ -645,7 +662,7 @@ func (l *look) ask(entries []*entry) {
 				e.gone = errors.Is(a.err, fs.ErrNotExist)
 				e.unknown = !e.gone
 			case a.at.size != e.at.size:
-				e.gone, e.replaced = true, true
+				e.gone, e.replaced, e.now = true, true, a.at
 			}
 		}
 	}
