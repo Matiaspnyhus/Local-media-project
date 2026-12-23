@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -418,13 +419,15 @@ func (s *Server) copiesOf(itemID string) ([]*version, error) {
 }
 
 // playedVersion is the copy of a film or episode that this device plays,
-// or nil if no copy is there.
+// or nil if no copy is there. The files named in without are left out (see
+// play).
 //
 // Unlike the lists, it looks at the disk when there are several copies (see
 // onDisk). So until the library is next looked over, a list may still speak
 // of a copy that has just been deleted while Play opens another.
-func (s *Server) playedVersion(u *User, itemID string) (*version, error) {
+func (s *Server) playedVersion(u *User, itemID string, without ...string) (*version, error) {
 	copies, err := s.copiesOf(itemID)
+	copies = slices.DeleteFunc(copies, func(v *version) bool { return slices.Contains(without, v.fileID) })
 	if err != nil || len(copies) == 0 {
 		return nil, err
 	}

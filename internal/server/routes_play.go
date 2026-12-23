@@ -482,19 +482,21 @@ func byConverter(p playback.Plan) bool {
 	return p.Method == playback.Remux || p.Method == playback.Audio || p.Method == playback.Convert
 }
 
+// playWish is what a page may say with a Play.
+type playWish struct {
+	Audio *int `json:"audio"`
+	// Lower asks for a lighter picture: the number of the best setting
+	// that may be used (see playback.Want.Lower).
+	Lower int `json:"lower"`
+}
+
 func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r)
 	itemID := chi.URLParam(r, "id")
 	if !ids.Valid(itemID) {
 		writeErr(w, http.StatusNotFound, "Not found.")
 		return
 	}
-	var in struct {
-		Audio *int `json:"audio"`
-		// Lower asks for a lighter picture: the number of the best setting
-		// that may be used (see playback.Want.Lower).
-		Lower int `json:"lower"`
-	}
+	var in playWish
 	if r.Body != nil {
 		json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in) // the body is optional
 	}
@@ -504,11 +506,18 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	// How long this request waits for the helper programs, in all.
 	patience, cancel := context.WithTimeout(r.Context(), playWait)
 	defer cancel()
+	s.play(patience, w, r, itemID, in, nil)
+}
+
+// play answers a Play. passed are the copies of the film that it has looked at
+// already, and that another one is better than.
+func (s *Server) play(patience context.Context, w http.ResponseWriter, r *http.Request, itemID string, in playWish, passed []string) {
+	u := currentUser(r)
 	// Of several copies of the film, the one this device plays best: the
 	// same one the lists judged it by.
-	ver, err := s.playedVersion(u, itemID)
+	ver, err := s.playedVersion(u, itemID, passed...)
 	if err == nil && ver != nil && ver.undecided && s.converterAnswers(patience) {
-		ver, err = s.playedVersion(u, itemID) // now that it is known what the PC can do
+		ver, err = s.playedVersion(u, itemID, passed...) // now that it is known what the PC can do
 	}
 	if err != nil || ver == nil {
 		writeErr(w, http.StatusNotFound, "That file is not available right now.")
@@ -599,6 +608,16 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			}
 			container, durationMs = inside.Container, inside.DurationMs
 			decide()
+			if effort := (&version{plan: plan}).effort(); effort > work(playback.Convert) {
+				// This copy was picked for what its file was before, and what
+				// is in it now may not play. Another copy that does is better.
+				s.converterAnswers(patience) // whether one does may hang on it
+				passed = append(passed, fileID)
+				if other, err := s.playedVersion(u, itemID, passed...); err == nil && other != nil && other.effort() < effort {
+					s.play(patience, w, r, itemID, in, passed)
+					return
+				}
+			}
 		case r.Context().Err() != nil || s.notInTime(w, now, err):
 			return // the viewer has gone, or has been told to try again
 		default:
