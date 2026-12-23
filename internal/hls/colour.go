@@ -70,6 +70,18 @@ type Colour struct {
 	RGB bool
 }
 
+// names returns the matrix and the primaries by ffmpeg's names for them.
+func (k Colour) names() (matrix, prims string) {
+	return cmp.Or(k.Matrix, "bt709"), cmp.Or(k.Primaries, "bt709")
+}
+
+// usual reports whether the colours are those that a converted picture has,
+// but for how brightness is stored.
+func (k Colour) usual() bool {
+	matrix, prims := k.names()
+	return matrix == "bt709" && prims == "bt709"
+}
+
 // The names of matrices and primaries that the filters used here know, by the
 // names ffprobe gives them. What a film says of itself reaches a command line
 // only by way of these.
@@ -274,62 +286,124 @@ const (
 // header, and players go by it.
 const inBT709 = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
 
-// sizeAndColour returns the steps that bring the film's frames to their
-// size, with square pixels, and their colours to BT.709 in limited range,
-// stored in the one way every device plays.
+// says returns the step that makes each frame say what the film's colours
+// are.
+func (k Colour) says() string {
+	matrix, prims := k.names()
+	transfer, full := "bt709", "tv"
+	switch {
+	case k.Light == HLG:
+		transfer = "arib-std-b67"
+	case k.Light != NormalLight:
+		transfer = "smpte2084"
+	case !k.usual():
+		// The curve matters only where the primaries are changed, and for
+		// that browsers reckon with sRGB's.
+		transfer = "iec61966-2-1"
+	}
+	if k.Full {
+		full = "pc"
+	}
+	return "setparams=color_primaries=" + prims + ":color_trc=" + transfer + ":colorspace=" + matrix + ":range=" + full
+}
+
+// saysLater reports whether the frames can be made to say so only after they
+// have been through the scaler. A picture stored as RGB has no matrix before
+// that. And there is one matrix that the scaler of newer versions of ffmpeg
+// refuses to take in, although it is not to do anything about it.
+func (k Colour) saysLater() bool {
+	return k.RGB || k.Matrix == "ycgco"
+}
+
+// asTheFilmIs returns the steps that come before all others. They make every
+// frame one of the kind that the film is taken for.
+//
+// What a frame says about its colours is replaced by what the film is, since
+// the steps that change colours go by what the frames say. (The frames of
+// Dolby Vision 5 say that their range is full. Whether it is squeezed already
+// is for the notes to say, which are followed further on: here nothing is to
+// be done about it.)
+//
+// And a frame of another size is made as large as the others. A film has none,
+// but a recording can: where one programme ends and the next begins, the
+// frames may change their size, and what they say about their colours. By
+// itself ffmpeg then takes all the steps down and puts them up anew, and the
+// one that puts frames on their ticks begins again at the start of the film:
+// an hour in, it makes up an hour of frames, which are thrown away after all
+// the work has been done on them, and it comes out of it one frame late. So
+// ffmpeg is told to leave the steps as they are (see convertArgs), and what is
+// different is made alike here. Frames that are as they should be pass
+// untouched, to the last bit.
+func (c *Convert) asTheFilmIs() []string {
+	k := c.Colour
+	if k.RGB {
+		return nil
+	}
+	if k.saysLater() {
+		k.Matrix = ""
+	}
+	steps := []string{k.says()}
+	if c.FrameW > 0 {
+		// (Half-pictures are each made larger or smaller by themselves.)
+		steps = append(steps, fmt.Sprintf("scale=%d:%d:flags=bicubic:interl=-1", c.FrameW, c.FrameH))
+	}
+	return steps
+}
+
+// sizeAndColour returns the steps that bring the film's frames to the size
+// they are converted at, with square pixels, and their colours to BT.709 in
+// limited range, stored in the one way every device plays.
 //
 // The size comes first: a 4K picture made into a 1080p one has a quarter of
 // the pixels left to work out the colours of.
 func (c *Convert) sizeAndColour() []string {
 	k := c.Colour
-	matrix, prims := cmp.Or(k.Matrix, "bt709"), cmp.Or(k.Primaries, "bt709")
 	// The scaler also squeezes the full range into the limited one, and works
 	// out brightness and colour differences for a picture stored as RGB.
 	scale := fmt.Sprintf("scale=%d:%d:flags=bicubic", c.W, c.H)
 	switch {
-	case k.RGB && matrix == "bt2020nc":
+	case k.RGB && k.Matrix == "bt2020nc":
 		scale += ":out_color_matrix=bt2020:out_range=tv"
 	case k.RGB:
 		scale += ":out_color_matrix=bt709:out_range=tv"
 	case k.Full:
 		scale += ":in_range=pc:out_range=tv"
-	case k.Light == DolbyVision:
-		// Its frames say that their range is full. Whether it is squeezed
-		// already is for the notes to say, which are followed further on.
-		scale += ":in_range=tv:out_range=tv"
 	}
-	// The steps that change colours go by what the frames say of themselves,
-	// so before them the frames are made to say what the film is.
-	saying := func(transfer string) string {
-		return "setparams=color_primaries=" + prims + ":color_trc=" + transfer + ":colorspace=" + matrix + ":range=tv"
+	steps := []string{scale}
+	// Before its colours are changed, a picture that could not be told so at
+	// the start is told what they are.
+	to := func(pixels string) {
+		if steps = append(steps, "format="+pixels); k.saysLater() {
+			steps = append(steps, k.says())
+		}
 	}
 	if k.Light == NormalLight {
-		steps := []string{scale}
-		if matrix != "bt709" || prims != "bt709" {
+		if !k.usual() {
 			// Ordinary video with another matrix or other primaries: European
 			// and American television, wide-colour films that are not HDR.
-			// (The curve matters here only where the primaries change, and
-			// for that browsers reckon with sRGB's.) The step could be told
-			// what the film is by itself. But where the frames say otherwise,
-			// or nothing, it then works its tables out anew for every one of
-			// them, which for a small picture is most of the work.
-			steps = append(steps, "format=yuv420p", saying("iec61966-2-1"), "colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p")
+			// (The step could be told what the film is by itself. But where
+			// the frames say otherwise, or nothing, it then works its tables
+			// out anew for every one of them, which for a small picture is
+			// most of the work.)
+			to("yuv420p")
+			steps = append(steps, "colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p")
 		}
 		return append(steps, noHDRNotes, "setsar=1", "format=yuv420p", inBT709)
 	}
-	transfer, curve, notes := "smpte2084", pqTonemapx, "0"
-	switch k.Light {
-	case HLG:
-		transfer, curve = "arib-std-b67", hlgTonemapx
-	case DolbyVision:
-		notes = "1"
-	}
+	to("yuv420p10le")
 	tone := toneZscale
 	if c.Tone == ToneTonemapx {
 		// Dolby Vision's notes are followed only where the picture is nothing
 		// without them. They could improve on HDR10 a little as well, but not
 		// every frame of such a film has them, and not every device.
+		curve, notes := pqTonemapx, "0"
+		switch k.Light {
+		case HLG:
+			curve = hlgTonemapx
+		case DolbyVision:
+			notes = "1"
+		}
 		tone = "tonemapx=" + curve + ":t=bt709:m=bt709:p=bt709:r=tv:apply_dovi=" + notes + ":format=yuv420p"
 	}
-	return []string{scale, "format=yuv420p10le", saying(transfer), tone, noNotes, "setsar=1", "format=yuv420p", inBT709}
+	return append(steps, tone, noNotes, "setsar=1", "format=yuv420p", inBT709)
 }
