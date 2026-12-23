@@ -473,7 +473,7 @@ func TestCutsAreFoundInATVRecording(t *testing.T) {
 	}
 	// A run for a chunk of such a file starts one chunk early, so that it
 	// has passed a key frame by the time the chunk begins.
-	a := strings.Join(args(Spec{Path: src, Grid: g, VideoCodec: "h264", AudioTrack: -1}, 3, 8, 60), " ")
+	a := strings.Join(args(Spec{Path: src, Grid: g, VideoCodec: "h264", AudioTrack: -1}, 3), " ")
 	at := g.Cuts[2] - g.StartMs - 100
 	if want := fmt.Sprintf("-ss %d.%03d ", at/1000, at%1000); !strings.Contains(a, want) {
 		t.Errorf("a run for chunk 3 should start with %q: %s", want, a)
@@ -1246,7 +1246,7 @@ func TestOneSignInCannotHoldEndlessFilmsOpen(t *testing.T) {
 func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 	g := Grid{EndMs: 60000, Cuts: []int64{0, 6000, 12500, 18000}}
 	path := `C:\Films\A "quoted"; rm -rf.mkv`
-	a := args(Spec{Path: path, Grid: g, VideoCodec: "hevc", AudioTrack: 2, AudioCopy: false}, 2, 8, 60)
+	a := args(Spec{Path: path, Grid: g, VideoCodec: "hevc", AudioTrack: 2, AudioCopy: false}, 2)
 	joined := strings.Join(a, "\x00")
 	for _, want := range []string{"-ss\x0012.400", "-tag:v\x00hvc1", "-map\x000:a:2", "-c:a\x00aac", "-c:v\x00copy", "-copyts"} {
 		if !strings.Contains(joined, want) {
@@ -1259,7 +1259,7 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 			t.Errorf("path argument is %q", a[i+1])
 		}
 	}
-	if b := args(Spec{Path: "x", Grid: g, VideoCodec: "h264", AudioTrack: -1}, 0, 8, 60); strings.Contains(strings.Join(b, " "), "-ss") || strings.Contains(strings.Join(b, " "), "0:a") {
+	if b := args(Spec{Path: "x", Grid: g, VideoCodec: "h264", AudioTrack: -1}, 0); strings.Contains(strings.Join(b, " "), "-ss") || strings.Contains(strings.Join(b, " "), "0:a") {
 		t.Errorf("from the start with no sound: %v", b)
 	}
 	// Every time is moved one second along, and by the length of what a
@@ -1267,7 +1267,7 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 	kept := g
 	kept.LeadMs = 5000
 	for want, grid := range map[string]Grid{"1.000": g, "6.000": kept} {
-		if a := strings.Join(args(Spec{Path: "x", Grid: grid, AudioTrack: -1}, 0, 8, 60), "\x00"); !strings.Contains(a, "-output_ts_offset\x00"+want+"\x00") {
+		if a := strings.Join(args(Spec{Path: "x", Grid: grid, AudioTrack: -1}, 0), "\x00"); !strings.Contains(a, "-output_ts_offset\x00"+want+"\x00") {
 			t.Errorf("times should be moved along by %s seconds: %q", want, a)
 		}
 	}
@@ -1284,7 +1284,7 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
 		{Spec{Path: "x", Grid: g, AudioTrack: 0, AudioCopy: false, AudioCodec: "aac"}, false},
 		{Spec{Path: "x", Grid: g, AudioTrack: -1, AudioCopy: true, AudioCodec: "aac"}, false},
 	} {
-		if got := strings.Contains(strings.Join(args(c.spec, 0, 8, 60), "\x00"), "-bsf:a\x00aac_adtstoasc"); got != c.want {
+		if got := strings.Contains(strings.Join(args(c.spec, 0), "\x00"), "-bsf:a\x00aac_adtstoasc"); got != c.want {
 			t.Errorf("rewrapping of AAC asked for: %v, want %v, for %+v", got, c.want, c.spec)
 		}
 	}

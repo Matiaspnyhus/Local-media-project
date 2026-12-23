@@ -9,7 +9,7 @@
 //     ahead of it. A jump to somewhere it has not reached restarts it there.
 //     How far ahead, and how fast, is decided here, by when its output is
 //     taken from it (see hold); a chunk somebody waits for is never held.
-//     (ffmpeg's own limit is used only for a picture that is converted.)
+//     ffmpeg itself is never told to limit its speed.
 //   - ffmpeg writes one continuous stream. This package cuts it into the
 //     chunks the list promised, at times it decided beforehand (see Grid),
 //     so a chunk holds the same part of the film however ffmpeg got there.
@@ -106,9 +106,8 @@ type Manager struct {
 	ConvertAhead, ConvertBehind int
 	// ReadRate is how many times faster than playback a film is read ahead
 	// of its viewer, and Burst how many seconds of it are read at full speed
-	// first. For an untouched picture this package sees to it, and it does
-	// not hold back what the viewer is waiting for (see hold); for a
-	// converted one ffmpeg is told (see convertArgs).
+	// first. This package sees to it, not ffmpeg, and what the viewer is
+	// waiting for is not held back by it (see hold).
 	ReadRate, Burst int
 	Log             func(format string, args ...any)
 
@@ -123,10 +122,15 @@ type Manager struct {
 	stop    chan struct{}
 	closing sync.Once
 	done    sync.WaitGroup
-	// inGap, when set, is called by halt at the moment it has let go of the
-	// lock to wait for ffmpeg to stop. Only tests set it: it lets them make
-	// something else happen at exactly that moment.
-	inGap func()
+	// Only tests set these three. clock is what time is measured by; a test
+	// can put in one that it moves itself. inGap is called by halt at the
+	// moment it has let go of the lock to wait for ffmpeg to stop, and
+	// inChunk by slice at the moment a chunk has begun to arrive, before
+	// more of it is read: they let a test make something else happen at
+	// exactly that moment.
+	clock   func() time.Time
+	inGap   func()
+	inChunk func(r *run, n int)
 }
 
 // A session's ffmpeg takes a few thousandths of a second to stop, and the
@@ -194,6 +198,7 @@ type run struct {
 	cmd     *exec.Cmd
 	dir     string
 	began   time.Time     // when ffmpeg was started
+	held    bool          // its reader is waiting for the viewer: see hold
 	first   int           // the chunk this run was started for
 	low     int           // the lowest chunk still on disk
 	next    int           // chunks low..next-1 are complete
@@ -247,7 +252,7 @@ func New(ffmpeg, root string) (*Manager, error) {
 	}
 	m := &Manager{ffmpeg: ffmpeg, root: root, IdleStop: 75 * time.Second, Forget: 12 * time.Hour,
 		Ahead: 50, Behind: 20, ConvertAhead: 120, ConvertBehind: 60, ReadRate: 8, Burst: 60,
-		Log: func(string, ...any) {}, sessions: map[string]*session{}, live: map[*run]struct{}{}, stop: make(chan struct{})}
+		Log: func(string, ...any) {}, sessions: map[string]*session{}, live: map[*run]struct{}{}, stop: make(chan struct{}), clock: time.Now}
 	m.done.Add(1)
 	go m.janitor()
 	return m, nil
@@ -641,11 +646,18 @@ func (m *Manager) wait(ctx context.Context, token string, n int) ([]byte, error)
 	}
 }
 
-// args builds the ffmpeg command line for one run. readRate and burst are
-// for a converted picture only.
-func args(spec Spec, startSeg int, readRate, burst int) []string {
+// args builds the ffmpeg command line for one run.
+//
+// ffmpeg is not told to limit how fast it reads (-readrate), whatever it is
+// to do: that is done by hold. Its own limit also held back the chunk a
+// viewer was waiting for, and the one in 8.1.3 can fall below the speed of
+// the film. It sleeps after nearly every packet, and when the PC wakes it
+// some 40 ms late from those sleeps (0.3 seconds of film at 8 times its
+// speed) it takes itself to have been held up, and starts counting afresh
+// each time. It also sleeps through a stretch without frames in full.
+func args(spec Spec, startSeg int) []string {
 	if spec.Convert != nil {
-		return convertArgs(spec, startSeg, readRate, burst)
+		return convertArgs(spec, startSeg)
 	}
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error"}
 	if startSeg > 0 && startSeg < len(spec.Grid.Cuts) {
@@ -663,13 +675,6 @@ func args(spec Spec, startSeg int, readRate, burst int) []string {
 			a = append(a, "-ss", fmt.Sprintf("%d.%03d", at/1000, at%1000), "-noaccurate_seek")
 		}
 	}
-	// ffmpeg is not told to limit how fast it reads (-readrate): that is done
-	// by hold. Its own limit also held back the chunk a viewer was waiting
-	// for, and the one in 8.1.3 can fall below the speed of the film. It
-	// sleeps after nearly every packet, and when the PC wakes it some 40 ms
-	// late from those sleeps (0.3 seconds of film at 8 times its speed) it
-	// takes itself to have been held up, and starts counting afresh each
-	// time. It also sleeps through a stretch without frames in full.
 	a = append(a, "-i", spec.Path, "-map", "0:v:0", "-c:v", "copy")
 	if spec.VideoCodec == "hevc" {
 		a = append(a, "-tag:v", "hvc1")
@@ -729,12 +734,12 @@ func (m *Manager) launch(ctx context.Context, s *session, startSeg int) error {
 	if quiet {
 		spec.AudioTrack = -1 // no sound is left from here on: see wait
 	}
-	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: time.Now(), first: startSeg, low: startSeg, next: startSeg, quiet: quiet,
+	r := &run{dir: filepath.Join(s.dir, "run-"+strconv.Itoa(s.gen)), began: m.clock(), first: startSeg, low: startSeg, next: startSeg, quiet: quiet,
 		stop: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{}}
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
 		return err
 	}
-	cmd := exec.Command(m.ffmpeg, args(spec, startSeg, m.ReadRate, m.Burst)...)
+	cmd := exec.Command(m.ffmpeg, args(spec, startSeg)...)
 	hideWindow(cmd)
 	cmd.Stderr = r.stderr
 	out, err := cmd.StdoutPipe()
@@ -827,7 +832,7 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 			if cur+1 < len(grid.Cuts) {
 				film = grid.Cuts[cur+1] - grid.Cuts[cur]
 			}
-			s.pace.made(time.Duration(film)*time.Millisecond, time.Now())
+			s.pace.made(time.Duration(film)*time.Millisecond, m.clock())
 		}
 		m.mu.Unlock()
 		return err
@@ -944,6 +949,9 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 				if err := finish(); err != nil {
 					return err
 				}
+				if m.inChunk != nil {
+					m.inChunk(r, seg)
+				}
 				if err := m.hold(s, r, seg); err != nil {
 					return err
 				}
@@ -981,24 +989,24 @@ func (m *Manager) slice(s *session, r *run, out io.Reader) error {
 	}
 }
 
-// hold makes the reader wait before it takes chunk seg from ffmpeg: while it
-// is far enough ahead of the viewer, and, for an untouched picture, while it
-// is ahead of the speed at which a film is read (see tooSoon). ffmpeg,
-// finding nobody reading, waits too.
+// hold makes the reader wait before it takes chunk seg from ffmpeg, for as
+// long as it is not wanted yet (see early). ffmpeg, finding nobody reading,
+// waits too.
 func (m *Manager) hold(s *session, r *run, seg int) error {
 	var since time.Time // when the wait began, if there has been one
 	for {
 		m.mu.Lock()
-		ok := seg <= s.lastSeg+m.ahead(s) && !m.tooSoon(s, r, seg)
-		if ok && !since.IsZero() {
-			s.pace.waited(time.Since(since)) // not time the converter needed
+		wait := m.early(s, r, seg)
+		if wait && since.IsZero() {
+			since = m.clock()
 		}
+		if !wait && !since.IsZero() {
+			s.pace.waited(m.clock().Sub(since)) // not time the converter needed
+		}
+		r.held = wait
 		m.mu.Unlock()
-		if ok {
+		if !wait {
 			return nil
-		}
-		if since.IsZero() {
-			since = time.Now()
 		}
 		select {
 		case <-r.stop:
@@ -1008,17 +1016,21 @@ func (m *Manager) hold(s *session, r *run, seg int) error {
 	}
 }
 
-// tooSoon reports whether chunk seg is to be left for later so that a film
-// nobody may finish is not read at the full speed of the disk: a run may
+// early reports whether chunk seg is to be left for later: because it is
+// far enough ahead of the viewer, or so that a film nobody may finish is
+// not read, or converted, at the full speed of the PC. For that a run may
 // make Burst seconds of film at once and then ReadRate seconds for each
 // second of the clock. The chunk the viewer asked for last and the one
-// after it are never too soon. The caller holds the lock.
-func (m *Manager) tooSoon(s *session, r *run, seg int) bool {
-	if s.spec.Convert != nil || m.ReadRate <= 0 || seg <= s.lastSeg+1 {
+// after it are never left for later. The caller holds the lock.
+func (m *Manager) early(s *session, r *run, seg int) bool {
+	if seg <= s.lastSeg+1 {
 		return false
 	}
+	if seg > s.lastSeg+m.ahead(s) {
+		return true
+	}
 	made := time.Duration(s.spec.Grid.Cuts[seg]-s.spec.Grid.Cuts[r.first]) * time.Millisecond
-	return made > time.Duration(m.Burst)*time.Second+time.Duration(m.ReadRate)*time.Since(r.began)
+	return m.ReadRate > 0 && made > time.Duration(m.Burst)*time.Second+time.Duration(m.ReadRate)*m.clock().Sub(r.began)
 }
 
 // halt stops the session's ffmpeg, if any, and waits for it to be gone.

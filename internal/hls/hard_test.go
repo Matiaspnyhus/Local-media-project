@@ -228,32 +228,44 @@ func TestAStormOfJumpsOnAConvertedFilm(t *testing.T) {
 	nothingLeft(t, m, goroutines)
 }
 
-// slowly makes the converter read no faster than the film plays, so that a
-// chunk is some seconds in the making and things can be made to happen
-// while it is.
-func slowly(m *Manager) { m.ReadRate, m.Burst = 1, 1 }
-
-// busy waits until the session's converter is running and has not yet
-// finished chunk n, and returns the session.
-func busy(t *testing.T, m *Manager, token string, n int) *session {
+// inTheMaking keeps the converter in the middle of a chunk, however fast the
+// machine is: the next time chunk n begins to arrive, no more of it is read,
+// so that things can be made to happen while it is being made. begun is
+// closed when it is so far. carryOn lets the converter go on; so does the
+// end of its run.
+func inTheMaking(t *testing.T, m *Manager, n int) (begun <-chan struct{}, carryOn func()) {
 	t.Helper()
-	m.mu.Lock()
-	s := m.sessions[token]
-	m.mu.Unlock()
-	if s == nil {
-		t.Fatal("no such session")
+	in, out := make(chan struct{}), make(chan struct{})
+	var stayed atomic.Bool
+	m.inChunk = func(r *run, k int) {
+		if k == n && stayed.CompareAndSwap(false, true) {
+			close(in)
+			select {
+			case <-out:
+			case <-r.stop:
+			}
+		}
 	}
-	if !eventually(func() bool {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		return s.run != nil && s.run.alive() && s.run.cmd != nil
-	}) {
-		t.Fatal("no converter was started")
+	var once sync.Once
+	carryOn = func() { once.Do(func() { close(out) }) }
+	t.Cleanup(carryOn)
+	return in, carryOn
+}
+
+// busy waits until the session's converter is in the middle of chunk n (see
+// inTheMaking), and returns the session.
+func busy(t *testing.T, m *Manager, token string, n int, begun <-chan struct{}) *session {
+	t.Helper()
+	select {
+	case <-begun:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the converter did not begin with chunk %d", n)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s.run.next > n {
-		t.Fatalf("chunk %d was finished before anything could be done while it was being made", n)
+	s := m.sessions[token]
+	if s == nil || s.run == nil || !s.run.alive() || s.run.next != n {
+		t.Fatalf("the converter is not in the middle of chunk %d: %+v", n, s)
 	}
 	return s
 }
@@ -275,21 +287,23 @@ func TestClosingWhileAPictureIsBeingConverted(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer m.Close()
-				slowly(m)
-				token := m.Open(spec)
 				ask := 20 // a jump: the converter starts in mid-film
 				if when != "as the converter starts" {
-					if _, err := m.Segment(bg, token, ask); err != nil {
+					ask++
+				}
+				begun, _ := inTheMaking(t, m, ask)
+				token := m.Open(spec)
+				if ask != 20 {
+					if _, err := m.Segment(bg, token, 20); err != nil {
 						t.Fatal(err)
 					}
-					ask++
 				}
 				answer := make(chan error, 1)
 				go func() {
 					_, err := m.Segment(bg, token, ask)
 					answer <- err
 				}()
-				s := busy(t, m, token, ask)
+				s := busy(t, m, token, ask, begun)
 				time.Sleep(moment) // the request is waiting
 				switch closer {
 				case "the player is closed":
@@ -337,7 +351,7 @@ func TestAConvertedRequestGivenUpWhileWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	slowly(m)
+	begun, carryOn := inTheMaking(t, m, 20)
 	bg := context.Background()
 	token := m.Open(spec)
 	given, giveUp := context.WithCancel(bg)
@@ -346,7 +360,7 @@ func TestAConvertedRequestGivenUpWhileWaiting(t *testing.T) {
 		_, err := m.Segment(given, token, 20)
 		answer <- err
 	}()
-	s := busy(t, m, token, 20)
+	s := busy(t, m, token, 20, begun)
 	giveUp()
 	select {
 	case err := <-answer:
@@ -366,6 +380,7 @@ func TestAConvertedRequestGivenUpWhileWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	carryOn()
 	b, err := m.Segment(bg, token, 20)
 	if err != nil {
 		t.Fatalf("the chunk asked for again: %v", err)
@@ -395,7 +410,7 @@ func TestAConverterOfAPictureThatDiesInMidChunk(t *testing.T) {
 	}
 	defer m.Close()
 	m.Log = func(string, ...any) {}
-	slowly(m)
+	begun, carryOn := inTheMaking(t, m, 1)
 	bg := context.Background()
 	token := m.Open(spec)
 	header, err := m.Init(bg, token)
@@ -414,12 +429,13 @@ func TestAConverterOfAPictureThatDiesInMidChunk(t *testing.T) {
 		b, err := m.Segment(bg, token, 1)
 		answer <- got{b, err}
 	}()
-	s := busy(t, m, token, 1)
+	s := busy(t, m, token, 1, begun)
 	time.Sleep(moment) // the request is waiting
 	m.mu.Lock()
 	victim := s.run.cmd.Process
 	m.mu.Unlock()
 	victim.Kill()
+	carryOn() // what the converter had sent before it died is still read
 	select {
 	case g := <-answer:
 		if g.err != nil {
