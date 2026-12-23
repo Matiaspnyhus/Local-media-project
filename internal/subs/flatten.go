@@ -2,7 +2,9 @@ package subs
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,8 +34,15 @@ const (
 	// Sign is the translation of something written in the picture: a shop
 	// sign, a letter, a title.
 	Sign
-	// Song is the words of a song: an opening or ending, or karaoke.
+	// Song is the words of a song: an opening or ending, or karaoke. The
+	// words as they are sung and their translation are both this.
 	Song
+	// Syllable is one syllable or word of a song, shown as a caption of its
+	// own beside the others of its line. That is how a song is written whose
+	// syllables light up as they are sung. As plain captions they are crumbs
+	// ("so", "ra", "no", all at once), so a caller will want to leave them
+	// out, and Plain does. The song's translation is not among them.
+	Syllable
 )
 
 func (r Role) String() string {
@@ -42,6 +51,8 @@ func (r Role) String() string {
 		return "sign"
 	case Song:
 		return "song"
+	case Syllable:
+		return "syllable"
 	}
 	return "speech"
 }
@@ -65,23 +76,48 @@ type Cue struct {
 	Role Role
 }
 
-// joinMs is how far apart two captions with the same words may be and
-// still be shown as one. It covers the gaps that rounding leaves between
-// the frames of a moving sign, and is too short for anyone to have been
-// meant to see.
-const joinMs = 100
+const (
+	// joinMs is how far apart two captions with the same words may be and
+	// still be shown as one. It covers the gaps that rounding leaves
+	// between the frames of a moving sign, and is too short for anyone to
+	// have been meant to see.
+	joinMs = 100
+	// stepMs is how long a caption that is only on its way to another one
+	// has to be up (see paced): a change of words that is followed by the
+	// next one sooner than this is a flicker.
+	stepMs = 500
+)
+
+// Plain is the plain version of a styled script: a WebVTT file with
+// everything Flatten makes of it but the single syllables of songs, ready
+// to be sent to a browser.
+func Plain(script []byte) []byte {
+	cues := Flatten(script)
+	kept := cues[:0]
+	for _, c := range cues {
+		if c.Role != Syllable {
+			kept = append(kept, c)
+		}
+	}
+	return WebVTT(kept)
+}
 
 // Flatten turns a styled script into plain captions: the spoken lines and
 // the signs and songs as words, with every instruction taken out and
 // drawings left out altogether.
+//
+// A caption has the words that can be seen, for as long as they can be
+// seen. Words can be in a line and be hidden, wholly see-through, until
+// they are said, and they are not shown early here either: a line whose
+// words come up bit by bit becomes several captions, one after the other,
+// and words that are never seen are in none (see seen.go).
 //
 // Lines with the same words that follow each other without a pause, or are
 // shown at once, become one caption. That is what makes one caption of a
 // sign written once for every frame, and of a line written twice to give
 // it a border. A sign set one letter to a line is put together again
 // (joinLetters), and a song that a program wrote out syllable by syllable
-// is taken from the line it was made from (songLines). Words that are in a
-// line but made wholly see-through are not in the caption.
+// is taken from the line it was made from (songLines).
 //
 // The captions come in the order they appear. Of those that appear at the
 // same moment, speech comes first, which a player puts lowest, and
@@ -150,18 +186,27 @@ func Flatten(script []byte) []Cue {
 			}
 		}
 	}
-	return collapse(joinLetters(songLines(lines, sources)))
+	var shown []scriptLine
+	for _, l := range joinLetters(songLines(lines, sources)) {
+		shown = l.steps(shown)
+	}
+	return ordered(crumbs(settle(collapse(shown))))
 }
 
 // scriptLine is one line of a script, cleaned.
 type scriptLine struct {
 	start, end int64
-	text       string
-	role       Role
-	order      int    // its place in the script
-	style      string // the name of its style
-	effect     string // what its effect field says, in small letters
-	pinned     bool   // it is put at a place of its own in the picture
+	text       string // its words
+	// parts are its words in pieces, for a line of which some are seen for
+	// only a part of its time. text then has all of them.
+	parts  []part
+	role   Role
+	order  int     // its place in the script
+	style  string  // the name of its style
+	effect string  // what its effect field says, in small letters
+	pinned bool    // it is put at a place of its own in the picture
+	x, y   float64 // which, if it is
+	bitten bool    // it has words that are not seen, for some or all of its time
 }
 
 // lineFields says where in a line each thing is. A script says so itself,
@@ -215,13 +260,14 @@ func (f lineFields) read(value string, order int) (scriptLine, bool) {
 		}
 		return strings.TrimSpace(parts[i])
 	}
-	text, karaoke, pinned := plainText(parts[f.count-1])
-	if text == "" {
+	l, karaoke := plainText(parts[f.count-1], end-start)
+	if l.text == "" {
 		return scriptLine{}, false
 	}
-	return scriptLine{start: start, end: end, text: text, order: order,
-		style: field(f.style), effect: strings.ToLower(field(f.effect)), pinned: pinned,
-		role: roleOf(field(f.style), field(f.effect), karaoke, pinned)}, true
+	l.start, l.end, l.order = start, end, order
+	l.style, l.effect = field(f.style), strings.ToLower(field(f.effect))
+	l.role = roleOf(l.style, l.effect, karaoke, l.pinned)
+	return l, true
 }
 
 // songLines deals with songs whose lines were written by a program. The
@@ -257,7 +303,7 @@ func songLines(lines, sources []scriptLine) []scriptLine {
 	for _, s := range sources {
 		from[s.style] = append(from[s.style], s)
 	}
-	madeAt, fromAt := map[string][][2]int64{}, map[string][][2]int64{}
+	madeAt, fromAt := map[string][]span{}, map[string][]span{}
 	for style, list := range made {
 		madeAt[style] = stretches(list)
 	}
@@ -282,14 +328,14 @@ func songLines(lines, sources []scriptLine) []scriptLine {
 
 // stretches returns the times a list of lines covers between them, as
 // stretches that do not touch, in order.
-func stretches(list []scriptLine) [][2]int64 {
+func stretches(list []scriptLine) []span {
 	sort.Slice(list, func(i, j int) bool { return list[i].start < list[j].start })
-	var out [][2]int64
+	var out []span
 	for _, l := range list {
-		if n := len(out); n > 0 && l.start <= out[n-1][1] {
-			out[n-1][1] = max(out[n-1][1], l.end)
+		if n := len(out); n > 0 && l.start <= out[n-1].to {
+			out[n-1].to = max(out[n-1].to, l.end)
 		} else {
-			out = append(out, [2]int64{l.start, l.end})
+			out = append(out, span{l.start, l.end})
 		}
 	}
 	return out
@@ -298,36 +344,72 @@ func stretches(list []scriptLine) [][2]int64 {
 // within says whether any of the stretches shares time with start to end,
 // or touches it (as nearly as lines with the same words have to be to be
 // shown as one).
-func within(stretches [][2]int64, start, end int64) bool {
-	i := sort.Search(len(stretches), func(i int) bool { return stretches[i][1]+joinMs >= start })
-	return i < len(stretches) && stretches[i][0]-joinMs <= end
+func within(stretches []span, start, end int64) bool {
+	i := sort.Search(len(stretches), func(i int) bool { return stretches[i].to+joinMs >= start })
+	return i < len(stretches) && stretches[i].from-joinMs <= end
 }
 
 // joinLetters deals with signs that are set one letter to a line, each
 // letter at its own place, so that they can be coloured or moved one by
 // one. Read plainly that is a pile of one-letter captions, all shown at
-// once. Lines of a single letter that follow each other in the script, are
-// shown from and to the same moments, are each put at a place of their
-// own and have the same style are taken for one sign and made one line.
+// once. So lines of a single letter that follow each other in the script,
+// in the same style and at places of their own, are taken for one sign and
+// made one line, if they are up at the same time or nearly so: the letters
+// can come and go one shortly after the other. The sign is there when its
+// last letter is.
 //
 // (Where the sign has a space, the script has no line, so the words of a
 // sign of several come out run together. A sign whose letters do not
 // follow each other in the script is not put together.)
 func joinLetters(lines []scriptLine) []scriptLine {
 	letter := func(l scriptLine) bool { return l.pinned && utf8.RuneCountInString(l.text) == 1 }
+	near := func(a, b int64) bool { return a-b <= stepMs && b-a <= stepMs }
+	together := func(a, b scriptLine) bool {
+		shared := min(a.end, b.end) - max(a.start, b.start)
+		return a.style == b.style && near(a.start, b.start) && near(a.end, b.end) && 2*shared >= min(a.end-a.start, b.end-b.start)
+	}
 	out := lines[:0]
 	for i := 0; i < len(lines); {
-		l := lines[i]
 		j := i + 1
-		if letter(l) {
-			for ; j < len(lines) && letter(lines[j]) && lines[j].start == l.start && lines[j].end == l.end && lines[j].style == l.style; j++ {
-				l.text += lines[j].text
+		if letter(lines[i]) {
+			for j < len(lines) && letter(lines[j]) && together(lines[j-1], lines[j]) {
+				j++
 			}
 		}
-		out = append(out, l)
+		if j == i+1 {
+			out = append(out, lines[i])
+		} else {
+			out = append(out, oneSign(lines[i:j]))
+		}
 		i = j
 	}
 	return out
+}
+
+// oneSign makes one line of the letters of a sign. A letter that is at the
+// place where the same letter is already is another layer of it, its border
+// for instance, and not a letter more.
+func oneSign(letters []scriptLine) scriptLine {
+	sign := letters[0]
+	sign.parts, sign.start, sign.end = nil, 0, 0
+	var text strings.Builder
+	places := map[string][]scriptLine{}
+	for _, l := range letters {
+		seen := span{0, l.end - l.start}
+		if l.parts != nil {
+			seen = whole(l.parts)
+		}
+		sign.start, sign.end = max(sign.start, l.start+seen.from), max(sign.end, l.start+seen.to)
+		sign.bitten = sign.bitten || l.bitten
+		if same := places[l.text]; len(same) > 500 || !slices.ContainsFunc(same, func(o scriptLine) bool {
+			return math.Abs(o.x-l.x) <= 1 && math.Abs(o.y-l.y) <= 1
+		}) {
+			places[l.text] = append(same, l)
+			text.WriteString(l.text)
+		}
+	}
+	sign.text = text.String()
+	return sign
 }
 
 // assTime reads a time as scripts write it: hours, minutes, seconds and
@@ -365,14 +447,31 @@ func assTime(s string) (int64, bool) {
 	return total, true
 }
 
-// plainText takes the instructions out of a line's text and returns the
-// words that are shown, with "\n" between lines. It also says whether the
-// line had karaoke timing, and whether it was pinned to a place in the
-// picture.
-func plainText(raw string) (text string, karaoke, pinned bool) {
-	var b strings.Builder
-	drawing := false // between {\p1} and {\p0} the "text" is pen movements
-	hidden := false  // after {\alpha&HFF&} the text is there and cannot be seen
+// plainText takes the instructions out of the text of a line that is up for
+// dur. Of the line it returns only what the text says: its words, with "\n"
+// between lines, when they are seen, and whether it is pinned to a place in
+// the picture. It also says whether the line had karaoke timing.
+func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
+	var (
+		b       strings.Builder
+		pieces  []part
+		drawing bool   // between {\p1} and {\p0} the "text" is pen movements
+		now     look   // how letters are drawn at this place in the text
+		seen    []span // when they are seen, drawn so
+		changed bool   // it is not how the line began
+	)
+	// change ends a piece of the text: what follows is drawn in another way.
+	change := func(how func()) {
+		if !changed {
+			seen, changed = []span{{0, dur}}, true
+		}
+		if b.Len() > 0 {
+			pieces = append(pieces, part{b.String(), seen})
+			b.Reset()
+		}
+		how()
+		seen = now.seen(dur)
+	}
 	for i := 0; i < len(raw); {
 		c := raw[i]
 		switch {
@@ -381,7 +480,7 @@ func plainText(raw string) (text string, karaoke, pinned bool) {
 			if end < 0 {
 				// A brace that is never closed is just a brace, and what
 				// follows it is text like any other.
-				if !drawing && !hidden {
+				if !drawing {
 					b.WriteByte(c)
 				}
 				i++
@@ -389,34 +488,61 @@ func plainText(raw string) (text string, karaoke, pinned bool) {
 			}
 			// Instructions each begin with a backslash. A block without
 			// one is a note by the maker, and is not shown either.
-			changing := false // inside "\t(...)", which says what the text turns into over a time
+			//
+			// "\t(...)" has instructions in it, which say what the text
+			// turns into over a time. They end at the first bracket that
+			// closes, whatever that belongs to: so the converter reads them.
+			var over *span
 			for _, tag := range strings.Split(raw[i+1:i+end], `\`)[1:] {
 				tag = strings.TrimSpace(tag)
-				later := changing
-				if strings.HasPrefix(tag, "t(") {
-					changing = true
+				during := over
+				if times, ok := strings.CutPrefix(tag, "t("); ok {
+					time, ok := turnTime(times, dur)
+					if !ok {
+						time = span{dur, dur} // it never comes to it
+					}
+					over = &time
 				}
 				if strings.Contains(tag, ")") {
-					changing = false
+					over = nil
+				}
+				name, said := tag, ""
+				if cut := strings.IndexAny(tag, "&( ,"); cut >= 0 {
+					name, said = tag[:cut], tag[cut:]
 				}
 				switch {
-				case strings.HasPrefix(tag, "pos(") || strings.HasPrefix(tag, "move("):
-					pinned = true
+				case name == "pos" || name == "move":
+					if place := strings.Split(strings.Trim(said, "() "), ","); !l.pinned && len(place) > 1 {
+						l.x, l.y = readNumber(place[0]), readNumber(place[1])
+					}
+					l.pinned = true
 				case strings.HasPrefix(tag, "alpha"):
-					// "\alpha&HFF&" makes the text wholly see-through,
-					// and any other value, or none, makes it seen. Text
-					// that turns see-through or seen over a time is seen
-					// for some of it, and counts as seen.
-					if through := seeThrough(tag[len("alpha"):]); !later {
-						hidden = through
-					} else if !through {
-						hidden = false
+					change(func() {
+						for _, a := range []*through{&now.fill, &now.outline, &now.shadow} {
+							a.turn(tag[len("alpha"):], during)
+						}
+					})
+				case strings.HasPrefix(tag, "1a"):
+					change(func() { now.fill.turn(tag[2:], during) })
+				case strings.HasPrefix(tag, "3a"):
+					change(func() { now.outline.turn(tag[2:], during) })
+				case strings.HasPrefix(tag, "4a"):
+					change(func() { now.shadow.turn(tag[2:], during) })
+				case strings.HasPrefix(tag, "bord"):
+					change(func() { now.noOutline = during == nil && takesAway(tag[4:]) })
+				case strings.HasPrefix(tag, "shad"):
+					change(func() { now.noShadow = during == nil && takesAway(tag[4:]) })
+				case strings.HasPrefix(tag, "fad"):
+					// Only the first of these in a line counts.
+					if f := readFade(tag[3:]); f.set && !now.fade.set {
+						change(func() { now.fade = f })
 					}
 				case strings.HasPrefix(tag, "r"):
-					hidden = false // "\r": everything back to what the style says
+					// "\r": everything back to what the style says.
+					change(func() { now = look{fade: now.fade} })
 				case karaokeTag.MatchString(tag):
 					karaoke = true
-				case strings.HasPrefix(tag, "p") && !strings.HasPrefix(tag, "pos") && !strings.HasPrefix(tag, "pbo"):
+				case strings.HasPrefix(tag, "p") && name != "pos" && !strings.HasPrefix(tag, "pbo"):
 					// "\p" with a number above 0 begins a drawing; with 0,
 					// less, or no number it ends one. The number is read as
 					// the programs that draw these scripts read it: as far
@@ -433,27 +559,31 @@ func plainText(raw string) (text string, karaoke, pinned bool) {
 			b.WriteByte(' ') // a space that lines are not broken at
 			i += 2
 		case c == '\\' && i+1 < len(raw) && (raw[i+1] == '{' || raw[i+1] == '}'):
-			if !drawing && !hidden {
+			if !drawing {
 				b.WriteByte(raw[i+1]) // a brace that is meant to be seen
 			}
 			i += 2
 		default:
-			if !drawing && !hidden {
+			if !drawing {
 				b.WriteByte(c)
 			}
 			i++
 		}
 	}
-	// What is left is tidied: no empty lines, and one space wherever there
-	// are several (where an instruction or a drawing stood between two).
-	var lines []string
-	for _, line := range strings.Split(b.String(), "\n") {
-		words := strings.FieldsFunc(line, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
-		if len(words) > 0 {
-			lines = append(lines, strings.Join(words, " "))
-		}
+	if !changed {
+		l.text = tidy(b.String()) // as in nearly every line there is
+		return l, karaoke
 	}
-	return strings.Join(lines, "\n"), karaoke, pinned
+	l.fill(append(pieces, part{b.String(), seen}), dur)
+	return l, karaoke
+}
+
+// takesAway says whether what follows "\bord" or "\shad" is a number that
+// takes the outline or the shadow away. (Without one it is as the style has
+// it.)
+func takesAway(said string) bool {
+	v, err := strconv.ParseFloat(strings.TrimSpace(said), 64)
+	return err == nil && v <= 0
 }
 
 // karaokeTag matches the instructions that time a line's syllables to
@@ -476,14 +606,6 @@ func leadingNumber(s string) int {
 		return -n
 	}
 	return n
-}
-
-// seeThrough reads what follows "\alpha": how see-through the text is to
-// be, from 00 (not at all) to FF (wholly), written "&HFF&". It says
-// whether that is wholly.
-func seeThrough(value string) bool {
-	n, err := strconv.ParseUint(strings.Trim(value, "&Hh) \t"), 16, 32)
-	return err == nil && n&0xFF == 0xFF
 }
 
 // Words that makers of scripts put in the names of styles for lines that
@@ -549,28 +671,84 @@ func roleOfStyle(name string) Role {
 }
 
 // collapse makes one caption of lines with the same words that touch or
-// overlap in time, and puts the captions in order.
-func collapse(lines []scriptLine) []Cue {
+// overlap in time.
+//
+// Songs are kept apart from the rest: that somebody says "no" while a song
+// has the same word is not one caption, and a caller may leave the song's
+// out. Of a caption made of speech and a sign, what counts is the speech.
+func collapse(lines []scriptLine) []scriptLine {
 	// Same words together, each group in order of time.
 	sort.SliceStable(lines, func(i, j int) bool {
-		if lines[i].text != lines[j].text {
-			return lines[i].text < lines[j].text
+		a, b := &lines[i], &lines[j]
+		switch {
+		case a.text != b.text:
+			return a.text < b.text
+		case (a.role == Song) != (b.role == Song):
+			return b.role == Song
 		}
-		return lines[i].start < lines[j].start
+		return a.start < b.start
 	})
 	var merged []scriptLine
 	for i := 0; i < len(lines); {
 		cur := lines[i]
 		j := i + 1
-		for ; j < len(lines) && lines[j].text == cur.text && lines[j].start <= cur.end+joinMs; j++ {
-			cur.end = max(cur.end, lines[j].end)
-			cur.order = min(cur.order, lines[j].order)
+		for ; j < len(lines) && lines[j].text == cur.text && (lines[j].role == Song) == (cur.role == Song) && lines[j].start <= cur.end+joinMs; j++ {
+			l := &lines[j]
+			cur.end, cur.order, cur.role = max(cur.end, l.end), min(cur.order, l.order), min(cur.role, l.role)
+			cur.pinned, cur.bitten = cur.pinned || l.pinned, cur.bitten || l.bitten
+			if l.effect == "fx" {
+				cur.effect = l.effect
+			}
 		}
 		merged = append(merged, cur)
 		i = j
 	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		a, b := merged[i], merged[j]
+	return merged
+}
+
+// crumbs finds the captions that are one syllable, or one word, of a song
+// that is written with a line for each (see Syllable). Such a caption is of
+// a single short word, was put at its place or made by a program, and is not
+// alone: others like it, in the same style, are up beside it for most of
+// its time, or it is up for less than a second and followed by the next.
+func crumbs(list []scriptLine) []scriptLine {
+	short := func(text string) bool {
+		if strings.ContainsAny(text, " \n") {
+			return false
+		}
+		n := utf8.RuneCountInString(text)
+		if strings.ContainsFunc(text, func(r rune) bool { return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) }) {
+			return n <= 3 // without spaces between words, a longer one can be a whole line
+		}
+		return n <= 12
+	}
+	beside := func(a, b scriptLine) bool { // a comes up first
+		shorter, longer := min(a.end-a.start, b.end-b.start), max(a.end-a.start, b.end-b.start)
+		return a.text != b.text && (2*(min(a.end, b.end)-b.start) >= shorter || longer < 1000 && b.start <= a.end+joinMs)
+	}
+	inStyle := map[string][]int{}
+	for i, l := range list {
+		if l.role == Song && (l.pinned || l.effect == "fx") && short(l.text) {
+			inStyle[l.style] = append(inStyle[l.style], i)
+		}
+	}
+	for _, at := range inStyle {
+		sort.SliceStable(at, func(i, j int) bool { return list[at[i]].start < list[at[j]].start })
+		for k, i := range at {
+			for _, j := range at[k+1 : min(k+9, len(at))] {
+				if beside(list[i], list[j]) {
+					list[i].role, list[j].role = Syllable, Syllable
+				}
+			}
+		}
+	}
+	return list
+}
+
+// ordered puts the captions in the order they are shown.
+func ordered(list []scriptLine) []Cue {
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
 		switch {
 		case a.start != b.start:
 			return a.start < b.start
@@ -579,8 +757,8 @@ func collapse(lines []scriptLine) []Cue {
 		}
 		return a.order < b.order
 	})
-	cues := make([]Cue, 0, len(merged))
-	for _, l := range merged {
+	cues := make([]Cue, 0, len(list))
+	for _, l := range list {
 		cues = append(cues, Cue{StartMs: l.start, EndMs: l.end, Text: l.text, Role: l.role})
 	}
 	return cues

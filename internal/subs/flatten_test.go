@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -572,6 +573,34 @@ func TestFlattenJoinsASignSetLetterByLetter(t *testing.T) {
 	if want := []Cue{cue(10000, 12000, "駅前ÅØ", Sign)}; !reflect.DeepEqual(got, want) {
 		t.Errorf("letters of other alphabets: %+v", got)
 	}
+	// A border is another line for each letter, at the same place, either
+	// right after it or after all of them. That is not a letter more.
+	var bordered, after []string
+	one := letters("0:00:10.00", "0:00:12.00", "HELLO")
+	for _, l := range one {
+		bordered = append(bordered, l, strings.Replace(l, "Dialogue: 0", "Dialogue: 1", 1))
+	}
+	for _, l := range one {
+		after = append(after, strings.Replace(l, "Dialogue: 0", "Dialogue: 1", 1))
+	}
+	for name, script := range map[string][]string{"each letter and its border": bordered, "the letters, then the borders": append(one, after...)} {
+		if got := Flatten(lines(script...)); !reflect.DeepEqual(got, []Cue{cue(10000, 12000, "HELLO", Sign)}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// The letters can come and go one shortly after the other. The sign is
+	// there when all of it is, and until all of it has gone.
+	var comes, shows []string
+	for i, r := range "OPEN" {
+		comes = append(comes, fmt.Sprintf(`Dialogue: 0,0:00:10.%d0,0:00:12.%d0,Sign,,0,0,0,,{\pos(%d,100)}%c`, i, i, 100+20*i, r))
+		shows = append(shows, fmt.Sprintf(`Dialogue: 0,0:00:10.00,0:00:12.00,Sign,,0,0,0,,{\move(%d,90,%d,100)\alpha&HFF&\t(%d,%d,\alpha&H00&)}%c`, 100+20*i, 100+20*i, 200*i, 200*i+100, r))
+	}
+	if got, want := Flatten(lines(comes...)), []Cue{cue(10300, 12300, "OPEN", Sign)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("letters that come one after the other: %+v", got)
+	}
+	if got, want := Flatten(lines(shows...)), []Cue{cue(10600, 12000, "OPEN", Sign)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("letters that are shown one after the other: %+v", got)
+	}
 	// What is left alone: single letters that are spoken (not pinned to a
 	// place), that are shown at other times, that are in different styles,
 	// or that do not stand together in the script.
@@ -651,8 +680,84 @@ func TestFlattenTakesASongFromTheLineItWasMadeFrom(t *testing.T) {
 		`Comment: 0,0:01:00.00,0:01:05.00,ED Kanji,,0,0,0,karaoke,{\k20}another {\k20}style`,
 		`Comment: 0,0:01:05.50,0:01:09.00,ED,,0,0,0,karaoke,{\k20}half a second {\k20}later`,
 	))
-	if want := []Cue{cue(60000, 65000, "la", Song), cue(60000, 65000, "li", Song)}; !reflect.DeepEqual(got, want) {
+	if want := []Cue{cue(60000, 65000, "la", Syllable), cue(60000, 65000, "li", Syllable)}; !reflect.DeepEqual(got, want) {
 		t.Errorf("syllables without the line they were made from: %+v", got)
+	}
+}
+
+// Where there is no such note, the syllables are told from the rest of the
+// song, its translation above all, so that they can be left out.
+func TestFlattenTellsSyllablesFromTheSong(t *testing.T) {
+	piece := func(from, to, style, effect string, x int, text string) string {
+		return fmt.Sprintf(`Dialogue: 0,%s,%s,%s,,0,0,0,%s,{\pos(%d,50)}%s`, from, to, style, effect, x, text)
+	}
+	romaji := func(effect string) (out []string) {
+		for i, s := range []string{"so", "ra", "no", "i", "ro"} {
+			// Each in two layers, and coming up a little after the one before.
+			for layer := 0; layer < 2; layer++ {
+				out = append(out, piece(fmt.Sprintf("0:00:01.%d0", i), "0:00:05.00", "OP Romaji", effect, 100+30*i, s))
+			}
+		}
+		return out
+	}
+	translation := `Dialogue: 0,0:00:01.00,0:00:05.00,OP English,,0,0,0,,The colour of the sky`
+	for name, song := range map[string][]string{"written by a program": romaji("fx"), "put in place by hand": romaji("")} {
+		got := Flatten(lines(append(song, translation)...))
+		want := []Cue{cue(1000, 5000, "The colour of the sky", Song), cue(1000, 5000, "so", Syllable), cue(1100, 5000, "ra", Syllable),
+			cue(1200, 5000, "no", Syllable), cue(1300, 5000, "i", Syllable), cue(1400, 5000, "ro", Syllable)}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, got, want)
+		}
+		if got, want := string(Plain(lines(append(song, translation)...))), "WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nThe colour of the sky\n"; got != want {
+			t.Errorf("%s, as a plain version: %q", name, got)
+		}
+	}
+	for name, c := range map[string]struct {
+		script []string
+		want   string // the roles, in order
+	}{
+		"one after the other, each for a moment": {[]string{piece("0:00:01.00", "0:00:01.30", "OP", "fx", 1, "so"), piece("0:00:01.30", "0:00:01.50", "OP", "fx", 2, "ra"), piece("0:00:01.55", "0:00:01.90", "OP", "fx", 3, "no")},
+			"syllable syllable syllable"},
+		"Japanese, a character each":           {[]string{piece("0:00:01.00", "0:00:05.00", "OP", "fx", 1, "空の"), piece("0:00:01.00", "0:00:05.00", "OP", "fx", 2, "色")}, "syllable syllable"},
+		"two rows of Japanese":                 {[]string{piece("0:00:01.00", "0:00:05.00", "OP", "", 1, "空の色を"), piece("0:00:01.00", "0:00:05.00", "OP", "", 1, "見上げて")}, "song song"},
+		"two lines of one word, one after the": {[]string{piece("0:00:01.00", "0:00:03.10", "OP", "", 1, "Flying"), piece("0:00:03.00", "0:00:05.00", "OP", "", 1, "higher")}, "song song"},
+		"a word alone":                         {[]string{piece("0:00:01.00", "0:00:03.00", "OP", "fx", 1, "Flying")}, "song"},
+		"whole lines a program wrote":          {[]string{piece("0:00:01.00", "0:00:05.00", "OP", "fx", 1, "The colour of the sky"), piece("0:00:01.00", "0:00:05.00", "OP", "fx", 1, "so far away")}, "song song"},
+		"words beside each other, no song":     {[]string{piece("0:00:01.00", "0:00:05.00", "Sign", "", 1, "Open"), piece("0:00:01.00", "0:00:05.00", "Sign", "", 50, "daily")}, "sign sign"},
+		"words of two styles":                  {[]string{piece("0:00:01.00", "0:00:05.00", "OP", "", 1, "Fly"), piece("0:00:01.00", "0:00:05.00", "ED", "", 50, "high")}, "song song"},
+		"not put anywhere":                     {[]string{`Dialogue: 0,0:00:01.00,0:00:05.00,OP,,0,0,0,,La`, `Dialogue: 0,0:00:01.00,0:00:05.00,OP,,0,0,0,,Li`}, "song song"},
+	} {
+		var roles []string
+		for _, c := range Flatten(lines(c.script...)) {
+			roles = append(roles, c.Role.String())
+		}
+		if got := strings.Join(roles, " "); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	// Somebody who says a word that is sung at that moment is still heard.
+	got := Flatten(lines(append(romaji("fx"), `Dialogue: 0,0:00:01.50,0:00:02.50,Default,,0,0,0,,no`)...))
+	if !slices.Contains(got, cue(1500, 2500, "no", Speech)) || !slices.Contains(got, cue(1200, 5000, "no", Syllable)) {
+		t.Errorf("a word that is said and sung at once: %+v", got)
+	}
+	// And one that is said and stands in the picture is one caption, speech.
+	got = Flatten(lines(piece("0:00:01.00", "0:00:03.00", "Sign", "", 1, "Open"), `Dialogue: 0,0:00:01.50,0:00:02.50,Default,,0,0,0,,Open`))
+	if want := []Cue{cue(1000, 3000, "Open", Speech)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a word that is said and is a sign: %+v", got)
+	}
+}
+
+// The plain version of a script is ready to be sent: WebVTT, whatever was
+// in the script.
+func TestPlain(t *testing.T) {
+	want := "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello, world\n\n00:00:03.000 --> 00:00:04.000\nBakery\n"
+	if got := string(Plain([]byte(script))); got != want {
+		t.Errorf("%q\nwant\n%q", got, want)
+	}
+	for _, none := range []string{"", "not a script at all", "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\p1}m 0 0 l 5 5"} {
+		if got := string(Plain([]byte(none))); got != "WEBVTT\n" {
+			t.Errorf("of %q: %q", none, got)
+		}
 	}
 }
 
