@@ -17,7 +17,8 @@ import (
 // newConvertEnv is a server with the real ffmpeg and one small film made for
 // the test: H.264 picture, two sound tracks (English Dolby, marked as the
 // main one, and Norwegian AAC), English subtitles inside the file and
-// Norwegian ones in a file beside it.
+// Norwegian ones in a file beside it. ffmpeg has said what it can do by the
+// time it is handed out.
 func newConvertEnv(t *testing.T) *env {
 	t.Helper()
 	ffmpeg, ffprobe := probe.FindFFmpeg(), probe.Find()
@@ -55,7 +56,9 @@ func newConvertEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	return &env{t: t, s: s, media: media}
+	e := &env{t: t, s: s, media: media}
+	converterAnswered(t, e)
+	return e
 }
 
 type playAnswer struct {
@@ -250,5 +253,50 @@ func TestSubtitleFilesBecomeWebVTT(t *testing.T) {
 	}
 	if got := string(srtToVTT([]byte("not a subtitle file at all"))); got != "WEBVTT\n\n" {
 		t.Errorf("rubbish in: %q", got)
+	}
+}
+
+// The reason says "picked for you" when the app chose the sound track, from
+// the viewer's settings or an earlier pick, and "you chose" only when the
+// viewer did so in this very play.
+func TestWhoChoseTheSoundIsSaidRight(t *testing.T) {
+	e := newConvertEnv(t)
+	c := e.setup()
+	e.s.InspectNow()
+	film := e.firstItem(c, "Test Film")
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	if w := e.do("PUT", "/api/prefs", remote, c, map[string]string{"audioLang": "no", "subLang": "", "subs": "off"}); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	for _, tc := range []struct {
+		body      any
+		says, not string
+	}{
+		{nil, "picked for you", "You chose"},
+		{map[string]any{"audio": 1}, "You chose", "picked for you"},
+	} {
+		var p playAnswer
+		decode(t, e.do("POST", "/api/items/"+film+"/play", remote, c, tc.body), &p)
+		if why := strings.Join(p.Plan.Reasons, " "); p.Plan.AudioTrack != 1 || !strings.Contains(why, tc.says) || strings.Contains(why, tc.not) {
+			t.Errorf("play with %v: sound track %d, for the reasons %q", tc.body, p.Plan.AudioTrack, p.Plan.Reasons)
+		}
+		e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+	}
+}
+
+// Whether a file has sound is left open until the file has been inspected.
+func TestAFileThatWasNotInspectedIsNotCalledSilent(t *testing.T) {
+	e := newEnv(t)
+	c := e.setup()
+	var p struct {
+		Plan struct {
+			Playable string
+			HasAudio *bool
+		}
+	}
+	w := e.do("POST", "/api/items/"+e.firstItem(c, "clip")+"/play", remote, c, nil)
+	decode(t, w, &p)
+	if w.Code != 200 || p.Plan.Playable != "unknown" || p.Plan.HasAudio != nil {
+		t.Errorf("play of a file that has not been inspected: %s", w.Body)
 	}
 }
