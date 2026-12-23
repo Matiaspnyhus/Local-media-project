@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/zip"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -90,7 +91,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // reveals nothing beyond "set up or not" and the caller's own sign-in.
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"setupDone": s.setupDone.Load(), "version": s.version, "user": nil}
-	if u := s.userFromRequest(r); u != nil {
+	u, err := s.userFromRequest(r)
+	if err != nil {
+		s.cannotSignIn(w, err)
+		return
+	}
+	if u != nil {
 		out["user"] = map[string]string{"name": u.Name, "role": u.Role}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -181,6 +187,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var id, hash string
 	err := s.db.QueryRow(`SELECT id, password_hash FROM users WHERE name = ?`, strings.TrimSpace(in.Name)).Scan(&id, &hash)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.cannotSignIn(w, err)
+		return
+	}
 	if err != nil {
 		// Spend the same effort as a real check, so a wrong user name
 		// and a wrong password look the same from outside.
@@ -194,7 +204,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.limiter.reset(ip)
 	if err := s.startSession(w, r, id); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not sign in.")
+		s.cannotSignIn(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

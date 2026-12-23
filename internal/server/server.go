@@ -410,7 +410,11 @@ func (s *Server) guard(rt Route) http.HandlerFunc {
 				return
 			}
 		case Session, Owner:
-			u := s.userFromRequest(r)
+			u, err := s.userFromRequest(r)
+			if err != nil {
+				s.cannotSignIn(w, err)
+				return
+			}
 			if u == nil {
 				writeErr(w, http.StatusUnauthorized, "Please sign in.")
 				return
@@ -436,23 +440,29 @@ func currentUser(r *http.Request) *User {
 	return u
 }
 
-func (s *Server) userFromRequest(r *http.Request) *User {
+// userFromRequest says who is asking, or nil if that is nobody who is signed
+// in. An error says that it cannot be found out: to be told to sign in would
+// then send people to look for the fault with themselves.
+func (s *Server) userFromRequest(r *http.Request) (*User, error) {
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
-		return nil
+		return nil, nil
 	}
 	var u User
 	var created int64
 	err = s.db.QueryRow(`SELECT u.id, u.name, u.role, s.id, s.created_at FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.revoked_at IS NULL`, auth.HashToken(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.SessionID, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if signInExpired(created) {
-		return nil
+		return nil, nil
 	}
 	u.SignInEnds = time.Unix(created, 0).Add(sessionLife).Unix()
-	return &u
+	return &u, nil
 }
 
 // signInExpired reports whether a sign-in made at created (in Unix
