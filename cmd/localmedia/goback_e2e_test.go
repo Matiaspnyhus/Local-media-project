@@ -1,11 +1,13 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -32,15 +34,34 @@ func buildReleased(t *testing.T, tag, out string) {
 		}
 		t.Skipf(why, args...)
 	}
-	src := t.TempDir()
-	archive := filepath.Join(src, "source.tar")
-	pack := exec.Command("git", "archive", "--format=tar", "-o", archive, tag)
+	pack := exec.Command("git", "archive", "--format=tar", tag)
 	pack.Dir = filepath.Join("..", "..") // from the top of the repository
-	if b, err := pack.CombinedOutput(); err != nil {
-		missing("the source of %s is not here: %v %s", tag, err, b)
+	var packed, said bytes.Buffer
+	pack.Stdout, pack.Stderr = &packed, &said
+	if err := pack.Run(); err != nil {
+		missing("the source of %s is not here: %v %s", tag, err, said.String())
 	}
-	if b, err := exec.Command("tar", "-xf", archive, "-C", src).CombinedOutput(); err != nil {
-		missing("the source of %s could not be unpacked: %v %s", tag, err, b)
+	src := t.TempDir()
+	for r := tar.NewReader(&packed); ; {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		b, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(src, filepath.FromSlash(h.Name))
+		os.MkdirAll(filepath.Dir(to), 0o755)
+		if err := os.WriteFile(to, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cmd := exec.Command("go", "build", "-ldflags", "-X main.version="+tag, "-o", out, "./cmd/localmedia")
 	cmd.Dir, cmd.Env = src, append(os.Environ(), "CGO_ENABLED=0")
