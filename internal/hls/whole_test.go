@@ -3,6 +3,7 @@ package hls
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -183,5 +184,60 @@ func TestAClipThatIsToBeTurnedStandsUpright(t *testing.T) {
 		if size := strings.TrimRight(strings.TrimSpace(string(out)), ","); err != nil || size != fmt.Sprintf("%d,%d", c.w, c.h) {
 			t.Errorf("%s: what comes out is %q (%v), want %d by %d and nothing about turning", what, size, err, c.w, c.h)
 		}
+	}
+}
+
+// Some do away with black bars by a note in the file that the edges of its
+// picture are not to be seen. An ffmpeg that goes by the note cuts them off,
+// and an older one shows the bars. Converted, the film is what the ffmpeg here
+// makes of it, and never what is left of the picture drawn out over the whole
+// frame.
+func TestAPictureWithoutItsBarsKeepsItsShape(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	dir := t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, name) }
+	runFfmpeg(t, ffmpeg, nil, "-f", "lavfi", "-i", "testsrc2=size=320x140:rate=25:duration=2", "-vf", "pad=320:180:0:20,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", in("bars.mkv"))
+	// ffmpeg has no way to write that note, so it is put in the place of
+	// those about the colours, which the picture has as well, with as much
+	// nothing after it as is left over.
+	film, err := os.ReadFile(in("bars.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := []byte{0x54, 0xBB, 0x81, 20, 0x54, 0xAA, 0x81, 20, 0xEC}
+	at := bytes.Index(film, []byte{0x55, 0xB0})
+	if at < 0 || at+3 > len(film) || int(film[at+2]&0x7f) < len(note) {
+		t.Fatal("there is no room for the note where it was looked for")
+	}
+	left := int(film[at+2]&0x7f) + 3 - len(note) - 1
+	copy(film[at:], append(append(note, 0x80|byte(left)), make([]byte, left)...))
+	if err := os.WriteFile(in("noted.mkv"), film, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size := func(p string) string {
+		out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height", "-read_intervals", "%+#1", "-of", "csv=p=0:nk=1", p).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimRight(strings.TrimSpace(string(out)), ",")
+	}
+	// The film as this ffmpeg shows it.
+	runFfmpeg(t, ffmpeg, nil, "-i", in("noted.mkv"), "-filter_complex", "[0:v:0]null[v]", "-map", "[v]", "-c:v", "ffv1", in("shown.mkv"))
+	spec, facts := convertSpec(t, ffprobe, in("noted.mkv"))
+	spec.AudioTrack = -1
+	got := convertedOnce(t, ffmpeg, spec)
+	want := size(in("shown.mkv"))
+	t.Logf("this ffmpeg shows a picture of %s", want)
+	if as := fmt.Sprintf("%d,%d", facts.Width, facts.Height); as != want || size(got) != want {
+		t.Errorf("a picture of %s is taken for one of %s, and is one of %s once converted", want, as, size(got))
+	}
+	for i, v := range alike(t, ffmpeg, got, in("shown.mkv"), 0, 20, 45) {
+		if v < sameFrame {
+			t.Errorf("picture %d is another one once converted (%.1f dB alike)", i, v)
+		}
+	}
+	if film, err := os.ReadFile(got); err != nil || bytes.Contains(film, []byte("clap")) || bytes.Contains(film, note[:3]) {
+		t.Errorf("what is sent tells the player to cut off the edges once more (%v)", err)
 	}
 }

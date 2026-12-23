@@ -45,10 +45,12 @@ type PictureFacts struct {
 	// the film has, or the nearest to it.
 	RateNum int64 `json:"rateNum"`
 	RateDen int64 `json:"rateDen"`
-	// Width and Height are the frame as stored, in pixels. SarNum:SarDen is
-	// the shape of one pixel (1:1 is square; DVDs and some broadcasts have
-	// pixels that are wider or narrower). Rotation is how far the picture is
-	// to be turned to stand upright, as phones record it: 0, 90, 180 or 270.
+	// Width and Height are the frame as stored, in pixels, less the edges
+	// that the file says are not to be seen, where ffmpeg goes by that.
+	// SarNum:SarDen is the shape of one pixel (1:1 is square; DVDs and some
+	// broadcasts have pixels that are wider or narrower). Rotation is how far
+	// the picture is to be turned to stand upright, as phones record it: 0,
+	// 90, 180 or 270.
 	Width    int `json:"width"`
 	Height   int `json:"height"`
 	SarNum   int `json:"sarNum"`
@@ -257,6 +259,10 @@ type probedPicture struct {
 			Rotation any `json:"rotation"`
 			DoVi     any `json:"dv_profile"`
 			DoViBase any `json:"dv_bl_signal_compatibility_id"`
+			Left     any `json:"crop_left"`
+			Right    any `json:"crop_right"`
+			Top      any `json:"crop_top"`
+			Bottom   any `json:"crop_bottom"`
 		} `json:"side_data_list"`
 	} `json:"streams"`
 	Format struct {
@@ -291,6 +297,21 @@ type probedPacket struct {
 	SideData   []struct {
 		Type string `json:"side_data_type"`
 	} `json:"side_data_list"`
+}
+
+// less returns how much is left of a side of the picture when its two ends
+// are cut off. A note that would leave nothing is no use to anybody.
+func less(side int, ends ...any) int {
+	rest := float64(side)
+	for _, end := range ends {
+		if n, ok := figure(end); ok && n > 0 {
+			rest -= math.Floor(n)
+		}
+	}
+	if rest < 1 {
+		return side
+	}
+	return int(rest)
 }
 
 // figure reads a value that ffprobe writes as a number, or as text.
@@ -421,6 +442,11 @@ func parsePicture(out []byte) (f PictureFacts, pictureEnd int64, err error) {
 			base, _ := figure(d.DoViBase)
 			f.DoVi, f.DoViBase = int(profile), max(0, min(int(base), 15))
 		}
+		// Some do away with black bars by a note in the file that they are
+		// not to be seen. An ffmpeg whose ffprobe reports the note has cut
+		// them off before the first step here gets to see a frame, and an
+		// older one knows nothing about it.
+		f.Width, f.Height = less(f.Width, d.Left, d.Right), less(f.Height, d.Top, d.Bottom)
 	}
 	if f.DoVi == 0 && said(frame.Transfer) == "" && f.Range == "pc" {
 		// Dolby Vision has its profile written on the file. Where that was
@@ -610,10 +636,10 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 	const (
 		entries = "packet=pts_time:stream=codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,color_range,color_space,color_primaries,color_transfer" +
 			",r_frame_rate,avg_frame_rate,start_time,duration:stream_tags=DURATION:format=format_name,start_time,duration"
-		// The notes beside the picture (how it is turned, and the kind of
-		// Dolby Vision), and what is marked on the first frame itself, which
-		// is decoded for it.
-		notes = ":stream_side_data=rotation,dv_profile,dv_bl_signal_compatibility_id" +
+		// The notes beside the picture (how it is turned, the kind of Dolby
+		// Vision, and edges that are not to be seen), and what is marked on
+		// the first frame itself, which is decoded for it.
+		notes = ":stream_side_data=rotation,dv_profile,dv_bl_signal_compatibility_id,crop_left,crop_right,crop_top,crop_bottom" +
 			":frame=interlaced_frame,top_field_first,pix_fmt,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type"
 	)
 	out, err := run("-read_intervals", "%+#1", "-show_entries", entries+notes)
