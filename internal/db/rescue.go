@@ -26,7 +26,8 @@ import (
 //
 // Only what was watched is fetched, and the accounts of people the copy
 // does not know, because what they watched would be nobody's without them.
-// The list of films is found again by looking at the folders.
+// The list of films is found again by looking at the folders. (Where there
+// is no copy, the folders themselves are fetched too: see withoutCopy.)
 
 // How much could still be read of what was watched after the copy was made
 // (see Note).
@@ -133,7 +134,7 @@ func (r *rescuer) all() error {
 		return err
 	}
 	defer r.joins.Close()
-	for _, part := range []func() error{r.accounts, r.progress, r.byPlace, r.kept} {
+	for _, part := range []func() error{r.accounts, r.folders, r.progress, r.byPlace, r.kept} {
 		if err := part(); err != nil {
 			return err
 		}
@@ -178,6 +179,23 @@ func (r *rescuer) accounts() error {
 			r.users[id] = true
 		}
 		return nil
+	})
+	return err
+}
+
+// folders brings the library folders where there was no copy to begin with.
+// (A copy has its own, and the owner knows which have been added since.)
+func (r *rescuer) folders() error {
+	if there, err := r.known(`SELECT id FROM libraries`); err != nil || len(there) > 0 {
+		return err
+	}
+	_, err := r.each("libraries", "id, name, path, created_at", func(v []any) error {
+		id, name, path, created := text(v[0]), text(v[1]), text(v[2]), number(v[3])
+		if !ids.Valid(id) || path == "" || created < 0 || created > r.latest {
+			return errSenseless
+		}
+		_, err := r.tx.Exec(`INSERT OR IGNORE INTO libraries(id,name,path,created_at) VALUES(?,?,?,?)`, id, name, path, created)
+		return err
 	})
 	return err
 }
