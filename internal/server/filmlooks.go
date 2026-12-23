@@ -151,7 +151,7 @@ func (l *filmLooks[T]) look(s *Server, k *filmLook[T], key string, f fileNow, do
 	case places <- struct{}{}:
 		close(k.begun)
 		ctx, cancel := context.WithTimeout(s.ctx, filmLookLimit)
-		k.what, k.err = do(ctx)
+		k.what, k.err = orLeave(s.ctx, func() (T, error) { return do(ctx) })
 		if k.err != nil && ctx.Err() != nil {
 			// It was cut short, by the clock or by the program closing.
 			// Whatever ffprobe said last, that is not about the file.
