@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -318,5 +319,71 @@ func TestLive(t *testing.T) {
 	eps, err := c.Season(ctx, show.ID, 1)
 	if !ok || err != nil || len(eps) != 7 || eps[0].Name != "Pilot" {
 		t.Fatalf("%+v %v %d", show, err, len(eps))
+	}
+}
+
+// The owner corrects the name of a film while titles are being looked up.
+// The answer for its old name must not be stored for it.
+func TestAFilmRenamedWhileTitlesAreLookedUp(t *testing.T) {
+	f := newFake(t)
+	media, data := t.TempDir(), t.TempDir()
+	for i, name := range []string{"Amelie (2001).mkv", "The Matrix (1999).mkv", "Nothing Known Of (1950).mkv"} {
+		content := strings.Repeat(string(rune('a'+i))+"xyz", 2000+i)
+		if err := os.WriteFile(filepath.Join(media, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := db.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	lib, err := library.Add(d, media)
+	if err != nil {
+		t.Fatal(err)
+	}
+	look := func() {
+		if _, err := library.Scan(d, lib); err != nil {
+			t.Error(err)
+		}
+	}
+	look()
+	d.Exec(`UPDATE items SET created_at=created_at-10 WHERE title='Amelie'`) // that one is looked up first
+	var once sync.Once
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() {
+			os.Rename(filepath.Join(media, "The Matrix (1999).mkv"), filepath.Join(media, "Quiet Harbour (2011).mkv"))
+			os.Rename(filepath.Join(media, "Nothing Known Of (1950).mkv"), filepath.Join(media, "The Matrix (1999).mkv"))
+			look()
+		})
+		f.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	c := New("shortkey").WithBases(front.URL+"/3", front.URL+"/img")
+	round := func(found, notFound int) {
+		t.Helper()
+		sum, err := Enrich(context.Background(), d, c, filepath.Join(data, "artwork"))
+		if err != nil || sum.Found != found || sum.NotFound != notFound {
+			t.Errorf("%+v %v, want %d found and %d not", sum, err, found, notFound)
+		}
+	}
+	title := func(file string) (title string) {
+		d.QueryRow(`SELECT i.title FROM items i JOIN versions v ON v.item_id=i.id JOIN files f ON f.version_id=v.id WHERE f.rel_path=?`, file).Scan(&title)
+		return title
+	}
+	lookedUp := func(file string) (state int) {
+		d.QueryRow(`SELECT i.lookup_state FROM items i JOIN versions v ON v.item_id=i.id JOIN files f ON f.version_id=v.id WHERE f.rel_path=?`, file).Scan(&state)
+		return state
+	}
+	round(1, 0) // the other two are not called that any more
+	if got := title("Quiet Harbour (2011).mkv"); got != "Quiet Harbour" {
+		t.Errorf("Quiet Harbour is listed as %q", got)
+	}
+	round(1, 1) // now they are asked about by their new names
+	if got := title("Quiet Harbour (2011).mkv"); got != "Quiet Harbour" {
+		t.Errorf("Quiet Harbour is listed as %q", got)
+	}
+	if n := lookedUp("The Matrix (1999).mkv"); n != 1 {
+		t.Errorf("the film that is The Matrix by now: %d, want it found", n)
 	}
 }
