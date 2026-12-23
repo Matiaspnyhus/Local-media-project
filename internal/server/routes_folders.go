@@ -115,13 +115,10 @@ func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {
 // done something with it.
 func (s *Server) lookThrough(id string) library.ScanResult {
 	var res library.ScanResult
-	err := s.looking(func(ctx context.Context) error {
-		res = s.lookAt(ctx, []string{id})
-		return nil
+	s.looking(func(ctx context.Context) (err error) {
+		res, err = s.lookAt(ctx, []string{id})
+		return err
 	})
-	if err != nil {
-		s.cannot("look for new films", err)
-	}
 	// What is in this one may bear on the others: a film may have been
 	// moved from one to the other.
 	s.lookAllSoon()
@@ -141,11 +138,9 @@ func (s *Server) handleAddLibrary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Choose a folder.")
 		return
 	}
-	var id string
-	var err error
-	s.changing(func() { id, err = library.Add(s.db, in.Folder) })
+	id, err := library.AddWith(s.ctx, s.db, in.Folder, s.change)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, inFull(err))
+		s.refused(w, "add a folder to the library", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "scan": s.lookThrough(id)})
@@ -158,14 +153,13 @@ func (s *Server) handleRemoveLibrary(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	err := sql.ErrNoRows
 	if ids.Valid(id) {
-		s.changing(func() { err = library.Remove(s.db, id) })
+		err = s.change(func() error { return library.Remove(s.db, id) })
 	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, http.StatusNotFound, "That folder is not in the library.")
 	case err != nil:
-		s.cannot("take a folder out of the library", err)
-		writeErr(w, http.StatusInternalServerError, "The folder could not be taken out of the library. Nothing was changed.")
+		s.refused(w, "take a folder out of the library", err)
 	default:
 		s.log.Printf("a folder was taken out of the library")
 		s.lookAllSoon()
@@ -192,7 +186,7 @@ func (s *Server) handleLibraryMoved(w http.ResponseWriter, r *http.Request) {
 	var c library.Comparison
 	err := sql.ErrNoRows
 	if ids.Valid(id) {
-		s.changing(func() { c, err = library.MoveTo(s.ctx, s.db, id, in.Folder, in.Anyway) })
+		c, err = library.MoveToWith(s.ctx, s.db, id, in.Folder, in.Anyway, s.change)
 	}
 	refuse := func(text string, mayInsist bool) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": text, "known": c.Known, "found": c.Found, "mayInsist": mayInsist})
@@ -205,7 +199,7 @@ func (s *Server) handleLibraryMoved(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, library.ErrFewFound):
 		refuse(fmt.Sprintf("Only %d of the %d films and episodes of this folder are in the place you chose, so nothing was changed. If that is the right place all the same, the others will be taken for deleted.", c.Found, c.Known), true)
 	case err != nil:
-		writeErr(w, http.StatusBadRequest, inFull(err))
+		s.refused(w, "note where a library folder is now", err)
 	default:
 		s.log.Printf("a library folder is in another place now")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "known": c.Known, "found": c.Found, "scan": s.lookThrough(id)})
@@ -241,12 +235,28 @@ func (s *Server) handleTryAgain(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	res, err := s.lookAtAll()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "Local Media could not look for new films just now. Try again.")
+		writeErr(w, http.StatusInternalServerError, s.because("Local Media could not look for new films just now", err))
 		return
 	}
 	s.inspectSoon()
 	s.enrichSoon()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "scan": res, "away": s.foldersAway()})
+}
+
+// refused answers a change of the library folders that was not made. What the
+// owner can do something about, they are told as package library says it. In
+// all other cases the folder is not at fault, and must not be said to be.
+func (s *Server) refused(w http.ResponseWriter, do string, err error) {
+	var no library.Refusal
+	switch {
+	case errors.As(err, &no):
+		writeErr(w, http.StatusBadRequest, inFull(no))
+	case s.ctx.Err() != nil:
+		writeErr(w, http.StatusServiceUnavailable, "Local Media is being closed. Nothing was changed.")
+	default:
+		s.cannot(do, err)
+		writeErr(w, http.StatusInternalServerError, s.because("That could not be done, and nothing was changed", err))
+	}
 }
 
 // inFull makes a whole sentence of an error that is written for people, as
