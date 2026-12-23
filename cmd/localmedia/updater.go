@@ -126,6 +126,9 @@ func (u *updater) Status() server.UpdateStatus {
 		LastFrom: st.From, LastTo: st.To, LastResult: st.Result, LastProblem: st.Problem, LastAt: st.At,
 		CanUndo: u.enabled && st.Result == "ok" && st.To == version && update.HasPrevious(u.installDir),
 	}
+	if out.Problem == "" && st.Result == "ok" {
+		out.Problem = st.Problem // going back did not work, see goback.go
+	}
 	if u.available != nil {
 		out.Available = u.available.Version
 		out.Waiting = u.waiting
@@ -381,34 +384,6 @@ func (u *updater) handOver(state update.State, staged string) error {
 	return undo(problem)
 }
 
-// Undo implements server.Updater: go back to the version before the last
-// update. The database backup is only restored if that update changed the
-// database's layout, since the earlier version could not read it otherwise.
-func (u *updater) Undo() error {
-	st := u.Status()
-	if !st.CanUndo {
-		return errors.New("there is no earlier version to go back to")
-	}
-	dataDir := u.app.opts.dataDir
-	state := update.ReadState(dataDir)
-	u.app.next = func() error {
-		if err := update.Rollback(u.installDir); err != nil {
-			return err
-		}
-		if state.SchemaBefore != db.SchemaVersion() {
-			if err := update.RestoreDatabase(state.DBBackup, filepath.Join(dataDir, db.FileName)); err != nil {
-				return err
-			}
-		}
-		state.Result = "undone"
-		update.WriteState(dataDir, state)
-		_, err := spawn(u.exe, u.childArgs())
-		return err
-	}
-	u.app.stop()
-	return nil
-}
-
 func (u *updater) childArgs() []string {
 	var args []string
 	for _, a := range os.Args[1:] {
@@ -456,6 +431,7 @@ func (u *updater) started() {
 		st.Result = "ok"
 		update.WriteState(dataDir, st)
 	}
+	stillHere(dataDir)
 	if !u.enabled {
 		return
 	}
