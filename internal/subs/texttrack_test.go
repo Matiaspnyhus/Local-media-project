@@ -207,6 +207,23 @@ func TestACopyOfATextTrackCutShortIsNoticed(t *testing.T) {
 	if _, _, err := read(spoiled); at < 8 || !errors.Is(err, errNotWhole) {
 		t.Errorf("a caption that overruns its group: %v", err)
 	}
+	// A caption that is whole, and after it something that is not: in the
+	// caption's own group (its length, of which three bytes are missing), or
+	// in the cluster (another group, which would go on beyond its end).
+	block := element(idBlock, []byte{0x81, 0, 0, 0}, []byte("Four"))
+	copyWith := func(cluster []byte) []byte {
+		return append(element(idEBML, element(0x4282, []byte("matroska"))),
+			element(idSegment, element(idTracks, element(idTrackEntry, element(idCodecID, []byte("S_TEXT/UTF8")))), element(idCluster, cluster))...)
+	}
+	if _, list, err := read(copyWith(element(idBlockGroup, block))); err != nil || len(list) != 1 {
+		t.Fatalf("one caption: %+v, %v", list, err)
+	}
+	if _, _, err := read(copyWith(element(idBlockGroup, block, []byte{idBlockLength, 0x84, 1}))); !errors.Is(err, errNotWhole) {
+		t.Errorf("a group that is not whole: %v", err)
+	}
+	if _, _, err := read(copyWith(append(element(idBlockGroup, block), idBlockGroup, 0x90, 0))); !errors.Is(err, errNotWhole) {
+		t.Errorf("a cluster that is not whole: %v", err)
+	}
 	// Damaged anywhere, it is read without stumbling, whatever comes of it.
 	for at := 0; at < len(whole); at++ {
 		spoiled := append([]byte{}, whole...)
