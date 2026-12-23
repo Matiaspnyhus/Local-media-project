@@ -180,6 +180,10 @@ func TestAFullDiskIsNotBlamedOnTheFolder(t *testing.T) {
 	if n := e.notices(c)["saving"]; !strings.Contains(n.Text, "is full") {
 		t.Errorf("the first screen says %+v", n)
 	}
+	// A film that was moved cannot be found again as long as that lasts.
+	film := e.firstItem(c, "clip")
+	rename(t, filepath.Join(e.media, "clip.mp4"), filepath.Join(e.media, "clip again.mp4"))
+	full(e.says(404, "POST", "/api/items/"+film+"/play", c, nil))
 	full(e.says(500, "POST", "/api/libraries", c, map[string]string{"folder": more}))
 	full(e.says(500, "DELETE", "/api/libraries/"+id, c, nil))
 	moved := filepath.Join(t.TempDir(), "moved")
@@ -197,6 +201,7 @@ func TestAFullDiskIsNotBlamedOnTheFolder(t *testing.T) {
 	}
 
 	// There is room again.
+	rename(t, filepath.Join(e.media, "clip again.mp4"), filepath.Join(e.media, "clip.mp4"))
 	run(`PRAGMA max_page_count=1000000`)
 	e.later(saveEvery)
 	e.s.saveIfDue()
@@ -207,5 +212,20 @@ func TestAFullDiskIsNotBlamedOnTheFolder(t *testing.T) {
 	decode(t, e.do("POST", "/api/libraries/scan", remote, c, nil), &out)
 	if out.Scan.Added != 1 {
 		t.Errorf("the new film: %+v", out.Scan)
+	}
+}
+
+// Windows: another drive has the letter now, and there is a folder of the
+// same name on it. The film is not in it, and has not been moved either.
+func TestAFilmWhoseLetterHasAnotherDrive(t *testing.T) {
+	e, c := showEnv(t)
+	film := e.firstItem(c, "clip")
+	rename(t, filepath.Join(e.media, "clip.mp4"), filepath.Join(t.TempDir(), "clip.mp4"))
+	if _, err := e.s.db.Exec(`UPDATE libraries SET away_since=1, away_why=?`, library.Another); err != nil {
+		t.Fatal(err)
+	}
+	why := e.says(404, "POST", "/api/items/"+film+"/play", c, nil)
+	if !strings.Contains(why, "Another drive has the letter") || strings.Contains(why, "deleted") {
+		t.Errorf("Play says %q", why)
 	}
 }
