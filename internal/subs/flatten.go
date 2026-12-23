@@ -457,21 +457,8 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 		pieces  []part
 		drawing bool   // between {\p1} and {\p0} the "text" is pen movements
 		now     look   // how letters are drawn at this place in the text
-		seen    []span // when they are seen, drawn so
-		changed bool   // it is not how the line began
+		gone    []span // when they are not seen, drawn so
 	)
-	// change ends a piece of the text: what follows is drawn in another way.
-	change := func(how func()) {
-		if !changed {
-			seen, changed = []span{{0, dur}}, true
-		}
-		if b.Len() > 0 {
-			pieces = append(pieces, part{b.String(), seen})
-			b.Reset()
-		}
-		how()
-		seen = now.seen(dur)
-	}
 	for i := 0; i < len(raw); {
 		c := raw[i]
 		switch {
@@ -495,8 +482,12 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 			var over *span
 			for _, tag := range strings.Split(raw[i+1:i+end], `\`)[1:] {
 				tag = strings.TrimSpace(tag)
+				name, said := tag, ""
+				if cut := strings.IndexAny(tag, "&( ,"); cut >= 0 {
+					name, said = tag[:cut], tag[cut:]
+				}
 				during := over
-				if times, ok := strings.CutPrefix(tag, "t("); ok {
+				if _, times, ok := strings.Cut(said, "("); ok && name == "t" {
 					time, ok := turnTime(times, dur)
 					if !ok {
 						time = span{dur, dur} // it never comes to it
@@ -506,49 +497,30 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 				if strings.Contains(tag, ")") {
 					over = nil
 				}
-				name, said := tag, ""
-				if cut := strings.IndexAny(tag, "&( ,"); cut >= 0 {
-					name, said = tag[:cut], tag[cut:]
-				}
 				switch {
 				case name == "pos" || name == "move":
 					if place := strings.Split(strings.Trim(said, "() "), ","); !l.pinned && len(place) > 1 {
 						l.x, l.y = readNumber(place[0]), readNumber(place[1])
 					}
 					l.pinned = true
-				case strings.HasPrefix(tag, "alpha"):
-					change(func() {
-						for _, a := range []*through{&now.fill, &now.outline, &now.shadow} {
-							a.turn(tag[len("alpha"):], during)
+				case now.follow(tag, during, dur):
+					karaoke = karaoke || karaokeTag.MatchString(tag)
+					// What follows is a piece of its own if it is seen at
+					// other times than what stands before it.
+					if is := now.gone(dur); !slices.Equal(is, gone) {
+						if b.Len() > 0 {
+							pieces = append(pieces, part{b.String(), rest(gone, dur)})
+							b.Reset()
 						}
-					})
-				case strings.HasPrefix(tag, "1a"):
-					change(func() { now.fill.turn(tag[2:], during) })
-				case strings.HasPrefix(tag, "3a"):
-					change(func() { now.outline.turn(tag[2:], during) })
-				case strings.HasPrefix(tag, "4a"):
-					change(func() { now.shadow.turn(tag[2:], during) })
-				case strings.HasPrefix(tag, "bord"):
-					change(func() { now.noOutline = during == nil && takesAway(tag[4:]) })
-				case strings.HasPrefix(tag, "shad"):
-					change(func() { now.noShadow = during == nil && takesAway(tag[4:]) })
-				case strings.HasPrefix(tag, "fad"):
-					// Only the first of these in a line counts.
-					if f := readFade(tag[3:]); f.set && !now.fade.set {
-						change(func() { now.fade = f })
+						gone = is
 					}
-				case strings.HasPrefix(tag, "r"):
-					// "\r": everything back to what the style says.
-					change(func() { now = look{fade: now.fade} })
-				case karaokeTag.MatchString(tag):
-					karaoke = true
-				case strings.HasPrefix(tag, "p") && name != "pos" && !strings.HasPrefix(tag, "pbo"):
+				case strings.HasPrefix(tag, "p") && !strings.HasPrefix(tag, "pbo"):
 					// "\p" with a number above 0 begins a drawing; with 0,
 					// less, or no number it ends one. The number is read as
 					// the programs that draw these scripts read it: as far
 					// as it is one, whatever follows it ("\p1.5", "\p1)").
 					// "\pos" and "\pbo" are other things.
-					drawing = leadingNumber(tag[1:]) > 0
+					drawing = readNumber(argument(tag[1:])) >= 1
 				}
 			}
 			i += end + 1
@@ -570,43 +542,17 @@ func plainText(raw string, dur int64) (l scriptLine, karaoke bool) {
 			i++
 		}
 	}
-	if !changed {
+	if pieces == nil && gone == nil {
 		l.text = tidy(b.String()) // as in nearly every line there is
 		return l, karaoke
 	}
-	l.fill(append(pieces, part{b.String(), seen}), dur)
+	l.fill(append(pieces, part{b.String(), rest(gone, dur)}), dur)
 	return l, karaoke
-}
-
-// takesAway says whether what follows "\bord" or "\shad" is a number that
-// takes the outline or the shadow away. (Without one it is as the style has
-// it.)
-func takesAway(said string) bool {
-	v, err := strconv.ParseFloat(strings.TrimSpace(said), 64)
-	return err == nil && v <= 0
 }
 
 // karaokeTag matches the instructions that time a line's syllables to
 // music: \k, \K, \kf, \ko and \kt, each followed by a number.
 var karaokeTag = regexp.MustCompile(`^(k[fot]?|K)\s*\d`)
-
-// leadingNumber reads the whole number a text begins with, after any
-// spaces, and returns 0 if it begins with none.
-func leadingNumber(s string) int {
-	s = strings.TrimLeft(s, " \t")
-	negative := strings.HasPrefix(s, "-")
-	if negative || strings.HasPrefix(s, "+") {
-		s = s[1:]
-	}
-	n := 0
-	for i := 0; i < len(s) && s[i] >= '0' && s[i] <= '9' && n < 1000000; i++ {
-		n = n*10 + int(s[i]-'0')
-	}
-	if negative {
-		return -n
-	}
-	return n
-}
 
 // Words that makers of scripts put in the names of styles for lines that
 // are not speech. Signs are looked for first: "Song Title" and "ED Credits"
