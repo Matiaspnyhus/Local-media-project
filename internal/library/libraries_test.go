@@ -155,6 +155,66 @@ func TestAFolderIsTakenOutAndPutBack(t *testing.T) {
 	h.marked(map[string]string{"ann Films/Three (2003).mkv": "", "ann TV/Other Show S01E01.mkv": "watched"})
 }
 
+// A folder is taken out before the fingerprints of its films have been
+// taken: they are new, or a first version has stored them. It comes back
+// under another name.
+func TestAFolderTakenOutBeforeItsFilmsHaveAFingerprint(t *testing.T) {
+	h := newHouse(t, "Films")
+	h.film("Films/One (2001).mkv", "one")
+	h.film("Films/Two (2002).mkv", "two")
+	h.film("Films/Three (2003).mkv", "three")
+	h.write("Films/tiny.mkv", []byte("next to nothing"))
+	h.look()
+	for _, f := range []string{"One (2001)", "Two (2002)", "Three (2003)", "tiny"} {
+		h.watch("ann", "Films/"+f+".mkv")
+	}
+	h.d.Exec(`UPDATE files SET fingerprint='', print_size=-1, print_mtime=-1`)
+	h.takeOut("Films")
+	h.move("Films", "New drive/Films")
+	h.film("New drive/Films/Two (2002).mkv", "another film of that name")
+	h.move("New drive/Films/Three (2003).mkv", "New drive/Films/Three/Three (2003).mkv")
+	h.add("New drive/Films")
+	h.look()
+	h.marked(map[string]string{
+		"ann New drive/Films/One (2001).mkv":         "watched",
+		"ann New drive/Films/Two (2002).mkv":         "",
+		"ann New drive/Films/Three/Three (2003).mkv": "", // nothing tells that it is the same
+		"ann New drive/Films/tiny.mkv":               "",
+	})
+}
+
+// While its folder is out, an episode gets a better copy, or the episodes
+// get other numbers. Which it was shows by where the old copy is now: a copy
+// of it in another library folder says nothing.
+func TestAnEpisodeThatChangedWhileItsFolderWasOut(t *testing.T) {
+	h := newHouse(t, "Backup", "TV")
+	h.film("TV/Good Show S01E01.mkv", "s1e1")
+	h.film("TV/Good Show S01E02.mkv", "s1e2")
+	h.film("TV/Good Show S01E03.mkv", "s1e3")
+	h.look()
+	h.watch("ann", "TV/Good Show S01E01.mkv")
+	h.watch("ann", "TV/Good Show S01E02.mkv")
+	h.copy("TV/Good Show S01E01.mkv", "Backup/holiday.mkv", true)
+	h.look()
+	h.takeOut("Backup")
+	h.takeOut("TV")
+	h.film("TV/Good Show S01E01.mkv", "s1e1, a better copy")
+	h.move("TV/Good Show S01E03.mkv", "TV/Good Show S01E04.mkv")
+	h.move("TV/Good Show S01E02.mkv", "TV/Good Show S01E03.mkv")
+	h.film("TV/Good Show S01E02.mkv", "one that was left out")
+	h.add("Backup")
+	h.look("Backup")
+	h.add("TV")
+	h.look()
+	h.marked(map[string]string{
+		"ann Backup/holiday.mkv":      "watched",
+		"ann TV/Good Show S01E01.mkv": "watched",
+		"ann TV/Good Show S01E02.mkv": "",
+		"ann TV/Good Show S01E03.mkv": "watched",
+		"ann TV/Good Show S01E04.mkv": "",
+	})
+}
+
 // A film can be in two library folders, as one item with two copies or as
 // two items. What was watched of it counts for the copy that stays.
 func TestAFilmThatIsInAnotherFolderToo(t *testing.T) {

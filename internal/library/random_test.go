@@ -39,6 +39,7 @@ func randomLife(t *testing.T, seed uint64) {
 		content string
 		marked  bool   // it must be shown as watched
 		seen    string // where a look saw it last, "" for never
+		was     string // the content it replaced, for a better copy that no look has seen
 	}
 	files := map[string]file{}
 	watched := map[string]bool{} // contents that may be shown as watched
@@ -135,11 +136,33 @@ func randomLife(t *testing.T, seed uint64) {
 		}
 		for p, f := range files {
 			open[f.content] = open[f.content] || f.seen != p && moved[f.content] > 1 && isEpisode(p)
+			// A better copy of an episode, and the old one turns up
+			// somewhere else: it may as well be that the episodes have been
+			// given other numbers.
+			for q, g := range files {
+				if f.seen == "" && f.was != "" && isEpisode(p) && g.content == f.was && g.seen != q {
+					open[f.content] = true
+				}
+			}
 		}
 		for p, f := range files {
 			f.marked = !open[f.content]
 			files[p] = f
 		}
+	}
+	// together lists the files that are one film with the one at p, as far
+	// as the library has seen them where they are.
+	together := func(p string) (all []string) {
+		if folder, rel, _ := strings.Cut(p, "/"); !here[folder] || count(t, h.d, `SELECT count(*) FROM files WHERE library_id=? AND rel_path=? AND missing=0`, h.libs[folder], rel) == 0 {
+			return nil
+		}
+		for q, f := range files {
+			folder, rel, _ := strings.Cut(q, "/")
+			if f.seen == q && here[folder] && count(t, h.d, `SELECT count(*) FROM files f JOIN versions v ON v.id=f.version_id WHERE f.library_id=? AND f.rel_path=? AND f.missing=0 AND v.item_id=?`, h.libs[folder], rel, h.item(p)) > 0 {
+				all = append(all, q)
+			}
+		}
+		return all
 	}
 	check := func() {
 		t.Helper()
@@ -200,7 +223,7 @@ func randomLife(t *testing.T, seed uint64) {
 				continue
 			}
 			h.copy(p, q, r.IntN(2) == 0)
-			files[q] = renamed(file{files[p].content, files[p].marked, ""}, q)
+			files[q] = renamed(file{files[p].content, files[p].marked, "", ""}, q)
 			did("copy %s to %s", p, q)
 		case n < 50 && len(files) > 3: // deleted
 			p := pick()
@@ -238,7 +261,7 @@ func randomLife(t *testing.T, seed uint64) {
 			h.film(p, c)
 			// (If it has been renamed since the folder was taken out of the
 			// library, nobody can know what it is.)
-			files[p] = file{c, files[p].marked && files[p].seen == p, ""}
+			files[p] = file{c, files[p].marked && files[p].seen == p, "", files[p].content}
 			watched[c] = true // whether it was marked by another copy of the old one is not known here
 			did("better %s: %s", p, c)
 			look("Films", "More")
@@ -246,6 +269,11 @@ func randomLife(t *testing.T, seed uint64) {
 			p, q := pick(), pick()
 			if p == q || h.off(p, drives) || h.off(q, drives) {
 				continue
+			}
+			// (If one of them has a copy, that one is counted as watched
+			// with whatever is now in the place of the other.)
+			for _, x := range append(together(p), together(q)...) {
+				watched[files[x].content] = true
 			}
 			h.move(p, "x")
 			h.move(q, p)
@@ -259,7 +287,7 @@ func randomLife(t *testing.T, seed uint64) {
 				// taken for a better copy of it.
 				watched[files[x].content] = true
 				if files[x].seen == "" || between {
-					files[x] = file{files[x].content, false, files[x].seen}
+					files[x] = file{files[x].content, false, files[x].seen, ""}
 				}
 			}
 			did("exchange %s and %s", p, q)
@@ -274,12 +302,9 @@ func randomLife(t *testing.T, seed uint64) {
 			}
 			h.watch("ann", p)
 			watched[files[p].content] = true
-			for q, f := range files { // those that are one film with it
-				folder, rel, _ := strings.Cut(q, "/")
-				if f.seen == q && count(t, h.d, `SELECT count(*) FROM files f JOIN versions v ON v.id=f.version_id WHERE f.library_id=? AND f.rel_path=? AND f.missing=0 AND v.item_id=?`, h.libs[folder], rel, h.item(p)) > 0 {
-					files[q] = file{f.content, true, f.seen}
-					watched[f.content] = true
-				}
+			for _, q := range together(p) {
+				files[q] = file{files[q].content, true, q, ""}
+				watched[files[q].content] = true
 			}
 			did("watch %s: %s", p, files[p].content)
 		case n < 84: // a look at some moment
