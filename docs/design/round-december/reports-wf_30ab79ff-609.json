@@ -1,0 +1,811 @@
+{
+ "find:cast": {
+  "report": "GOOGLE CAST STARTED BY THE PC: WHAT WAS FOUND (23 December 2026)\n\nSHORT ANSWER\nThe idea holds for TVs with Google Cast: Chromecast, Google TV and Android TV sets (Sony, TCL, Philips, Xiaomi), some Vizio, and LG sets of recent years. The PC finds the TV, tells it to open Google's ready-made player (the \"default media receiver\", app id CC1AD845) and gives it an address on the PC. The phone only talks to the PC, so any browser works, the phone may sleep, no Google script is needed and the page stays plain http.\nI wrote such a sender in Go with no new dependency: about 425 lines for finding and talking. It found, started, paused, jumped, changed volume and stopped a stand-in TV here. NOTHING was tried on a real TV.\nThree things in our server would stop it today: the chunk list has no small master list, there are no CORS headers, and subtitles and posters need the sign-in cookie.\nGoogle documents its SDKs, not this wire protocol. It is known from published source code and has worked for other programs for years, but Google has never promised it.\n\n1. HOW OTHERS DO IT\npychromecast (used by Home Assistant and catt), go-chromecast, node-castv2, go2tv and VLC all do the same: mDNS to find, TLS on port 8009, small protobuf frames with JSON inside, open an app, send LOAD with an http address. None needs a Google account or key. The sender may check that the TV is genuine; Chrome does, pychromecast, go-chromecast and go2tv do not.\n\n2. THE PROTOCOL\n\nFinding TVs\n- Ask by mDNS (to 224.0.0.251:5353) for PTR _googlecast._tcp.local, class 0x8001 (\"answer me directly\"), from an ordinary UDP port, once per network card. Repeat every second or so until something answers. No need to listen on 5353. Worked here against the mDNS library Home Assistant uses; go2tv asks real devices the same way.\n- Answer: SRV = host and port, A = address, TXT = id (permanent key), fn (name), md (model), ca (abilities, a sum), rs (what is running), st (1 = something runs).\n- ca: 1 shows pictures, 4 plays sound, 32 is a group. Offer only devices with bit 1. Groups are sound only, use a port other than 8009, and can move to another device.\n- Windows: ask on every card separately; go2tv had to fix exactly this for PCs with VPN, Hyper-V or Docker. With several cards set IP_MULTICAST_IF (not tried here). Our installer's firewall rule names the program without limiting the protocol, so it should cover the answers.\n- Do not keep polling device details: Home Assistant noted dropped frames on Android TVs.\n- Offer typing the TV's number address by hand for networks that block mDNS.\n\nConnection\n- TCP + TLS to the SRV port; the certificate is self-signed, so skip checking. Accept private addresses only.\n- Our own address for the links is the local end of this connection (conn.LocalAddr()).\n- Frame = 4 bytes length (big end first) + message, at most 65,536 bytes. Fields: 1 version (number, 0), 2 source, 3 destination, 4 namespace, 5 payload type (number, 0 = text), 6 text. Fields 1 and 5 MUST be written although they are 0 (08 00 and 28 00). Reading: skip unknown fields.\n- Test vector, CONNECT from sender-0 to receiver-0:\n000000580800120873656e6465722d301a0a72656365697665722d30222875726e3a782d636173743a636f6d2e676f6f676c652e636173742e74702e636f6e6e656374696f6e280032127b2274797065223a22434f4e4e454354227d\n\nMessages (JSON; requestId is a number of ours that comes back in the answer; 0 = sent unasked)\nNamespaces start with urn:x-cast:com.google.cast.\n- tp.connection: {\"type\":\"CONNECT\"} first to receiver-0, later separately to the app's transportId. CLOSE from the transportId = the app ended.\n- tp.heartbeat: PING / PONG both ways, about every 5 s.\n- receiver (to receiver-0): GET_STATUS; LAUNCH {appId}; STOP {sessionId}; SET_VOLUME {volume:{level 0..1}} or {volume:{muted}}. Answer RECEIVER_STATUS: applications[{appId, displayName, sessionId, transportId, statusText, isIdleScreen}], volume{level, muted, controlType, stepInterval}, isActiveInput, isStandBy. controlType \"fixed\" = hide the volume. LAUNCH_ERROR = refused. LAUNCH_STATUS USER_PENDING_AUTHORIZATION = the TV is asking the person on its screen: show \"Allow it on the TV\" and wait up to 2 minutes.\n- media (to transportId): LOAD, PLAY, PAUSE, STOP, SEEK {currentTime, resumeState PLAYBACK_START or PLAYBACK_PAUSE}, EDIT_TRACKS_INFO {activeTrackIds}, GET_STATUS. All but LOAD and GET_STATUS need mediaSessionId.\n- MEDIA_STATUS: playerState IDLE / LOADING / BUFFERING / PLAYING / PAUSED, idleReason FINISHED / CANCELLED / INTERRUPTED / ERROR, currentTime, supportedMediaCommands. It may be partial: merge it. Count the position on by the clock.\n- Failure: LOAD_FAILED {detailedErrorCode} (104 not supported, 301 chunk not fetched, 311/312 list not fetched, 411/412 list not understood), LOAD_CANCELLED, INVALID_REQUEST.\n\nLOAD to send:\n{\"type\":\"LOAD\",\"sessionId\":\"..\",\"autoplay\":true,\"currentTime\":1525.5,\"activeTrackIds\":[1],\"media\":{\"contentId\":\"http://<PC>/hls/<token>/master.m3u8\",\"contentType\":\"application/x-mpegURL\",\"streamType\":\"BUFFERED\",\"duration\":6000,\"hlsSegmentFormat\":\"fmp4\",\"hlsVideoSegmentFormat\":\"fmp4\",\"metadata\":{\"metadataType\":1,\"title\":\"..\",\"images\":[{\"url\":\"..\"}]},\"textTrackStyle\":{\"backgroundColor\":\"#00000000\",\"foregroundColor\":\"#FFFFFFFF\",\"edgeType\":\"OUTLINE\",\"edgeColor\":\"#000000FF\"},\"tracks\":[{\"trackId\":1,\"type\":\"TEXT\",\"subtype\":\"SUBTITLES\",\"trackContentId\":\"..vtt\",\"trackContentType\":\"text/vtt\",\"language\":\"en\",\"name\":\"English\"}]}}\nSeries: metadataType 2 with seriesTitle, season, episode.\n\nOrder: connect, CONNECT, GET_STATUS. If CC1AD845 already runs, join it. If another app plays, name it and ask before taking over. Otherwise LAUNCH, CONNECT to transportId, LOAD. Give a LOAD at least 30 s: one tester saw the first picture after 9.5 s on a Sony TV.\n\nWhen things change\n- Someone else takes over: IDLE + INTERRUPTED, then CLOSE, then RECEIVER_STATUS with another app. Save the place, tell the phone, do not fight back. Our own second LOAD also gives INTERRUPTED for the old session: compare mediaSessionId.\n- TV off or network gone: usually just silence. After 12 s without a word treat it as gone (tried here). Reconnect after 5 s, then ever slower; look the address up again by id; if the same sessionId still runs, CONNECT to its transportId and carry on.\n- A stick with its own power can play on while the TV is dark: isStandBy true or isActiveInput false. Pause then, or the film is marked as watched. (Home Assistant shows this as \"off\"; pausing is my advice.)\n- When our program stops, just drop the connection. Do not send CLOSE: Home Assistant users report since November 2026 that films and radio stop when it does.\n- Volume on the TV's remote arrives as an unasked RECEIVER_STATUS.\n\n3. WHAT THE DEFAULT RECEIVER TAKES\n\nStill offered? Nothing found says CC1AD845 is being withdrawn. Home Assistant and pychromecast use it today. Against it: go2tv left it in April 2026 for a receiver of its own, because the progress bar could stay on the picture; pychromecast has the same complaint from 2020 to 2022 on Chromecast with Google TV (pressing Home first helped); one July 2026 report of a loudspeaker where it never opened. One article claims new firmware blocks other senders; I found nothing to confirm it.\nMoving target: during 2026 Google changed the player inside to Shaka Player 4.15 for HLS (Google's notes, seen only through a search engine: finished 9 September with 4.15.56; Shaka's own list says 4.15 is what Cast uses).\n\nTried here with exactly that player (Shaka 4.15.56 in the installed Chrome 158; chunks cut like ours: sound and picture together, times +1 s; page and media on different addresses):\n- Our list as it is today does NOT play: error 3014. With a bare list the player works out the codecs itself and then forgets the sound. This is a fault in that player version.\n- With one small list in front it plays:\n#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"avc1.640028,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=23.976,CLOSED-CAPTIONS=NONE\nindex.m3u8\nHome Assistant serves such a list \"only for Chromecast compatibility\". Take CODECS from the real file.\n- CLOSED-CAPTIONS=NONE matters: without it the player always fetches chunk 0 first, even when starting at 25 s, which would start our converter twice.\n- The +1 s shift does no harm: position counts from 0, outside WebVTT with plain film times is in step (use the address without ?shift). Start place and jumps ask for exactly the right chunk.\n- A chunk that takes 7 s is fine. One that takes 12 s is given up at 10 s, asked for once more, then playback ends (error 1003). A 503 is retried once, sooner than Retry-After says; a second one ends it. So make the header and first chunk BEFORE sending LOAD or SEEK: the PC is the sender, it can.\n- Without CORS on list and chunks nothing plays. Without it on subtitles the film plays without them. No preflight, Range or HEAD was seen; Google's pages ask to allow Content-Type, Accept-Encoding and Range, so answer OPTIONS and HEAD anyway.\n\nPlain http: fine. Chromium's code for Cast devices says mixed content is always allowed for Cast and forces home-network access on \"so that media can be streamed from a local media server\". Use the number address, not a name.\n\nPicture (Google's table, read only through search summaries; check before relying on it):\n- 1st/2nd generation: H.264 High to level 4.1 (1080p30 or 720p60)\n- 3rd: H.264 4.2 (1080p60)\n- Ultra: H.264 4.2, HEVC Main/Main10 5.1 (4K60)\n- Chromecast with Google TV: H.264 5.1 (4K30), HEVC 5.1 (4K60)\n- Google TV Streamer: H.264 5.2 (4K60), HEVC 5.1 (4K60)\n- Nest Hub: H.264 4.1 (720p60)\nHEVC in HLS only in fragmented MP4. The default receiver cannot be asked what it or the screen can do (HDR included), so: known model = use the table; unknown = H.264, 1080p, normal colour, at most level 4.1.\n\nSound: inside our chunks only AAC with two channels. Jellyfin found that AC-3, E-AC-3, Opus and MP3 inside video chunks are refused, and that AAC 5.1 is not supported. Surround is possible only from a complete MP4 file, if the TV's sound path takes it. Our stereo AAC fits.\nAnother sound track needs a new LOAD at the same place. Subtitles switch without one.\nSubtitles: WebVTT; the TV keeps a 5% margin. go2tv saw on a real device that percentage positions misbehave; whole line numbers work. Styled and picture subtitles must be burned in.\n\nHow long it stays: Google's checklist asks receivers to close after 5 minutes idle and 20 minutes paused. Whether the default one keeps to that is unmeasured. Plan for the TV going home during a long pause: keep the place, and on Play open the player again.\n\n4. WHAT OUR PROGRAM WOULD NEED\n- The small master list, for TVs only.\n- Access-Control-Allow-Origin: * on /hls/, the signed file address and signed subtitles only; OPTIONS allowed there (today refused).\n- Signed addresses without a cookie for subtitles and poster.\n- The address in LOAD is shown to every other sender on the network (MEDIA_STATUS goes to all). So it must open one film only and die with the session. The 12 h limit is short for a film paused overnight.\n- A line of retreat as in VLC: if LOAD fails, try the next more converted form and remember it for that TV (fits M4's lessons). If LOAD fails and our server saw no request from the TV, say \"the TV cannot reach this PC\" (firewall or other network). That was the cause for a go2tv user with an LG TV whose screen showed only the logo.\n- A TV session counts as someone watching (keeps the PC awake), saves the place from MEDIA_STATUS, starts the next episode with a new LOAD.\n- Keep to the default receiver. An own one needs registration with Google ($5) and a page on the public internet. The \"Cast button in Chrome\" in M9 needs https and Google's script; this route replaces it.\n\n5. THE IPHONE BY ITSELF\nSafari has AirPlay, not Cast. Chrome on iPhone cannot cast from web pages (Google's own setup page, seen through a search summary). Only store apps with Google's iOS kit can. So on an iPhone browser, asking the PC is the only way to a Cast TV.\n\n6. LICENCE AND NAMES\nGoogle's extra terms cover use of its SDK; we would use none. I found no Google text that allows or forbids a hand-made sender. The programs read are free (MIT, BSD, Apache-2.0; Jellyfin's receiver GPL). Google's name rules: not in the app's title; say \"Google Cast is a trademark of Google LLC\". Advice: write \"TVs with Google Cast\" and draw our own icon.\n\n7. WHAT CAN BE PROVEN WITHOUT A TV\n- In go test: a fake TV in Go for start, joining, takeover, silence, refused format, end of film, restart.\n- In the browser test: our real /hls addresses in Shaka 4.15.56 (test only, Apache-2.0). It found the list fault above, and is the most useful test.\n- At GitHub: MattiasBuelens/chromecast-emulator runs Google's unmodified receiver script in ordinary Chrome (needs www.gstatic.com). Closest to the truth.\n- openchromecast (MIT) really plays, through mpv or VLC, but not with Google's code. riddlemd/Chromecast-Emulator (MIT, .NET) copies the protocol.\n- The Android TV emulator holds Google's own receiver, but its video decoders are reported to fail.\nOnly a real TV shows: being found over Wi-Fi, picture and sound at each quality, HDR, surround, the stuck progress bar, switching on and off, a whole evening without a stop. go2tv met stalls in a third of casts that no stand-in would have shown.\n\n8. WHAT TO TELL THE OWNER\n\"Your phone can ask the PC to start a film on a TV with Google Cast. This has only been tried against a make-believe TV. Whether a real one finds the PC and plays well can only be seen on a real one, so it is marked 'not yet tried on a real TV'.\" It does not cover Samsung, older LG, Apple TV or Roku.\n\nFILES (scratch folder, may be cleared; copy what is wanted)\n/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/exp-go/castprobe/cast.go, mdns.go, main.go (the sender)\n/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/standin.py (stand-in TV)\n/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp3.cjs (bare list), shaka-exp4.cjs, shaka-exp5.cjs, shaka-exp6.cjs (player tests)\nNo project file was changed.",
+  "facts": [
+   {
+    "claim": "A sender written by hand in Go, standard library only (cast.go 234 lines, mdns.go 191 lines), found a stand-in TV by mDNS, connected by TLS, opened app CC1AD845, loaded, paused, jumped, switched subtitles off, set volume and stopped. The stand-in was written by me; its messages were read with pychromecast's protobuf code, and pychromecast 14.0.10 also worked against it.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/exp-go/castprobe and /tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/standin.py",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The hand-made frame for CONNECT has the same bytes as the reference protobuf code produces; leaving out field 1 (value 0) makes the message incomplete.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/bytes.py with pychromecast's cast_channel_pb2",
+    "sure": "tried here"
+   },
+   {
+    "claim": "TVs announce _googlecast._tcp with id, fn, md, ca, rs, st; ca bit 1 = shows pictures, 4 = sound, 32 = group.",
+    "source": "pychromecast discovery.py (https://github.com/home-assistant-libs/pychromecast), Chromium media_sink_util.cc and cast_device_capability.h",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "pychromecast takes any port other than 8009 for a group; it named the stand-in on port 28021 a group.",
+    "source": "pychromecast 14.0.10 run here",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Asking from an ordinary UDP port with 'answer me directly' is enough; python-zeroconf answered. go2tv asks this way, through hashicorp/mdns, on each network card separately.",
+    "source": "Run here; https://github.com/hashicorp/mdns client.go; https://github.com/alexballas/go2tv devices/chromecast_discovery.go",
+    "sure": "tried here"
+   },
+   {
+    "claim": "go2tv 2.0.1 (29 January 2026) fixed finding Chromecasts on Windows PCs with several network adapters (VPN, Hyper-V, Docker).",
+    "source": "go2tv changelog, https://github.com/alexballas/go2tv",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Our installer's firewall rule allows incoming traffic for the program on private and domain networks without limiting the protocol, so it should cover the UDP answers. Not tried on Windows.",
+    "source": "packaging/installer.iss line 214",
+    "sure": "my inference"
+   },
+   {
+    "claim": "The sender needs no Google identity; pychromecast, go-chromecast and go2tv skip checking the TV's certificate and send no challenge.",
+    "source": "Source of those three programs",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Chrome waits at most 2 minutes for an app to open, and knows the states in which the TV first asks the person on its screen (USER_PENDING_AUTHORIZATION, USER_NOT_ALLOWED).",
+    "source": "Chromium components/media_router/common/providers/cast/channel/cast_message_util.cc and related files",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Takeover gave IDLE/INTERRUPTED, CLOSE, then another app in RECEIVER_STATUS, and the sender saw all three; a silent TV was noticed after 12 s; a refused format came back as LOAD_FAILED 104. The stand-in imitates what VLC and pychromecast expect, not a recorded TV.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/exp-go (standin-*.log, sender-*.log)",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Our present kind of list (media list only, sound and picture in the same chunks) does not play in Shaka 4.15.56: error 3014, because the player drops the sound codec when it sets up the buffer. Seen in desktop Chrome 158, not on a TV.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp3.cjs; Shaka v4.15.56 lib/media/segment_utils.js and media_source_engine.js",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The same chunks play with a one-entry master list in front, with or without CODECS.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp4.cjs and shaka-exp6.cjs",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Home Assistant serves such a one-entry master list with CODECS, described as used only for Chromecast compatibility, and plays its muxed fragmented MP4 on the default receiver with hlsVideoSegmentFormat fmp4.",
+    "source": "https://github.com/home-assistant/core homeassistant/components/stream/hls.py and cast/media_player.py (dev branch, read today)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "CLOSED-CAPTIONS=NONE in the master list stops the player from fetching chunk 0 before a start in the middle.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp5.cjs; Shaka v4.15.56 lib/hls/hls_parser.js",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Chunk times shifted by 1 s do no harm: position counts from 0 and outside WebVTT cues keep their plain film times. Start at 25 s and jumps ask for the right chunk at once.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp4.cjs and shaka-exp6.cjs",
+    "sure": "tried here"
+   },
+   {
+    "claim": "With Shaka's default settings a chunk not answered within 10 s is given up, asked for once more, then playback ends with error 1003; 7 s is fine. A 503 is retried once after about 0.6 s although Retry-After said 1 s.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp5.cjs; Shaka v4.15.56 lib/net/backoff.js",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Without Access-Control-Allow-Origin on the list nothing plays (error 1002); without it on the subtitles the film plays without them. No preflight, Range or HEAD request was seen.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/cast-by-pc/scripts/shaka-exp.cjs and shaka-exp4.cjs",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Shaka's own list of maintained branches says v4.15 is in use by the Cast Application Framework.",
+    "source": "https://github.com/shaka-project/shaka-player maintained-branches.md (read today)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Google made Shaka the default for HLS in the receiver during 2026, with the rollout finished on 9 September 2026 (SDK 3.0.0156, Shaka 4.15.56); another summary gives 18 May 2026 as the start. Read only through search summaries, the pages could not be opened.",
+    "source": "https://developers.google.com/cast/docs/release-notes ; https://developers.google.com/cast/docs/web_receiver/shaka_migration ; https://groups.google.com/g/cast-sdk-announcements/c/TrgmyVN2rFQ",
+    "sure": "one report"
+   },
+   {
+    "claim": "Jellyfin's receiver must announce fragmented MP4 (hlsSegmentFormat and hlsVideoSegmentFormat), otherwise such lists never start.",
+    "source": "https://github.com/jellyfin/jellyfin-chromecast commit a8b6b29, 18 September 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "AC-3 and E-AC-3 inside fragmented MP4 HLS are refused by the receiver, as are Opus and MP3 when the sound is inside the video chunks; from a complete MP4 file AC-3 and E-AC-3 can be passed through.",
+    "source": "jellyfin-chromecast commit bc567fd, 25 September 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "AAC 5.1 is not supported by Google Cast; Jellyfin limits AAC to two channels, citing Google's issue tracker.",
+    "source": "jellyfin-chromecast source, citing issuetracker.google.com 69112577 and 330548743",
+    "sure": "one report"
+   },
+   {
+    "claim": "Cast devices always allow http media on an https page, and home-network access is forced on so that media can be streamed from a local media server. This is today's Chromium code; devices in use may run older versions.",
+    "source": "https://github.com/chromium/chromium chromecast/browser/cast_web_contents_impl.cc lines 695-699 and cast_content_browser_client.cc lines 871-879",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The TV's web engine keeps WebVTT text 5% away from the edges.",
+    "source": "Chromium chromecast/browser/cast_content_browser_client.cc line 515",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "On a real Chromecast percentage positions in WebVTT misplace the text; whole line numbers work.",
+    "source": "go2tv commit 572aa52, 26 November 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "Picture limits by model as listed in the report (H.264 4.1 for 1st/2nd generation up to H.264 5.2 and HEVC 5.1 for the Google TV Streamer). Read only through search summaries, partly of translated pages.",
+    "source": "https://developers.google.com/cast/docs/media",
+    "sure": "one report"
+   },
+   {
+    "claim": "go2tv replaced the default receiver by its own on 15 April 2026, ten days after a workaround for the playback overlay staying on the picture.",
+    "source": "go2tv commits 0c28be0 and e92ea07",
+    "sure": "one report"
+   },
+   {
+    "claim": "The overlay of the default receiver stays on Chromecast with Google TV until dismissed; pressing Home before casting avoids it.",
+    "source": "https://github.com/home-assistant-libs/pychromecast/issues/431 (2020 to 2022)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Music and radio on Cast devices stop when Home Assistant disconnects or restarts; a proposed repair of 18 December 2026 no longer sends CLOSE while stopping.",
+    "source": "https://github.com/home-assistant/core/issues/191584",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Since about mid November 2026 the Cast part 3.74 on Google TV Streamer and Shield no longer reports what most other apps play; going back to 3.72 or the factory version helped.",
+    "source": "https://github.com/home-assistant/core/issues/193360",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "On a Nest Audio loudspeaker opening CC1AD845 from pychromecast never finished, while Google's own apps worked.",
+    "source": "https://github.com/home-assistant-libs/pychromecast/issues/1247 (13 July 2026)",
+    "sure": "one report"
+   },
+   {
+    "claim": "An LG TV accepted go2tv through Cast but showed only the logo until the PC's firewall let the media port in.",
+    "source": "https://github.com/alexballas/go2tv/issues/152 (June 2026)",
+    "sure": "one report"
+   },
+   {
+    "claim": "LG sets have Google Cast since 2024: 2024 models and some 2023 ones by update; pychromecast added the 2023 model OLED65C37LA in December 2026.",
+    "source": "https://9to5google.com/2024/10/14/lg-2023-tvs-google-cast-update/ (search summary); pychromecast const.py",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Google's design checklist asks receivers to close after 5 minutes idle and 20 minutes paused. On two TVs a home-made receiver following it closed after about 5 minutes; the 20 minutes were not tested, and the default receiver was not measured. The same tester saw HLS show its first picture after 9.5 s on a Sony TV.",
+    "source": "https://github.com/home-assistant/frontend/pull/57016",
+    "sure": "one report"
+   },
+   {
+    "claim": "Home Assistant shows a Cast device as off when isActiveInput is false. From this I conclude that a stick can play on while the TV is dark, and that we should pause then.",
+    "source": "Home Assistant cast/media_player.py line 879",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Every other sender on the home network can read the media address we hand to the TV, because MEDIA_STATUS with the media part goes to all connected senders.",
+    "source": "Message definitions in pychromecast and Chromium",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Casting from web pages does not work in Chrome on iPhone, and Google's web kit needs an https page. Read only through search summaries.",
+    "source": "https://developers.google.com/cast/docs/web_sender",
+    "sure": "one report"
+   },
+   {
+    "claim": "The default receiver needs no registration; an own receiver needs a developer account with a one-time $5 fee; the extra terms cover use of the SDK; Google Cast must not be in an app's title and needs a trademark line. Read only through search summaries.",
+    "source": "https://developers.google.com/cast/docs/registration ; https://developers.google.com/cast/docs/terms ; https://developers.google.com/cast/docs/ux_guidelines",
+    "sure": "one report"
+   },
+   {
+    "claim": "pychromecast, node-castv2 and go2tv are MIT, catt BSD 2-Clause, go-chromecast and Shaka Player Apache-2.0, Jellyfin's receiver GPL.",
+    "source": "Licence files in the repositories",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "MattiasBuelens/chromecast-emulator (MIT) runs Google's unmodified receiver script in ordinary Chrome. Read, not run here.",
+    "source": "https://github.com/MattiasBuelens/chromecast-emulator",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The Android TV emulator contains Google's receiver but cannot prove itself genuine, so Google's own apps refuse it; emulator video decoders are said to fail.",
+    "source": "https://github.com/yukarikaname/openchromecast docs/reverse-engineering.md and docs/TROUBLESHOOTING.md",
+    "sure": "one report"
+   },
+   {
+    "claim": "go2tv met stalls on real receivers in about a third of casts when fragments of a single fragmented MP4 were 1 s long, repaired with 8 s fragments. That was not HLS, but shows what stand-ins miss.",
+    "source": "go2tv commits a647dc1 and e80c8c5, 26 November 2026",
+    "sure": "one report"
+   }
+  ],
+  "unknown": [
+   "Anything about a real TV: none was available. Being found over Wi-Fi, picture, sound, HDR, surround, switching on and off and long playing are all untested.",
+   "Google's own pages (developers.google.com, groups.google.com) could not be opened from here; their content is known only through search summaries. They would have to be allowed in the session's network settings to check the model table, the release notes and the terms first-hand.",
+   "Which settings Google's default receiver gives the Shaka player (waiting time, retries, how it places subtitles), and whether every device got the new player. My 10-second limit is Shaka's own default, not measured on a TV.",
+   "Whether the fault with the bare list also shows on a TV. It was seen in desktop Chrome with the same player version; the small master list avoids the question.",
+   "How long the default receiver really stays when idle or paused. One Google tracker entry (282046056) speaks of 10 minutes with pictures on Chromecast with Google TV.",
+   "Whether the stuck progress bar still happens on the default receiver today, and on which devices.",
+   "Whether Google permits hand-made senders: no text for or against was found. One article (remio.ai) says firmware of June 2026 blocks them; nothing confirms it.",
+   "What TVs with Cast built in (Sony, TCL, Philips, LG, Vizio) can play: no table was found, and the default receiver cannot be asked.",
+   "Whether HEVC, 4K and HDR in our kind of chunks play properly. The browser here cannot test HEVC, and only small H.264 pictures were tried.",
+   "Finding TVs from a Windows PC with several network cards, and through the Windows firewall: only one Linux card was tried.",
+   "The state of the first Chromecast: Google ended updates in 2023; one search summary spoke of an end after the last quarter of 2026, a second search did not confirm it.",
+   "Whether the Android TV emulator at GitHub could prove a start on Google's real default receiver. Promising, not tried; its video decoders are reported to fail.",
+   "Google's real receiver script in the MattiasBuelens emulator was not run here, because it needs www.gstatic.com."
+  ]
+ },
+ "find:network-tvs": {
+  "report": "HANDING ONE FILM TO ONE TV OVER THE HOME NETWORK (UPnP / DLNA \"media renderer\")\nState of 23 December 2026. Nothing in the project was changed. \"UMS\" = Universal Media Server.\n\nSHORT ANSWER\n\n1. The way is still alive. Samsung, LG, Sony, Philips, Panasonic and Hisense sets of the last ten years answer to it, new ones included, and at least one recent TCL. Roku has no such receiver. For Fire TV sticks the claims contradict each other and I found no proof, so treat them as no. Do not count on an Xbox. Kodi takes it once two switches are on.\n2. Beyond AirPlay AND Cast together it adds little. My estimate: 10 to 20 of 100 homes with a smart TV in Europe, under 10 in the US, shrinking every year, almost none for a TV bought new today.\n3. News that matters for the whole plan: since April 2026 Samsung TVs are getting Google Cast (built into 2026 models; 2024 and 2025 models, perhaps some of 2023, by update). \"Samsung has no Cast\" is out of date.\n4. If the PC does the sending and cannot speak AirPlay, the picture turns round: this is then the PC's only way to Samsung sets before about 2023/24, LG sets before about 2022 to 2024, and most Hisense, Panasonic and new Philips sets. My rough guess is four in ten sets in Europe. So its worth hangs on whether AirPlay from the PC proves possible.\n5. It is the simplest of the three: no pairing, no secrets, plain web requests with a little XML. I wrote a controller (472 lines, Go's own library only, builds for Windows, Mac and Linux) and ran it against gmediarender, an independent program that plays the part of a TV. Finding, playing, pausing, jumping, volume, the end, and films without a known end worked. That shows the recipe below is right. It shows nothing about any real TV.\n6. It is not dependable by nature: TVs may say things that are not true, and each make has habits. The good programs are mostly lists of such habits.\n\n1. WHICH TVS\n\nSAMSUNG, 2016 to 2026: yes. UMS keeps what real sets say about themselves (\"Samsung TV DMR\") for models from 2016 to 2025, and the 2026 names are in its search pattern. A forum post says Samsung removed it by 2021; those records contradict it.\n- Takes MP4, MKV, TS, AVI, WMV; H.264 and HEVC; AAC, AC-3, E-AC-3; AV1 on the better sets from 2021. No DTS and no DivX since 2019.\n- Asks on its screen: General > External Device Manager > Device Connection Manager > Access Notification (off / first time only / always), with a list of devices.\n- Habits: sends two HEAD questions; some sets refuse the film's description when it is fully escaped; for the 2018 QLED sets UMS sends no description at all; may accept Play right after an end and stay stopped; goes deaf for about 10 s if asked for the place in the last moments; calls MKV video/x-mkv.\n\nLG webOS, to 2026: yes (\"LG WebOSTV DMRplus\"; UMS has a profile for 2025 and later).\n- H.264, HEVC, AV1, VP9. DTS only on sets of 2016-19 and 2023-24.\n- I found no trustworthy source for a question on the screen.\n- Habits: looks into the film before answering Play, so allow 45 s; can hang in TRANSITIONING; its port changes, so search again each time; answers 701 to Stop when idle; one report that it does not follow a redirect.\n\nSONY BRAVIA (Android/Google TV): yes. Sony's guide has a \"Renderer\" page with access control (automatic, or per device).\n- UMS sends newer sets no DLNA flags. One report: handed an HLS film, the screen stays black.\n\nPANASONIC: Viera sets yes. The Fire TV sets got it by firmware of 29 April 2025 (I read only an excerpt).\n- After a stop with the TV's own remote it refuses everything with 705 until it is sent Stop. The 2019 GX800 is sent no description by UMS.\n\nPHILIPS: yes, on from the factory (\"Digital Media Renderer - DMR\"), on Android and on the new Titan OS.\n- Habits: identity not stable; up to 30 Mbit/s in UMS; Titan sometimes answers Stop with 501. One set crashed after a film started.\n\nHISENSE VIDAA (now called \"V\"): yes. The best measured one (one set, used daily):\n- Asks on the screen before a pushed film, and a jump made while it asks is lost.\n- Reports place 0 for the whole of an endless film.\n- Sometimes refuses once and accepts the second try; may stay paused after a jump; 30 Mbit/s stutters on its Wi-Fi.\n\nTCL: one Google TV model (C655) has it, known from a security report. Those sets have Cast anyway.\n\nROKU: its player only fetches from servers. Its other door (ECP) is limited by default since Roku OS 14.1.\nXBOX: press reports say the maker's Media Player app was withdrawn in June 2026.\nKODI: takes nearly everything after \"services.upnp\" and \"services.upnprenderer\" are turned on; both are off at first.\nToshiba, Telefunken, Sharp, Xiaomi and others: no current evidence.\n\n2. THE PROTOCOL\n\nFINDING. Send this by UDP to 239.255.255.250:1900, from every home IPv4 address of the PC, from any port except 1900 (an LG was found only after go2tv stopped sending from 1900). Hop limit 2, two or three times 100 ms apart, then listen 3 s. Every line ends with CR LF, and an empty line closes it:\nM-SEARCH * HTTP/1.1\nHOST: 239.255.255.250:1900\nMAN: \"ssdp:discover\"\nMX: 2\nST: urn:schemas-upnp-org:device:MediaRenderer:1\nSend it again with ST: ssdp:all, because some makes answer under another name. The answer looks like a web answer; use LOCATION and USN.\nIn Go: net.ListenConfig with a Control function that sets IP_MULTICAST_IF and IP_MULTICAST_TTL through syscall. It builds for Windows but was not run there.\n\nDESCRIPTION. GET the LOCATION (4 s, at most 256 KiB). It is XML: friendlyName, manufacturer, modelName, modelDescription, UDN, serviceList, and devices inside devices. Take the device that has a serviceType beginning urn:schemas-upnp-org:service:AVTransport: and its RenderingControl and ConnectionManager. controlURL is relative to LOCATION. Typical places: Samsung :9197/dmr, Sony :52323/dmr.xml, Hisense :38400/MediaServer/rendererdevicedesc.xml, LG \"/\" on a changing port. Remember UDN, make, model and last address; try the old address and a new search side by side.\n\nTHE CALLS. POST to the control address:\nContent-Type: text/xml; charset=\"utf-8\"\nSOAPACTION: \"urn:schemas-upnp-org:service:AVTransport:1#Play\"\n<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:Play xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play></s:Body></s:Envelope>\nUse the service type exactly as the description gives it. Fields in this order, InstanceID 0 first:\n- AVTransport: SetAVTransportURI (CurrentURI, CurrentURIMetaData); Play (Speed=1); Pause; Stop; Seek (Unit=REL_TIME, Target=HH:MM:SS); GetTransportInfo gives CurrentTransportState; GetPositionInfo gives TrackDuration, TrackURI, RelTime.\n- RenderingControl: GetVolume (Channel=Master); SetVolume (Channel=Master, DesiredVolume); GetMute, SetMute (DesiredMute 0/1). The largest volume stands in the service's own description, usually 100.\n- ConnectionManager, without InstanceID: GetProtocolInfo gives Sink.\nStates: STOPPED, PLAYING, PAUSED_PLAYBACK, TRANSITIONING, NO_MEDIA_PRESENT.\nRefusals: HTTP 500 with errorCode. 701 not possible now, 704 format, 705 locked, 710/711 jump, 714 wrong type, 716 not found, 501 failed. Do not trust the numbers: the stand-in accepted a jump to \"soon\", a jump past the end, and volume 250.\n\nWHAT THE TV TAKES. Sink is a list with commas (one after a backslash belongs to the entry), each entry protocol:network:type:extra. Use it as a hint only: go2tv compares just \"video\" since September 2026, because TVs leave out formats they play. An empty list means: try anyway. It is useful for choosing the name the TV knows (video/x-mkv or video/x-matroska).\n\nTHE FILM'S DESCRIPTION, escaped once more inside CurrentURIMetaData:\n<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:sec=\"http://www.sec.co.kr/\"><item id=\"1\" parentID=\"0\" restricted=\"1\"><dc:title>TITLE</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo=\"http-get:*:video/mp4:DLNA.ORG_OP=01;DLNA.ORG_CI=0\" duration=\"1:52:10.000\">ADDRESS</res></item></DIDL-Lite>\nIf refused, try less escaping (plain quotation marks), then an empty description. My advice: an address without \"&\" that ends in .mp4, .mkv or .ts.\n\nTHE ORDER\n1. Ask the state. If something else is playing, ask the person first.\n2. Send Stop only if it is not idle; wait up to 3 s. Ignore a refusal of Stop.\n3. SetAVTransportURI, then Play. If Play gives no answer in 45 s, do not repeat it; ask the state.\n4. Call it running only when OUR server has been asked for the film and the place has moved. The stand-in said PLAYING for an address that answered 404 and went on saying so.\n5. Start in the middle by a jump after it really runs, not before.\n6. If no request arrives within about 3 s, the phone should say: \"Look at the TV, it may be asking whether to allow this.\"\n7. If it stays paused after a jump, send Play again.\n8. The next episode is a new start by the PC. Do not use SetNextAVTransportURI at first.\n\nSERVING THE FILE ITSELF. HEAD and GET; byte ranges (200, 206, 416); Content-Length; the right type; no redirect; and\ntransferMode.dlna.org: Streaming\ncontentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\nGo changes the spelling of these names unless they are put into the header map directly. Go's ServeContent does ranges and HEAD correctly.\n\nSOUND AND SUBTITLES. The protocol has no call to choose a sound track; another track means sending a film that contains only that one. For subtitles, Samsung takes an SRT address either in the description (sec:CaptionInfoEx) or in the header CaptionInfo.sec when it asks with getCaptionInfo.sec: 1; UMS uses that header for Philips too. Elsewhere it is not dependable: burn them into the picture. Any change is a new address plus a jump.\n\n3. A FILM THAT MUST BE CONVERTED (no known end)\n\n- Form: MPEG-TS with H.264 (8 bit, at most 1080p) and stereo AAC, or AC-3. It is the common choice in go2tv, UMS and the small programs that were measured on real sets. Type video/mpeg; UMS uses video/vnd.dlna.mpeg-tts for LG and newer Sony.\n- Answer 200, no Content-Length, Accept-Ranges: none, contentFeatures with OP=00 and CI=1, Connection: close. In Go, setting Transfer-Encoding: identity sends it without chunks (tried). The stand-in took both kinds.\n- HEAD gets the same headers and must not start the converter.\n- Expect several GETs for one film: a TV may look, close and ask again. A new GET replaces the old converter.\n- A jump is Stop, a new address that begins there, Set, Play.\n- No pacing is needed: a TV that has enough stops reading, and that holds the converter back.\n- The program's own chunk method can be reused: TS chunks from one ffmpeg run joined without one break in the counters, and the stand-in played joined TS and joined fMP4 sent at converter speed. TS is the safer choice for TVs.\n- After a long pause the TV may drop the connection. My advice: on Play, start again at the saved place.\n- Without time-based jumping (OP=10, which UMS offers) the TV's own remote cannot jump in a converted film.\n\n4. HOW FAR THE REPORTED PLACE CAN BE TRUSTED\n\n- It is never sent by itself; ask once a second, state first, then place.\n- Whole seconds. It may be NOT_IMPLEMENTED, empty or nonsense (the stand-in reported \"soon\"); all of these mean \"not known\".\n- After a jump the TV repeats your wish at once, before it is there.\n- In an endless film it counts from the start of that address (stand-in), or stays 0 (the Hisense). So place = where the address begins + reported time, and the PC keeps its own clock that runs only while the state is PLAYING.\n- Some sets go to 0 just before STOPPED. Never save 0, nor anything read at or after STOPPED.\n- Do not ask in the last 3 s (Samsung).\n- STOPPED near the end means finished; elsewhere it means someone stopped it. Ignore STOPPED before the first PLAYING (up to 30 s) and gaps of about 1.2 s between films.\n- About 15 s without an answer: lost; keep the place.\n\n5. DANGERS, AND HOW THEY STAY SMALL\n\n- Anything in the house can answer the search. A false \"TV\" would get one film, its title and the PC's address, never a sign-in. So: a signed-in person picks the TV; it is remembered; if its identity changes, ask again.\n- The PC can be tricked into calling other addresses. Real cases: go2tv, fixed 6 December 2026; Home Assistant's library, CVE-2026-75515. Rule: only http, only an address in numbers, only a home address, only the one that answered, for the description and for every control address; no redirects, no proxy. My controller refused forged, hostile, oversized, endlessly slow and deeply nested answers, and no request reached another machine.\n- What remains: someone in the house who forges the sender address can make the PC send a GET without secrets to another home device. Search only when a person opens the list of TVs.\n- XML: Go neither expands home-made entities nor opens outside files (tried). Limit size and depth all the same.\n- TV names are plain text, shortened, never HTML.\n- Do not subscribe to events: that would need a door in our server open to anyone. Asking each second is enough.\n- The program offers no browsing and does not announce itself, so the reason DLNA was ruled out does not return.\n- The link: one film, one TV address, ended at Stop and at sign-out. It travels unencrypted, as everything here does.\n- Never set the volume at the start, and only in small steps.\n- Firewall: the installer's rule covers the whole program on private networks, so answers come in. If the phone can open the page, the TV can fetch the film, unless it is on a guest Wi-Fi.\n\n6. SHARE, HONESTLY\n\nI found no count of sets with neither AirPlay nor Cast; the numbers above are my arithmetic from sales shares. Europe, yearly sales (Omdia, April 2026): Google TV about 30 to 32 %, Samsung just under 25 %, LG and Hisense's V a little over 15 % each. The sets that only this way reaches: Samsung and LG of 2016-17, Panasonic before Fire TV, older Philips without Android, older Hisense, cheap brands.\n\n7. ANYTHING NEWER A PC COULD USE?\n\n- Matter Casting: no. It needs the sender's own app on the TV and certificates; I found it only with Amazon.\n- Open Screen: no. In November 2026 the group planned to give up its network protocol, and I found no TV that has it.\n- Miracast from Windows: no. It mirrors the PC's screen and is started by hand.\n- Windows' own casting functions: no. They need a picker and a player on the PC's screen, and use Miracast or DLNA underneath.\n- Google Cast on Samsung: yes, this is the real change of 2026.\n\n8. THE IDEA JUDGED\n\n\"The phone asks, the PC does it\" is right here, and the only possible way: a web page can neither send this search nor make these calls. It goes on while the phone sleeps, because the PC follows the TV.\n\nI would build one common \"send to a TV\" part (find, start, pause, jump, volume, place, stop) with Cast first, and add this as the second speaker behind the same buttons if AirPlay from the PC fails; otherwise last.\n\nWhat the program lacks today (read in the code):\n- /stream/ is registered for GET only. With the same router set up the same way, a HEAD got 405.\n- Subtitle addresses need the sign-in cookie, which a TV does not have.\n- There is no TS output.\n- Play's choice needs a description of what each TV can take.\n- A converter stopped after 75 s without requests must be able to start again for a paused TV.\n- Keeping the PC awake must count a film on a TV.\n\nTwo things worth building with it:\n- A pretend TV in Go with switchable faults: 701 or 501 on Stop, 705 until Stop, Play after 40 s, one refusal then yes, two HEADs, place 0, place 0 before STOPPED, paused after a jump, a question nobody answers, a changing port.\n- A \"Try this TV\" button that plays a short clip each way and puts the TV's answers, without names or addresses, into the support bundle. The first real TV would then teach the most.\n\n9. WHAT TO TELL THE OWNER\n\n\"Sending to a TV has been tried only against a program that pretends to be one. No real TV was involved, and that will stay so until one is in the house. Many TVs will ask once on their own screen whether to allow it. When a TV turns up, there is a quick test without our program: on the PC, right-click a video and choose 'Cast to Device'. If the TV is listed there, our program should find it too.\" (The last sentence is my inference: Windows uses the same protocol for this.)\n\nNOT READ IN FULL: the help pages of Sony and Panasonic were blocked here; I used search excerpts. To read them, helpguide.sony.net and av.jpn.support.panasonic.com would have to be allowed in the session's network settings. BubbleUPnP is closed source, so its knowledge is not in here.\n\nThe controller and its tests are scratch files that may be cleared: /tmp/claude-0/s/468649698126/scratchpad/dlna-render/exp/dmr",
+  "facts": [
+   {
+    "claim": "Samsung TVs from 2016 to 2025 describe themselves as a film receiver ('Samsung TV DMR', AllShare1.0), and the 2026 model names are in the search pattern; support for 2026 LG and Samsung TVs was added on 28 February 2026.",
+    "source": "Universal Media Server, renderer files Samsung-UHD.conf, Samsung-TV-2019+.conf, Samsung-TV-2021-0.conf and change log 15.5.0 (repository of 23 Dec 2026): https://github.com/UniversalMediaServer/UniversalMediaServer",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "A forum post says Samsung removed DLNA by 2021; the recorded descriptions of newer sets contradict it.",
+    "source": "https://community.synology.com/enu/forum/1/post/194285 (July 2025, search excerpt) against the UMS files above",
+    "sure": "one report"
+   },
+   {
+    "claim": "Samsung sets since 2019 play no DTS and no DivX; UMS sends subtitles to them through the header CaptionInfo.sec; for the 2018 QLED sets and the Panasonic GX800 it sends no film description.",
+    "source": "UMS renderer files Samsung-TV-2019+.conf, Samsung-TV-2018-QLED.conf, Panasonic-VieraGX800B.conf (Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "LG webOS sets say 'LG WebOSTV DMRplus'; the profile for 2025 and later has no DTS, converts to MPEG-TS with H.265 and AC-3, and calls TS video/vnd.dlna.mpeg-tts.",
+    "source": "UMS files LG-UH770.conf and LG-TV-2025+.conf (Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "LG webOS looks into the film before it answers Play, so go2tv waits up to 45 seconds for that one answer.",
+    "source": "go2tv soapcalls/httpclient.go lines 22-25 (commit ef7d3bb, 8 Dec 2026): https://github.com/alexballas/go2tv",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "An LG set accepted the address, fetched the film and then stayed in TRANSITIONING; switching it off at the mains helped.",
+    "source": "https://github.com/alexballas/go2tv/issues/163",
+    "sure": "one report"
+   },
+   {
+    "claim": "An LG UK6300 (webOS 4) was found only after go2tv stopped sending its search from port 1900.",
+    "source": "https://github.com/alexballas/go2tv/issues/111",
+    "sure": "one report"
+   },
+   {
+    "claim": "LG keeps its description at '/' on a port that changes between sessions; an endless MPEG-TS film as video/mpeg without a length plays, with 13 to 20 s delay.",
+    "source": "StreamMate, measured on one LG hotel TV, Nov 2026: https://github.com/robertldangelo/StreamMate",
+    "sure": "one report"
+   },
+   {
+    "claim": "Samsung sets send two HEAD questions, report STOPPED for about 1.2 s between films, accept Play right after an end and stay stopped, stop answering for about 10 s if asked for the place near the last frame, and resume up to 1.5 s after the jump target.",
+    "source": "go2tv: httphandlers/httphandlers.go line 720, internal/playback/monitor.go lines 125-137, internal/playback/dlna_startup.go line 51, internal/gui/dlna_monitor.go line 132 (Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Some Samsung sets refuse the film description when it is fully escaped; go2tv then retries with plain quotation marks.",
+    "source": "go2tv soapcalls/soapbuilders.go from line 376 (Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Samsung TVs can ask on their screen before a device may send: General > External Device Manager > Device Connection Manager > Access Notification, off / first time only / always, with a device list. No source ties it explicitly to this protocol.",
+    "source": "samsung.com support pages and several guides (search excerpts), e.g. https://www.samsung.com/us/support/troubleshooting/TSG01203254/",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Sony's guide for its Google TV sets has a 'Renderer' page with access control, automatic or per device.",
+    "source": "https://helpguide.sony.net/tv/kga2/v1/en-142/06-03_01.html (search excerpt only; page blocked here)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "A Sony KD-65X9000H (Android 12) has its own receiver on port 52323 and showed a black screen when handed an HLS film.",
+    "source": "https://github.com/KrSKK/tvcast (Dec 2026)",
+    "sure": "one report"
+   },
+   {
+    "claim": "UMS sends no DLNA flags to newer Sony Bravia sets and converts to MPEG-TS with H.264 and AC-3 for them.",
+    "source": "UMS files Sony-Bravia.conf, Sony-BraviaXH.conf, Sony-BraviaXR.conf (Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "A Panasonic TX-58EX730W refuses everything with 705 after a stop by the TV's own remote until it is sent Stop; it answers searches but does not announce itself.",
+    "source": "Jellyfin DLNA plug-in issues 220 and 266: https://github.com/jellyfin/jellyfin-plugin-dlna/issues",
+    "sure": "one report"
+   },
+   {
+    "claim": "Panasonic Fire TV sets got the receiver function with firmware of 29 April 2025.",
+    "source": "Panasonic firmware notes, search excerpt only (av.jpn.support.panasonic.com blocked here)",
+    "sure": "one report"
+   },
+   {
+    "claim": "Philips TVs have a 'Digital Media Renderer - DMR' setting that is on from the factory, and call themselves 'Philips TV DMR'.",
+    "source": "Philips manuals (search excerpts) and UMS files Philips-PUS.conf, Philips-AndroidTV.conf",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "A Philips 55MLED920 with Titan OS is found as a receiver and sometimes answers Stop with 501.",
+    "source": "https://github.com/home-assistant/core/issues/196083 (2 Dec 2026)",
+    "sure": "one report"
+   },
+   {
+    "claim": "One Hisense set used daily asks on its screen before a pushed film, loses a jump made while asking, reports place 0 for an endless TS film, sometimes accepts only the second try, may stay paused after a jump, and stutters at 30 Mbit/s over Wi-Fi.",
+    "source": "tinyTV notes and code, Hisense 55A56EEVS, Oct-Dec 2026: https://github.com/edwin0912-00/tinyTV",
+    "sure": "one report"
+   },
+   {
+    "claim": "Hisense VIDAA sets keep the description at port 38400, /MediaServer/rendererdevicedesc.xml.",
+    "source": "https://github.com/stevene1919/vidaa (entity.py line 81, protocol/upnp.py; 23 Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "On some Chinese Hisense sets the volume number changes but the sound does not, and the place goes to 0 one beat before STOPPED.",
+    "source": "https://github.com/shaoboqian-arch/tv-sync (Dec 2026)",
+    "sure": "one report"
+   },
+   {
+    "claim": "A TCL 65C655 (Android/Google TV) accepts SetAVTransportURI from anyone on the network.",
+    "source": "CVE-2025-55971 and CVE-2025-55972, read in the finder's own GitHub repositories (Szym0n13k)",
+    "sure": "one report"
+   },
+   {
+    "claim": "Roku's own player only fetches from DLNA servers; its other door (ECP) is limited by default since Roku OS 14.1.",
+    "source": "Roku support and developer pages (search excerpts); Home Assistant Roku code",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Whether Fire TV sticks have a built-in receiver is contradictory: one app maker says it is part of Fire OS, others say none; no Amazon document found.",
+    "source": "https://localcast.app/cast-to-fire-tv against https://www.universalmediaserver.com/forum/viewtopic.php?f=5&t=1740 (search excerpts)",
+    "sure": "one report"
+   },
+   {
+    "claim": "The Xbox Media Player app was withdrawn in June 2026.",
+    "source": "https://www.engadget.com/2345417/which-discs-xbox-series-x-support/ (search excerpt; no Microsoft statement found)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Kodi takes films this way only after services.upnp and services.upnprenderer are turned on; both are off by default.",
+    "source": "Kodi source: https://github.com/xbmc/xbmc",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "VLC's sending to such TVs belongs to the unreleased version 4.0; the code file is missing in 3.0.21.",
+    "source": "VLC NEWS file, section 4.0.0-dev, and file check on https://github.com/videolan/vlc (23 Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Since April 2026 Google Cast comes to Samsung TVs: built into 2026 models and by update to 2024 and 2025 models, perhaps some of 2023.",
+    "source": "https://www.flatpanelshd.com/news.php?subaction=showfull&id=1775194419 (says Samsung confirmed it) and https://9to5google.com/2026/04/02/google-cast-support-rolling-out-to-samsung-tvs-and-not-just-the-newest-ones/ (search excerpts)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "AirPlay starts with some 2018 models at Samsung and LG; Philips lists it for 2025 and 2026 Titan OS sets, and FlatpanelsHD lists no Cast for the new Philips sets it describes.",
+    "source": "https://www.samsung.com/us/support/answer/ANS10005274/ , https://www.lg.com/us/support/help-library/lg-tv-which-lg-tvs-support-airplay-2--20151097893431 , https://tv-sound-monitors.philips.com/s/article/Do-Philips-TVs-support-Airplay-1684150353159 , https://www.flatpanelshd.com/philips_oled761_2026.php (excerpts)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Stop sent to an idle set answers 701 on LG and several other makes, and treating that as an error broke playback in Home Assistant in autumn 2026.",
+    "source": "https://github.com/home-assistant/core/issues/181237 and issue 181324",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "SetAVTransportURI is defined only for STOPPED and NO_MEDIA_PRESENT; a set that is still playing may refuse every call with 705.",
+    "source": "Jellyfin DLNA plug-in, PlayTo/Device.cs, comment citing AVTransport:1 section 2.4.2 (17 Oct 2026): https://github.com/jellyfin/jellyfin-plugin-dlna",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The place is never sent by the TV on its own; it must be asked for.",
+    "source": "async_upnp_client profiles/dlna.py line 361 (0.49.2, 13 Dec 2026): https://github.com/StevenLooman/async_upnp_client",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "TVs may leave out formats they play in GetProtocolInfo, so go2tv compares only the kind (video, sound, picture).",
+    "source": "go2tv soapcalls/soapcallers.go line 1773 (changed Sept 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The list of refusal numbers 701 to 718 as given in the report.",
+    "source": "gmrender-resurrect src/upnp_transport.c lines 86-103 (13 Dec 2026): https://github.com/hzeller/gmrender-resurrect",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "A controller using only Go's standard library found, described, started, paused, moved, changed the volume of and followed to its end an independent receiver, with a normal file and with films without a known end, with and without chunks.",
+    "source": "My runs against gmediarender 0.1 (Ubuntu package) in my scratch folder, 23 Dec 2026; not a TV",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The stand-in said PLAYING at once and for an address that answered 404; the place moved only 11 to 16 s later on the busy test machine.",
+    "source": "Same runs, scenarios 'refusals', 'direct', 'endless'",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The stand-in accepted a jump to 'soon', a jump past the end and volume 250, and repeated the wished place before it was there.",
+    "source": "Same runs, scenario 'refusals'",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Each new endless address counted its place from 0, so the place in the film is the start of the address plus the reported time.",
+    "source": "Same runs, scenario 'endless' (one independent program, not a TV)",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The controller refused foreign, named, outside and loopback addresses, redirects, control addresses on another machine, a 256 KiB overrun, deep nesting, a document type and a dripping answer; no request reached another machine.",
+    "source": "My test file hostile_test.go in the scratch folder, all passed",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Go's XML reader neither expands home-made entities nor opens outside files, and stops at 200,000 nested levels with an error after 86 ms.",
+    "source": "Small experiment, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Go's web server sends an endless answer without chunks when Transfer-Encoding is set to identity, and writes the DLNA header names as given when they are put into the header map directly.",
+    "source": "Small experiment, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The controller builds for Windows, Mac and ARM Linux; it was not run on Windows.",
+    "source": "go build and go vet with GOOS=windows, darwin/arm64 and linux/arm64",
+    "sure": "tried here"
+   },
+   {
+    "claim": "TS chunks from one ffmpeg run joined without a break in the packet counters, and the stand-in played joined TS and joined fMP4 sent at converter speed.",
+    "source": "Small experiment with a 120 s clip, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "The program registers /stream/ for GET only; with the same router library set up the same way, a HEAD got 405.",
+    "source": "internal/server/routes.go line 71 (read) and a small test with chi v5.5.0; not tried on the whole program",
+    "sure": "tried here"
+   },
+   {
+    "claim": "go2tv could be made to call other addresses by a forged search answer until its fix of 6 December 2026; a forged sender address still allows blind requests.",
+    "source": "https://github.com/alexballas/go2tv/issues/188 and devices/ssdp_policy.go lines 21-53",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Home Assistant's UPnP library had the same kind of hole (CVE-2026-75515, control addresses on other hosts, July 2026) and stopped following redirects in December 2026.",
+    "source": "async_upnp_client change log and advisories: https://github.com/StevenLooman/async_upnp_client",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Windows Firewall by default lets in direct answers to a network-wide question for three seconds.",
+    "source": "https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-inetfwprofile-put_unicastresponsestomulticastbroadcastdisabled (search excerpt)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The installer's firewall rule covers the whole program, every protocol, on private and domain networks, so answers to a search come in.",
+    "source": "packaging/installer.iss lines 210-225 (read)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Yearly TV sales in Europe: Google TV about 30 to 32 %, Samsung just under 25 %, LG and Hisense's V slightly over 15 % each.",
+    "source": "Omdia figures of April 2026 as reported by https://ppc.land/samsungs-tizen-passes-75-million-european-devices-as-rival-tv-brands-sign-on/ and https://basic-tutorials.com/news/tizen-os-samsung-reports-75-million-devices-and-considers-itself-europes-no-1/ (excerpts; the two differ slightly)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Beyond AirPlay and Cast this adds 10 to 20 % of smart-TV homes in Europe and under 10 % in the US; for a PC that cannot speak AirPlay it reaches roughly four in ten European sets that Cast does not.",
+    "source": "My arithmetic from sales shares and the years in which each make added AirPlay and Cast; no published count found",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Matter Casting needs the sender's own app on the TV and device certificates.",
+    "source": "https://github.com/project-chip/connectedhomeip/blob/master/examples/tv-casting-app/APIs.md and Amazon's developer pages (excerpts)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The W3C group planned in November 2026 to give up the Open Screen Network Protocol.",
+    "source": "https://github.com/w3c/strategy/issues/578 (19 Nov 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Windows' casting functions work with Miracast, DLNA and Bluetooth and need a media element and a picker on the PC's screen.",
+    "source": "Microsoft documentation of Windows.Media.Casting: https://github.com/MicrosoftDocs/winrt-api and https://github.com/MicrosoftDocs/windows-dev-docs",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "A web page cannot do this itself, so the PC has to: a page can send neither the UDP search nor these XML calls to a TV that does not permit foreign pages.",
+    "source": "General browser rules; not tested against a TV",
+    "sure": "my inference"
+   }
+  ],
+  "unknown": [
+   "Whether any of this works from this program on a real TV. Nothing here was tried on one.",
+   "What each make answers when the person refuses the question on the TV's screen, or ignores it.",
+   "Whether Samsung's 'Access Notification' appears for this protocol on 2024 to 2026 sets, and how it is set from the factory.",
+   "Whether LG and Panasonic ask anything on their screens for this protocol.",
+   "What place Samsung, LG, Sony, Panasonic and Philips report during an endless film. Only one Hisense was measured.",
+   "How each make behaves when an endless film is paused for a long time and the connection drops.",
+   "Whether Google TV sets of TCL (beyond the C655), Hisense, Xiaomi and Sharp have a built-in receiver, and whether Toshiba, Telefunken, JVC and similar brands still do.",
+   "Whether Fire TV sticks answer at all; sources contradict each other. Nothing was found for the new Vega OS sticks.",
+   "Whether an Xbox still takes films from a PC after its Media Player app was withdrawn in June 2026.",
+   "Which older Samsung models really receive Google Cast; reports differ on 2023.",
+   "The real number of homes whose TV has neither AirPlay nor Cast; no published count was found.",
+   "Whether the search leaves through the right network card on Windows with VPN or virtual cards present; the code builds for Windows but was not run there.",
+   "Whether HDR10 and Dolby Vision are shown correctly when a file is handed over this way; I did not look into it.",
+   "Whether LG and Philips show SRT subtitles that are named in the film's description when the film is sent rather than browsed.",
+   "Whether HLS can be handed to LG, Philips, Hisense or Panasonic this way. UMS uses it only for newer Samsung sets, and one Sony report is negative.",
+   "What Sony's and Panasonic's help pages say in full for current models; both hosts were blocked in this session.",
+   "How BubbleUPnP treats each make; it is closed source."
+  ]
+ },
+ "find:our-side": "held back until it is repaired (it describes a weakness)",
+ "find:airplay": {
+  "report": "# AirPlay from Safari on an iPhone (23 December 2026)\n\nNothing below was tried on a real iPhone or a real TV. \"Tried here\" means: in the cloud, with a private copy of our server or with the installed Chromium. \"By the source\" means: read in the program text of WebKit (Safari's engine), today's main line, which may be ahead of what an iPhone runs.\n\n## In short\n\n- **Starting costs us nothing.** Safari gives the TV our film's address and a start position, and the TV fetches the film from the PC itself. Our server answered such requests correctly when I imitated a TV.\n- **Others report it working with almost our build** (a Safari page plus a home server that repackages films into the same kind of chunks), on an Apple TV and on an LG. One open report says a 2024 LG refuses such chunks, cause unknown. For Sony, Roku, Hisense and Vizio I found nothing about films sent by address.\n- **Today picture and sound would travel, plain subtitles almost certainly not.** They need a \"main list\" with the subtitles inside. Two projects saw that form work on a real Apple TV. I tried it with our own chunks in a web-based player and it works, but the clock line must be right, or the text comes one second early.\n- **Our page would raise a false alarm.** It would probably say \"no picture\" while the film plays on the TV. This and three other small things should be repaired whatever is decided.\n- **The idea that the PC starts the film is sound.** Since this autumn a Windows library does it even on an Apple TV. It is unofficial and needs a code once per TV. For an iPhone, AirPlay from Safari stays the simple way.\n\n## 1. Who fetches what, and does anything of ours refuse it?\n\nA capture of Safari (on a Mac) talking to an LG shows the message: the address, the start position, \"file\" or \"streaming\", and a few switches. There is no cookie and no extra header in it. The TV then asks the PC directly, using the same numeric address and port the phone uses.\n\n- **As a file:** `/stream/...`. An Apple TV first asks for two bytes, then for larger parts, and needs proper part answers (206).\n- **As chunks:** `/hls/<token>/index.m3u8`, `init.mp4`, `seg-N.m4s`.\n\nWhat our server does with that (tried here, without a cookie):\n\n| Point | Result |\n|---|---|\n| Film file, parts of it | works (200, 206) |\n| List, header, chunks | work; the token is the permission |\n| Subtitle address | **refused, 401** (needs the cookie) |\n| Numeric address as host | accepted |\n| Host names | only the PC's own names pass (`name`, `name.local`); a TV may not be able to look those up |\n| HEAD and OPTIONS requests | refused, 405 |\n| Cross-site header | missing everywhere |\n| Chunks | sent without a length; requests for parts are ignored |\n\n- **No reason found for a refusal** in our content types, the `hvc1` tag, the finished (VOD) list, or the missing main list and CODECS. The edit list is only 83 ms of picture reordering.\n- **The cross-site header matters for web-based players.** One LG describes its AirPlay player as built on hls.js. I loaded our list with hls.js from another address. With our server as it is, it reads the list and stops. With `Access-Control-Allow-Origin: *`, the same chunks play. The header is cheap insurance, but it does not explain the 2024 LG failure, because that program already sends it.\n- **Use numeric addresses.** Links and QR codes for the phone should carry the number. Our page rule (media only from the page's own address) means a page opened by name cannot hand out a numeric film address.\n- **WebM films cannot go to a TV.** iPhones say they play WebM, so we send it as a file. Safari's engine for it says in its source \"This engine does not support wireless playback\". If the page gives two `<source>` addresses instead of `src`, Safari switches to the second one when a TV is chosen and restores the place.\n\n## 2. What happens to ...\n\n- **Subtitles in `<track>`:** Safari names them to Apple's player, but two player makers say such subtitles do not show over AirPlay, and ours would answer 401 anyway.\n- **A change of sound track:** our page stops the old conversion, empties the player and sets a new address. The TV stops and starts again, and may drop back to the phone.\n- **The place, phone locked:** by the source, Safari keeps the page awake while the film plays on a TV, so saving every 10 seconds should go on. About 10 seconds after a pause the page sleeps; we already save on pause.\n- **The end and the next episode:** the page has no next episode yet. With the phone in hand it should work if the same `<video>` element is kept. With the phone locked, probably not. A new film switches the TV link off for a moment, and in that moment Safari's rule against video in the background applies until the phone is unlocked.\n- **Signing out:** file, list and chunks are refused at once (tried). The TV plays what it has stored, then stops.\n- **The 12 hours:** a file's address dies 12 hours after Play was pressed, a chunk address 12 hours after its last use. After a night's pause the page would say \"This browser could not play this file\", which is wrong.\n- **Keeping the PC awake:** the TV's requests count as watching.\n\n## 3. Getting subtitles onto the TV\n\nAdd a main list beside today's list, inside `/hls/<token>/`, so no cookie is needed:\n\n```\n#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"sub-1.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=<highest>,AVERAGE-BANDWIDTH=<average>,CODECS=\"avc1.640028,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=23.976,SUBTITLES=\"subs\"\nindex.m3u8\n```\n\n`sub-1.m3u8` is a finished list with either one `.vtt` per chunk (same cuts, every line shown in that stretch with its full times) or one `.vtt` for the whole film. Each `.vtt` begins:\n\n```\nWEBVTT\nX-TIMESTAMP-MAP=MPEGTS:90000,LOCAL:00:00:00.000\n\n00:00:01.000 --> 00:00:04.000\nFirst line\n```\n\n- **The clock line:** 90000 is 90 times `Grid.shift()` in milliseconds (1000, or more when a film keeps frames from before its start). Tried here: with 90000 the text stands with the picture within 0.03 s; with 0 or no line it is one second early. Do not also add the `?shift=` of the `<track>` addresses.\n- **Both shapes were seen on a real Apple TV:** per chunk (send-airplay2, October 2026: shown, in step after jumps) and whole film (AetherEngine, July 2026).\n- **List a subtitle only once its text is out of the film.** Players keep an empty piece.\n- **Do not list other sound tracks separately.** One old report says TVs froze on a jump with such lists. Keep the sound inside the chunks.\n- **HDR:** an Apple TV set to normal colour silently refuses a main list that declares HDR. Use the plain list or normal colour there.\n- **In the page,** use the list's subtitles (`video.textTracks`) instead of `<track>` on Apple devices, not both. Films sent as a file must go through the chunk list to carry subtitles.\n- **Picture and styled subtitles** must be burned in.\n\n**iPhone full screen and picture-in-picture:** no gain for plain text. By the source, Safari already draws our `<track>` there. Apple's notes say subtitles were missing in iPhone full screen until this was fixed in Safari 27.\n\n## 4. What TVs take\n\nNo maker publishes it. The phone's report does not describe the TV:\n\n- **AV1:** iPhone 15 Pro and later play it. The 2022 Apple TV 4K does not list it, the one on sale since November 2026 does.\n- **WebM:** not at all from Safari (see 1).\n- **HDR and Dolby Vision:** depends on the TV box's own setting.\n- **Opus, FLAC, Dolby Digital Plus:** uncertain. One report has an AirPlay receiver playing Dolby Digital but not Dolby Digital Plus.\n\nSafest form for an unknown TV: H.264 up to High 4.1, stereo AAC (or untouched Dolby Digital), normal colour, our present chunks. HEVC tagged `hvc1` played on one LG.\n\n## 5. Events and calls, and what the page should do\n\nBy the source, all of these exist on plain http:\n\n- `webkitplaybacktargetavailabilitychanged`: a TV is there or not. Safari searches only while someone listens and the film is visible. Safari's own controls show the sign by themselves once the film has played.\n- `webkitShowPlaybackTargetPicker()`: opens the list of TVs, only on a press. It is also the only way to stop.\n- `webkitcurrentplaybacktargetiswirelesschanged` with `webkitCurrentPlaybackTargetIsWireless`: on a TV, yes or no. The page never learns the TV's name.\n- `video.remote` (the standard Remote Playback API): the same functions.\n\nThe page should:\n1. Say \"Playing on the TV\", and whether subtitles come along.\n2. Switch off the no-picture judgement while the film is on a TV.\n3. Keep the same `<video>` element, and not empty it between two addresses.\n4. Choose the subtitles again when the TV takes over.\n5. If the clock stands still for about 12 seconds, offer the safest form while the phone is in hand.\n6. Believe \"no longer on the TV\" only after one second. If the picture then stays black, load again at the same place.\n\n## 6. Testing without Apple devices\n\n- **Worth adding to our browser test:** hls.js from another address playing the signed main list. It stands in for web-based TV players (done here by hand).\n- **Mac machine at GitHub:** a small program with Apple's own player could check the list and the subtitle clock (not tried).\n- **A real receiver without a TV:** UxPlay (open source) has played plain addresses from Safari since August 2026. By its source, the Windows installer of `open-airplay` (October 2026, not signed) contains a new enough version, behind its \"YouTube videos (beta)\" switch. With the owner's iPhone it could prove addresses, events, saving and the locked phone. It says nothing about what a TV decodes. Installing it is the owner's decision.\n- **Not run here:** the session's permission check refused my attempt to build UxPlay, and I did not look for another way.\n\n## The idea: the PC starts the film, the phone only asks\n\nGood, and the only way to get the next episode with the phone asleep, other phones, and steady place keeping.\n\n- **For AirPlay sets it is proven but unofficial.** `send-airplay2` (Apache licence) does it from Windows 11 on an Apple TV 4K and a Mac: code pairing, pause, jump, stop, subtitles. A pyatv proposal does it on LG and Apple TV. Apple's changes have already broken the older method.\n- **Useful trick:** the PC can mark the chosen subtitle `DEFAULT=YES` in the list, so it shows at once.\n- **Judgement:** build it first for the TVs' other protocols. Leave Apple TV to AirPlay from Safari, and add the PC way later if wanted. The main list and the tolerant server serve both.\n\n## What I would do, in order\n\n1. **Small repairs now.** In `web/src/Watch.tsx`: no \"no picture\" alarm while on a TV, and ask once for a new address after an error. In `internal/server/routes.go` and `routes_play.go`: answer HEAD and OPTIONS, give chunks a length and parts, and send the cross-site header only after the signature or token is accepted, never on `/api`. For WebM on Apple devices, give a second address.\n2. The main list with subtitles, with the hls.js test.\n3. The page's AirPlay state and button.\n4. The safest form for unknown TVs.\n5. The next episode, then the PC-starts way.\n\n## What the owner can honestly be told\n\n\"When a TV with AirPlay comes into the house: start the film on the iPhone, press the AirPlay sign, choose the TV. The TV fetches the film from your PC and the phone is the remote control. It should work, but nobody has tried it with this program, and subtitles do not come along yet. If a TV refuses, use the iPhone's screen mirroring and leave the film in the page, not in full screen; then subtitles are visible too.\" (By the source, Safari hands a full-screen film to the TV by address even while mirroring.)\n\n## What I left behind\n\nNothing in the project was changed, committed or pushed, and my private server is stopped. The list trial can be repeated with `/tmp/claude-0/s/468649698126/scratchpad/airplay-safari/savechunks.py` and `/tmp/claude-0/s/468649698126/scratchpad/airplay-safari/listtry.mjs`, with a private server running. I unpacked system packages for UxPlay into that folder only; nothing was installed on the machine.",
+  "facts": [
+   {
+    "claim": "When AirPlay starts from Safari the TV is given an address and a start position and fetches the film itself. A capture from Safari on a Mac to an LG OLED42C24LA shows Content-Location with a plain http address, Start-Position, mediaType 'file' or 'streaming', and no cookie or header field.",
+    "source": "pyatv pull request #2941, docs/documentation/protocols.md at commit 90c0f9d (8 Nov 2026), github.com/postlund/pyatv",
+    "sure": "one report"
+   },
+   {
+    "claim": "That LG played MP4 files and fMP4 chunk lists (H.264 and HEVC) by address. A second owner (OLED65C24LA) reports Apple's fMP4 sample and a local 1080p H.264 + AAC fMP4 list playing, with pause and jump. By the model number both are 2022 sets (my reading).",
+    "source": "pyatv issue #2393 and pull request #2941, Nov to 1 Dec 2026",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "The LG describes its AirPlay player as web based (playbackCapabilities with hlsJSVersion, webEngineName 'Apple App Engine').",
+    "source": "pyatv issue #2393 / pull request #2941, Nov 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "A Safari page plus home server that repackages films into fMP4 chunks plays over AirPlay on both an Apple TV and an LG; a direct HEVC HDR MPEG-TS stream played on the Apple TV but not on the LG, with no error shown to Safari.",
+    "source": "github.com/oxyc/den-edge issue #1202, 13-29 Nov 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "A 2024 LG OLED fetches the main list and fails within 0.5 s (error -11870) without asking for a chunk; the same setup works on an Apple TV. The cause is unknown.",
+    "source": "AetherEngine issue #1356, 21 Dec 2026, open",
+    "sure": "one report"
+   },
+   {
+    "claim": "The missing cross-site header does not explain that LG failure: the program's own server sends Access-Control-Allow-Origin: *.",
+    "source": "AetherEngine Sources/AetherEngine/Network/HLSLocalServer.swift lines 1778 and 1918, commit e18d624 (23 Dec 2026)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "On an Apple TV 4K a normal-colour main list plays and its subtitles travel; an HDR main list is refused silently when the Apple TV's output is set to SDR, and the plain media list is then taken.",
+    "source": "AetherEngine docs/formats.md, measured 27 Jul 2026 with an iPhone 17 Pro",
+    "sure": "one report"
+   },
+   {
+    "claim": "WebVTT subtitles as HLS renditions, one piece per video chunk with X-TIMESTAMP-MAP, were seen on an Apple TV 4K, in step after jumps, started from a Windows PC.",
+    "source": "github.com/ilyalissoboi/send-airplay2 pull request #32 (9 Oct 2026); form in src/hls_variant.cpp and src/text_tracks.cpp",
+    "sure": "one report"
+   },
+   {
+    "claim": "send-airplay2 (Apache-2.0) starts films by address from Windows 11 on an Apple TV 4K (tvOS 26.6) and a Mac (macOS 26.7.1), with code pairing, pause, jump, stop and natural end. No TV of another make was tested.",
+    "source": "send-airplay2 README and docs/receiver-validation.md, commit ed77f87 (21 Oct 2026)",
+    "sure": "one report"
+   },
+   {
+    "claim": "Our film file, chunk list, header and chunks are served without any cookie; requests for parts of a file get proper 206 answers.",
+    "source": "private copy of our server, requests imitating an Apple TV, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Our signed film addresses answer HEAD and OPTIONS with 405 and carry no cross-site header; chunks are sent without a length and requests for part of a chunk are ignored.",
+    "source": "private copy of our server, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Our server accepts any numeric address as host and refuses unknown names with 403.",
+    "source": "private copy of our server; answersTo in internal/server/server.go",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Our subtitle addresses answer 401 without the sign-in cookie, so a TV could not fetch them.",
+    "source": "private copy of our server, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "After signing out, the film file, the list and the chunks are all refused at once.",
+    "source": "private copy of our server, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "hls.js loaded from another address cannot use our list as served today: it asks for the list and stops (manifestLoadError). With Access-Control-Allow-Origin: * the same chunks play behind a main list with subtitles, and no OPTIONS request is made.",
+    "source": "/tmp/claude-0/s/468649698126/scratchpad/airplay-safari/listtry.mjs, hls.js 1.7.4 in the installed Chromium, 23 Dec 2026",
+    "sure": "tried here"
+   },
+   {
+    "claim": "With our chunks, X-TIMESTAMP-MAP=MPEGTS:90000 puts subtitles within 0.03 s of their right place; MPEGTS:0 or no clock line puts them one second early. One .vtt per chunk and one .vtt for the whole film both work.",
+    "source": "same trial, hls.js 1.7.4, 23 Dec 2026; the formula also stands in hls.js dist/hls.js lines 36181-36215",
+    "sure": "tried here"
+   },
+   {
+    "claim": "Every time in our chunks is later than the film's own by 1000 ms plus LeadMs, so the clock line must be 90 times that number.",
+    "source": "internal/hls/grid.go shift(), internal/hls/hls.go clockShiftMs",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Safari's engine for WebM files cannot send them to a TV: 'This engine does not support wireless playback'.",
+    "source": "WebKit main, MediaPlayerPrivateWebM.mm lines 177-186, read 23 Dec 2026",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "iPhones have reported WebM, VP8 and VP9 as playable since Safari 17.4, and our server then sends such files as they are.",
+    "source": "Apple's Safari 17.4 release notes (64825245); web/src/caps.ts",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "When the current engine cannot go to the TV and the film was given through <source> elements, Safari moves to the next <source> by itself and restores place, speed and pause. With a plain src address, as we use, it stays on the phone.",
+    "source": "WebKit main, HTMLMediaElement.cpp checkPlaybackTargetCompatibility, lines 1545-1587; confirmed in words by a WebKit media developer in hls.js issue #6482 (14 Jun 2024)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Subtitles added beside the film (sideloaded WebVTT) do not show over AirPlay; only those inside the HLS list do.",
+    "source": "THEOplayer/Dolby 'What are the limitations of AirPlay' and Flowplayer documentation",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "WebKit names every <track> to Apple's player as an outside subtitle, but I found no source that shows one appearing on a TV.",
+    "source": "WebKit main, MediaPlayerPrivateAVFoundationObjC.mm (AVURLAssetOutOfBandAlternateTracksKey); WebKit commit 69c420d (2014)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Our page would probably show its 'no picture' message during AirPlay, because the phone's player then has no picture size.",
+    "source": "web/src/Watch.tsx onLoaded and onTime; WebKit comment that AVPlayerItem.tracks is empty during AirPlay",
+    "sure": "my inference"
+   },
+   {
+    "claim": "While a film plays on a TV, WebKit does not pause it when the phone locks or Safari goes to the background, and keeps the page awake, so our saving every 10 seconds should go on.",
+    "source": "WebKit main, HTMLMediaElement.cpp shouldOverrideBackgroundPlaybackRestriction and WebPageProxy::updateThrottleState; the effect on our page is my conclusion",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Starting another film while the phone is locked will probably stop the TV: a new address sets the TV link to 'off' for a moment, and in the background that begins an interruption that lasts until Safari is in front again.",
+    "source": "WebKit main, HTMLMediaElement.cpp lines 7396 and 7759-7786, MediaSessionManagerInterface.cpp lines 769-776; supported by AetherEngine #1217",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Apart from the TV link, Safari allows a hidden page to start sound within 10 seconds after the last film ended.",
+    "source": "WebKit main, MediaElementSession.cpp lines 1225-1292 and MediaElementSession.h line 271",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "In iPhone full screen and picture-in-picture WebKit draws the page's chosen text subtitles over the picture itself, so renditions in the list bring no gain there for plain text.",
+    "source": "WebKit main (setRequiresTextTrackRepresentation), read 23 Dec 2026; the conclusion is mine",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Subtitles not appearing in full-screen video on iOS was a Safari fault fixed in Safari 27.",
+    "source": "Apple's Safari 27 release notes (175298523)",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Safari switches off Apple's automatic subtitle choice and chooses by the phone's own caption setting, so our page must set the subtitle itself.",
+    "source": "WebKit main, MediaPlayerPrivateAVFoundationObjC.mm line 1081; HTMLMediaElement.cpp configureTextTrackGroup",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Changing the sound track in our page stops the old conversion, empties the player and sets a new address, so a TV has to start again.",
+    "source": "web/src/Watch.tsx pickAudio and the effect that sets v.src; what the TV does is my conclusion",
+    "sure": "my inference"
+   },
+   {
+    "claim": "A film file's address works for 12 hours after Play was pressed; a chunk address is forgotten 12 hours after its last use.",
+    "source": "internal/server/server.go linkLife, internal/server/routes_play.go line 535, internal/hls/hls.go Forget and janitor",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Requests made by a TV with our signed addresses count as somebody watching.",
+    "source": "internal/server/watching.go; internal/server/routes_play.go handleHLSSegment",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The AirPlay events and calls (webkit... and video.remote) are not limited to https pages.",
+    "source": "WebKit main, the interface files of HTMLMediaElement and RemotePlayback carry no SecureContext mark",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The TV list opens only on a press, Safari searches for TVs only while a listener exists and the film is visible, and the page learns only 'on a TV: yes or no', never the TV's name.",
+    "source": "WebKit main, HTMLMediaElement.cpp and RemotePlayback.cpp",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Safari's own controls show the AirPlay sign once the film has played and a TV is found, and show the TV's name while it plays there.",
+    "source": "WebKit main, modern-media-controls/media/airplay-support.js and placard-support.js",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "While the iPhone's screen is mirrored, Safari hands a film to the TV by address only when it is in full screen; played in the page, it is mirrored with everything on the page.",
+    "source": "WebKit main, MediaPlayerPrivateAVFoundationObjC.mm lines 3587-3596; Apple's documentation of usesExternalPlaybackWhileExternalScreenIsActive",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "iOS 27 lets makers add their own casting to Safari, but that path has no subtitles and I found no maker that ships it.",
+    "source": "WebKit main, MediaPlayerPrivateWirelessPlayback.mm",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Apple's rules: subtitles for AirPlay TVs must be WebVTT, HEVC must be in fMP4 and should be tagged hvc1, H.264 up to High 4.1 suits the most devices, stereo AAC must be offered, and a main list needs CODECS, RESOLUTION, FRAME-RATE and BANDWIDTH.",
+    "source": "Apple HLS authoring specification, revision 2025-06-26, points 1.3a, 1.5, 1.10, 2.3, 5.2, 9.1-9.15",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Apple allows text/vtt or text/plain for .vtt files and notes that some older players reject text/vtt.",
+    "source": "Apple HLS authoring specification, type table; WWDC 2019 talk 507",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Apple writes that it may require encrypted (https) delivery for HLS in a future release.",
+    "source": "Apple HLS authoring specification, revision 2025-06-26",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "No TV maker publishes what its AirPlay part accepts.",
+    "source": "kroma project's design notes (Dec 2026) say so; my own searches found nothing either",
+    "sure": "one report"
+   },
+   {
+    "claim": "The Apple TV 4K on sale since November 2026 lists AV1; the 2022 model does not.",
+    "source": "Apple support pages 149359 and 111839, seen only as search extracts",
+    "sure": "one report"
+   },
+   {
+    "claim": "Roger Pantos of Apple advised keeping an H.264 or HEVC version for AirPlay because the receiver may not have AV1.",
+    "source": "September 2023, quoted in kroma docs/reference/av1-decoding.md",
+    "sure": "one report"
+   },
+   {
+    "claim": "A Samsung AirPlay 2 TV plays video sent from Safari.",
+    "source": "streamyfin issue #2657, 10 Dec 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "Samsung, LG and Sony TVs froze on a jump when a separately listed sound track was chosen; the Apple TV did not.",
+    "source": "Apple developer forum thread 761051, mid 2024, unanswered, seen as a search extract",
+    "sure": "one report"
+   },
+   {
+    "claim": "Newer TVs no longer accept the old AirPlay 'play' call: LG answers 404, a TCL 501, a Samsung Q70 the same as the TCL.",
+    "source": "pyatv #2393 and #2660, mirrorbridge pull request #1, Oct-Nov 2026",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "The released pyatv 0.18.0 cannot start films on tvOS 26 and 27; unreleased proposals can.",
+    "source": "pyatv pull requests #2846, #2899, #2941 and comments, Apr-Dec 2026",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Roku, Samsung TU8300, TCL and Hisense TVs accept AirPlay screen mirroring from a program that is not Apple's. This says nothing about films by address.",
+    "source": "github.com/omarroth/doubletake docs/compatibility.md, read 23 Dec 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "UxPlay, an open-source AirPlay receiver, has played plain http(s) addresses 'such as Safari on iOS/macOS via airplay button' since 8 August 2026.",
+    "source": "UxPlay lib/http_handlers.h, commit 2ece579",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "Safari on a Mac was seen handing a plain https main list to UxPlay.",
+    "source": "UxPlay issue #601, 13 Oct 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "The Windows installer of open-airplay (0.1.2, 21 Oct 2026, not code-signed) is built from a UxPlay version of 5 Oct 2026 that contains this change, although its own text promises only YouTube videos. Not tried.",
+    "source": "open-airplay engine/UXPLAY_PIN (3dbf7ce) checked against UxPlay's history; its releases page",
+    "sure": "seen in source or specification"
+   },
+   {
+    "claim": "The older ready-made package uxplay-windows 2.0.0.1736 (4 May 2026) predates the change and should not be able to play our addresses.",
+    "source": "github.com/leapbtw/uxplay-windows releases page; UxPlay history",
+    "sure": "my inference"
+   },
+   {
+    "claim": "Lessons from a working page: treat 'no longer on the TV' as real only after 1 s, reload if the picture stays black on return, hand over a safer stream if the clock stands still for 12 s, and choose the subtitles again when the TV takes over.",
+    "source": "den-edge web/src/components/Player.svelte lines 3836-4175, commit c5ca649 (20 Dec 2026)",
+    "sure": "seen in source or specification"
+   }
+  ],
+  "unknown": [
+   "Whether any of this works on a real iPhone or a real TV with our program: neither was available.",
+   "What Sony, Roku, Hisense and Vizio TVs accept by address: I found no maker's page and no report.",
+   "Why the 2024 LG in AetherEngine issue #1356 refuses fMP4 chunks, and whether ours would fail there too.",
+   "Whether TVs with a web-based AirPlay player really apply cross-site rules; I showed only that hls.js in Chromium does.",
+   "Which request headers TVs other than the Apple TV send.",
+   "Whether a page's <track> subtitle ever reaches an Apple TV; Safari names it to Apple's player, but player makers say it does not show.",
+   "Whether subtitles from the list were visible on the LG in the den-edge report; it is not said.",
+   "Whether Apple's own player places our subtitles exactly like hls.js does. A small program on the Mac machine at GitHub could show it.",
+   "What really happens at the next episode, a sound change or stepping down while the phone is locked; my answer comes only from reading WebKit's source, which may be newer than the owner's iPhone.",
+   "No AirPlay receiver was run here. I prepared to build UxPlay in my own folder, and the session's permission check refused it (reason shown: Undermining Oversight). I did not look for another way, so UxPlay and open-airplay are known only from their source.",
+   "Whether the open-airplay installer really plays an address from Safari on Windows; its own text mentions only YouTube videos.",
+   "Several pages could be seen only as search extracts or not at all: Apple's support pages, Apple's developer forum, WebKit's bug tracker, MDN and Google's developer pages."
+  ]
+ }
+}

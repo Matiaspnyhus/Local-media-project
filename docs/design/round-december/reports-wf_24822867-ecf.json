@@ -1,0 +1,247 @@
+{
+ "find:other-apps": {
+  "report": "INFUSE AND THE OTHER APPS. State of 23 December 2026. Nothing here was tried on a real iPhone against this program. It is read from the apps' source, from a published recording of Infuse, from problem reports, and (for Firecore's and Apple's pages, which cannot be opened from here) from search summaries.\n\n1. SHORT ANSWER\n\nFor watching at home, the web page in Safari already does most of what any of these apps would do: play, go on where you stopped, choose sound and subtitles, full screen, the small floating window, and AirPlay to a TV through Safari's own sign.\n\nWhat the page cannot do at all is keep a film on the phone for a journey. That is the one strong reason for M5. The smaller gains are:\n- files play exactly as they are, so the PC converts nothing, and styled or picture subtitles work in full screen\n- sound goes on when the phone is locked\n- Chromecast from an iPhone\n- a proper app if an Apple TV comes\n\nOrder: first Streamyfin, second Moonfin (new, not in the plan), third Swiftfin. Infuse only if an Apple TV arrives and the owner is willing to pay. Section 7 gives the reasons.\n\n2. INFUSE (Firecore, closed; newest version 8.5.13 of 21 December 2026)\n\nBest evidence: the ether project published a recording of 78 requests from Infuse 8.5.9. I left a shortened copy (see files).\n\nSigning in\n- Name and password only. No short code: users have asked for it on Firecore's forum and I found no answer. The plan's sentence \"signs in with a short code\" cannot be met by Infuse.\n- It signs in again and again. One small server (Silo) counted a new sign-in about every two minutes. A Jellyfin report of 15 December shows 4 to 6 sign-ins at once from one device; the server ended the earlier ones, and Infuse went in circles and then said \"wrong password\".\n- So repeated sign-ins from one device must not end each other, must not count as guesses, and must not fill the device list.\n\nTwo ways of working\n- Direct Mode (standard since 7.7, calls itself Infuse-Direct) asks the server live, in pages of 50. It takes the total only from the first page, so the total must be exact at once. It asks for all episodes of a series in one question without a limit; a server that quietly stopped at 24 made later seasons vanish.\n- Library Mode (Infuse-Library) copies the whole list into the phone. It asks for the count first, then pages of 200, and for series one question for all seasons and one for all episodes. Reported to work with about 250 series and 40,000 episodes.\n- Firecore's server add-on InfuseSync only makes Library Mode faster; it is not needed.\n- Offline downloads use a third name, Infuse-Download. I found no recording of it.\n\nPlaying\n- It fetches the original file in pieces and plays it itself. This program already serves files that way.\n- Since 8.5 the user can choose a lower quality, and then the server converts. One report says this fails with Jellyfin 12.1.\n- It reads subtitles inside the file itself and fetches separate subtitle files from the server.\n\nPlaces and watched marks\n- It reports the place about every 10 seconds, on pause and at the end. Silo saw 16 % of plays never send the end, so the place must be kept from the regular reports.\n- Marking by hand is a separate request each way.\n\nVersion\n- Infuse supports Jellyfin 12 since 8.5.2 (26 August 2026). The number must have three parts. I found no lowest version. The iPhone needs iOS 18.\n\nMoney\n- $1.99 a month, $16.99 a year or $99.99 once; one purchase covers all Apple devices.\n- What the free version plays is disputed. Firecore's forum said in February that ordinary MKV files are free and only Dolby and DTS sound costs. A test on 10 December got \"Upgrade to Infuse PRO\" on a plain MKV file.\n- Third-party guides say offline downloads need Pro.\n\n3. THE OPEN APPS\n\nSTREAMYFIN (the yardstick)\n- Free, iOS 16.4 or later. Since July 2024; 353 changes by 38 people in 90 days.\n- Beyond Safari: offline films (the original, or a smaller copy made by the PC), files as they are, all subtitle kinds, floating window, background sound, Chromecast, Apple TV.\n- AirPlay sends only the sound, never the picture.\n- The App Store most likely still has 0.55.2 of 9 October. The source is already 0.56 with a newer Jellyfin library, so test both when it comes.\n- Its developers still called downloads \"experimental\" in October; today's description no longer does.\n\nMOONFIN (new)\n- Free, about 4.4 stars from 109 ratings, iOS 18. Since March 2026; 3.2.0 came out on 17 December. About 3,600 changes by about 139 people in 90 days.\n- Beyond Safari: short code, offline with background downloads, files as they are, floating window, background sound, AirPlay with picture, Apple TV (tvOS 18). No Chromecast from an iPhone.\n- It asks least of the server: no refusal by version, and it tolerates missing parts.\n- Against it: young, changes fast, very many settings, and it offers to install a server add-on this program will not have.\n- For AirPlay it wants H.264 up to 15 Mbit/s, so an HEVC film in an MKV file has to be converted by the PC.\n\nSWIFTFIN (the Jellyfin makers' own)\n- Free, 1.7.2 of December, iOS 18, Apple TV with tvOS 26. Since 2021; 254 changes by 70 people in 90 days.\n- Beyond Safari: files as they are, floating window, background sound, Chromecast since 1.7.2, Apple TV. No downloads, asked for since 2021.\n- The strictest reader on the iPhone. One unknown word in most fields, or a missing \"Key\" in the watched data, breaks the whole answer.\n- If the server offers a conversion address it uses that before the original, so offer one only when it is needed.\n- It runs a speed test before playing and stops if that fails.\n\nSWIFTLY PLAYER (newest)\n- Free, open, iOS 18. Offline, short code, floating window, AirPlay with picture, Apple TV.\n- One developer, since September 2026, 74 stars. Too young to plan on. It uses the same playing engine as Moonfin.\n\nPLEZY\n- $5.99 once, offline, short code. It is being rewritten, and I found no AirPlay picture or Chromecast in its source.\n\nTHE MAKERS' OWN iPHONE APP\n- Only a frame around the server's web page, so it would show our own page. Nothing gained.\n\nFLADDER, BLUEBOX\n- Not in the App Store for iPhone.\n\nFINDROID (Android only)\n- It fetches films with no sign-in at all. By the plan's own rule it must be listed as unsupported.\n\nTHE MAKERS' ANDROID TV APP\n- Also fetches films without sign-in. It only repeats a tag the server gave it, so it would need a secret tag for each play.\n\nWHOLPHIN (Android TV)\n- Sends its sign-in properly. The better choice of these two if an Android TV ever comes.\n\n4. THE OTHER CLOSED APPS\n\nVIDHUB\n- About $26 once. The free version is reported to allow films of 1080p and above, or not in MP4, only five times each, and shows adverts. Floating window and casting reported unreliable.\n\nSENPLAYER\n- About $10 to $13 once, aimed at cloud drives.\n\nFor neither did I find a short-code sign-in.\n\n5. WHAT THE SERVER MUST DO BEYOND STREAMYFIN'S NEEDS\n\nWho needs it is in brackets.\n- Ids of 32 letters and digits without dashes; the file version's id usable as the film's id. (Infuse cuts at the first dash; Streamyfin downloads by the version's id.)\n- Introduce itself as \"Jellyfin Server\", version 12.1 or higher in three parts, set-up finished. (Android apps, Swiftfin's warning)\n- Exact totals and no silent limits. (Infuse)\n- Complete watched data, including Key, ItemId, last played date and percentage. (Swiftfin, Infuse)\n- Say that a film may be downloaded. (Infuse otherwise refuses to play the original, Silo reports)\n- Offer a conversion address only when needed. (Swiftfin)\n- Accept the sign-in in the new header, the older header, and in the address. Moonfin, Swiftfin, Swiftly, Plezy and Streamyfin's downloads put the device's key into the address, so keep those addresses out of the log and the support bundle.\n- Answer the small questions, even with empty lists: plugins, packages, library folders, grouping options, display settings, persons, branding, public users, short code on or off, speed test, skip marks, trailers, extras.\n- Answer \"not found\" for what it does not know. Today the program answers any unknown address outside /api/ and /stream/ with the web page and \"OK\", which an app cannot read. Infuse also asks for a film with an empty id and expects \"not found\".\n- Ignore upper and lower case in addresses, and send no redirects.\n- State the length of subtitle files. (Infuse)\n- Read files in large pieces for downloads. (One report of slow downloads on Windows with small pieces.)\n\n6. WHAT TO CORRECT IN THE PLAN\n\n- iPhone candidates: Streamyfin and Moonfin, not Streamyfin and Infuse.\n- \"Signs in with a short code\" is not possible with Infuse.\n- Findroid: remove it. For an Android guest, Streamyfin or Moonfin.\n- Apple TV: add Swiftfin (tvOS 26) and Moonfin (tvOS 18).\n- Streamyfin cannot send the picture by AirPlay.\n- Of the two official libraries in the test, the Kotlin one matters only for Android; keep it as the strictest reader. If Swiftfin is wanted, add the Swift library.\n- Ask the owner which iOS version the phone has. Below 18, only Streamyfin is left of the four leading apps.\n\n7. RANKING FOR THIS OWNER (my judgement)\n\nFirst, Streamyfin. Free, short code, offline, plays files as they are, runs on older iPhones, open, the longest record of the free apps with downloads.\n\nSecond, Moonfin. Free, does the same and also sends the picture by AirPlay, and asks least of the server. Second only because it is nine months old and changes weekly. Both are free, so try them in the same evening. If a TV with AirPlay comes, Moonfin moves to first for that.\n\nThird, Swiftfin. Free and well kept, but without downloads it adds little to Safari until there is an Apple TV or Chromecast.\n\nLater or never, Infuse. Closed, no short code, probably paid for what matters here, and the most unwritten rules. Those rules are cheap to follow, so build them in from the start and the door stays open.\n\nNot: VidHub, SenPlayer, Plezy, the makers' iPhone app, Fladder, Bluebox, Findroid. Swiftly Player: look again in half a year.\n\n8. WHERE SOURCES DISAGREE\n\n- Free Infuse and MKV files: see section 2.\n- Whether Infuse needs a standing connection (/socket): one small server says it hangs for 3 seconds without it; the recording shows none.\n- Which header Infuse uses: Firecore's older sample shows the old spelling, the recording of 8.5.9 the new one. Accept both.\n- Moonfin and picture subtitles on the iPhone: its handbook says desktop only; its source asks for them on the iPhone too.\n\nLicence note for the other helpers: the documents of polyfin, thalia and MovieClaw quote Jellyfin's server source. Use only their notes about apps.",
+  "facts": [
+   {
+    "claim": "Infuse-Direct 8.5.9 sends its sign-in in the Authorization header (MediaBrowser Client, Device, DeviceId, Version) on every request, films and pictures included. It signs in with AuthenticateByName, asks no Quick Connect route, puts no key into film addresses and opened no websocket in the recording.",
+    "source": "Recording published by the ether project, internal/conform/profiles/jellyfin/infuse-jellyfin.json, 78 requests, committed 14 Dec 2026; shortened copy in my out folder",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse plays the original: PlaybackInfo first, then GET /Videos/{id}/stream with Static=true and byte ranges, reported as DirectStream. This is its default quality whatever the server answers.",
+    "source": "The same recording (requests 18, 23, 25, 35); polyfin docs/jellyfin-compatibility.md and jellyfin-api.md, tested with 8.5.11",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse reports the place about every 10 seconds and on pause, sends a stop at the end, and marks by hand with POST and DELETE /UserPlayedItems/{id}.",
+    "source": "The same recording (requests 26 to 38, 69 to 78)",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse asks once for /Items// with an empty id; the real Jellyfin answered 404 and Infuse went on.",
+    "source": "The same recording, request 41",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse has no short-code sign-in.",
+    "source": "Requests on Firecore's forum, threads 49024, 57879 and 59920, without an answer from the makers (search summaries); none in the recording",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Infuse signs in repeatedly. Silo counted about one sign-in every two minutes (24 hours: 311 accepted, 334 refused by the attempt limit, 15 wrong). On Jellyfin 12.4 it sends 4 to 6 at once with one device id and ends in 'wrong password' when earlier keys are cancelled.",
+    "source": "Silo issue 5498, 28 Nov 2026 (Infuse 7.8.4 to 8.4.7); jellyfin/jellyfin issue 18944, 15 Dec 2026 (Infuse 8.5.12)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "In Direct Mode Infuse reads lists in pages of 50 and takes the total only from the first page.",
+    "source": "AIOStreams issue 1978 (26 Nov 2026, 8.5.11), aiometadata issue 878; limit=50 also in the recording",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "In Library Mode Infuse asks for the count with limit=0, then pages of 200 in order, and one recursive question per library each for seasons and for episodes. Worked with about 250 series and 40,000 episodes.",
+    "source": "hidalgofdz/AIOStreams issues 5, 8, 12, 14; aiometadata 954; AIOStreams 1432 (Oct and Nov 2026)",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "Infuse asks for all episodes of a series in one call without a limit. A silent limit of 24 made later seasons vanish.",
+    "source": "Silo issue 1628, 28 Sep 2026 (8.5.5); request 49 of the recording has no limit either",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse cuts a file version's id at the first dash, so ids must be 32 characters without dashes.",
+    "source": "Silo issue 4491, 18 Nov 2026 (8.5.10 on a Mac)",
+    "sure": "one report"
+   },
+   {
+    "claim": "Infuse refuses to play the original unless the item says CanDownload is true, and drops separate subtitle files that have no Content-Length.",
+    "source": "Silo's notes and issue 4486",
+    "sure": "one report"
+   },
+   {
+    "claim": "While a server is added, Infuse asks for /Plugins and /Packages; Silo saw it give up if either fails. A missing /Persons makes its whole search fail.",
+    "source": "Silo's notes for /Plugins and /Packages; MovieClaw's notes for /Plugins and /Persons",
+    "sure": "one report"
+   },
+   {
+    "claim": "About 16 % of Infuse plays never sent the stop report.",
+    "source": "Silo issue 5497",
+    "sure": "one report"
+   },
+   {
+    "claim": "Infuse uses three client names: Infuse-Direct (default since 7.7), Infuse-Library, and Infuse-Download for offline downloads.",
+    "source": "Firecore help page 21072505575319, read as a search summary",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse supports Jellyfin 12 since 8.5.2 (26 Aug 2026) and 12.1 since 8.5.6 (30 Sep); newest is 8.5.13 of 21 Dec 2026. It needs iOS 18 or later.",
+    "source": "Firecore release notes, support page and App Store entry, read as search summaries",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Infuse Pro costs $1.99 a month, $16.99 a year or $99.99 once, for all Apple devices with family sharing.",
+    "source": "Firecore's page and a December 2026 guide checked against 8.5.12, read as search summaries",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The free Infuse 8.5.12 showed 'Upgrade to Infuse PRO' on a plain H.264 and AAC file in an MKV. This contradicts Firecore forum answers of February 2026 (thread 59034), which say such files are free.",
+    "source": "ether's device tests of 10 Dec 2026 on an iPad Pro",
+    "sure": "one report"
+   },
+   {
+    "claim": "Offline downloads in Infuse need Pro.",
+    "source": "Third-party guides read as search summaries; Firecore's own page could not be opened",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "The released Streamyfin is 0.55.2 (tag of 9 Oct 2026, Jellyfin library 0.13.0). The source of 23 Dec says 0.56.0 and has moved to library 1.0.",
+    "source": "Tags, app.json and package.json of both versions; streamyfin pull request 2124; App Store history as a search summary",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin refuses servers below 10.10, lets an unreadable version pass, and needs iOS 16.4.",
+    "source": "utils/jellyfin/checkServer.ts and app.json in both versions; README of 23 Dec",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin downloads the original from /Items/{file version id}/Download with the key in the address (ApiKey) when the server offers no conversion address, otherwise from that conversion address.",
+    "source": "utils/jellyfin/media/getStreamUrl.ts in 0.55.2; 0.56 builds the address through the library",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin's README called downloads and Chromecast experimental in the released version; the README of 23 Dec no longer does.",
+    "source": "README.md at tag v0.55.2 and at commit fa3f67c",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Streamyfin cannot send the picture of a film by AirPlay, only the sound.",
+    "source": "streamyfin issue 2657 (10 Dec 2026, open); modules/mpv-player/ios/Cast/OutputSheetView.swift in the 23 Dec source",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Moonfin is free in the App Store for iPhone, iPad, Mac and Apple TV, rated about 4.4 from 109 ratings, and needs iOS 18 and tvOS 18. Version 3.2.0 is of 17 Dec 2026.",
+    "source": "App Store entry id6761283970 as a search summary; Moonfin wiki, Installation; ios/Podfile; git tag 3.2.0",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Moonfin on the iPhone has a short-code sign-in, offline downloads (original or smaller), picture in picture, and AirPlay with the picture. It offers no Chromecast on the iPhone.",
+    "source": "Moonfin-Core 7e0e258: jellyfin_auth_api.dart, download_service.dart, IosPiPController.swift, airplay_provider.dart, AirPlayController.swift; its wiki",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Moonfin refuses no server by version, treats an unknown product as Jellyfin, and fills in missing parts of answers itself. It puts the key into film addresses as ApiKey.",
+    "source": "server_type.dart, server_probe.dart, feature_detector.dart, jellyfin_playback_api.dart",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "For AirPlay, Moonfin accepts MP4 or MOV as they are, up to 15 Mbit/s; anything else it wants as HLS with H.264. An HEVC film in an MKV file therefore needs its picture converted by the PC.",
+    "source": "lib/data/services/cast/receiver_device_profiles.dart, airPlayDeviceProfile",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Changes in the last 90 days: Moonfin 3,643 by 139 people, Plezy 468 by 18, Streamyfin 353 by 38, Swiftfin 254 by 70.",
+    "source": "Counted from the public git histories on 23 Dec 2026; merges are included, automatic accounts are left out of the people",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Swiftfin (1.7.2, December 2026, iOS 18, tvOS 26) has no offline downloads; the request is open since 2021. It got Chromecast in 1.7.2.",
+    "source": "jellyfin/Swiftfin issue 57, pull requests 2493, 2497 and 2546; source at 173446a",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Swiftfin uses a conversion address whenever the server gives one, before the original file.",
+    "source": "MediaPlayerItemResolver.swift line 225; Silo issue 2981 of 23 Oct 2026 describes the effect",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The Swift library refuses the whole answer when UserItemDataDto.Key or two policy fields are missing. Only 8 of its 94 word lists tolerate an unknown word.",
+    "source": "jellyfin-sdk-swift 3.4.0 (ed63079), counted by script",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "The Kotlin library 1.9.4 needs server version 12.0.0 or higher (1.8.12: 10.11.0) and the exact product name 'Jellyfin Server', and refuses an answer with any required member missing.",
+    "source": "jellyfin-sdk-kotlin tags v1.9.4 and v1.8.12; required members listed by script in web/ksdk/required.json",
+    "sure": "recorded here"
+   },
+   {
+    "claim": "Findroid fetches films as /Videos/{id}/stream with static and mediaSourceId and no sign-in of any kind, and refuses servers below 12.0.",
+    "source": "findroid 8bb2183, JellyfinRepositoryImpl.kt lines 341 to 348; no header is set anywhere in its player",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The makers' Android TV app also fetches films without a sign-in, but repeats the file's ETag as 'tag'. Wholphin sends the Authorization header.",
+    "source": "jellyfin-androidtv 234aa12, PlaybackManager.kt; Wholphin 993188d",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The makers' iPhone app only shows the server's own web page in a frame.",
+    "source": "jellyfin-expo 8f75409: NativeShellWebView.tsx, ServerValidator.js",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Swiftly Player (MPL-2.0, free, App Store id6806824067, iOS 18, store version 1.1.1) has a short code, downloads, picture in picture and AirPlay with picture. The repository dates from 6 Sep 2026 and has 74 stars and one main developer.",
+    "source": "paulherter/swiftly-player 759255f2: README, ROADMAP, CHANGELOG, swiftly-jellyfin and swiftly-playback crates",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Plezy costs $5.99 once in the App Store and is being rewritten (3.0.0-beta.12 of 18 Dec 2026). No AirPlay picture and no Chromecast found in its source.",
+    "source": "App Store entry as a search summary; plezy tags and source b3d4e66",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "VidHub's free version allows films of 1080p and above, or not in MP4, only five times each, and shows adverts. Lifetime price $25.99.",
+    "source": "Two Chinese-language guides and a December 2026 guide, read as search summaries",
+    "sure": "several users report it"
+   },
+   {
+    "claim": "SenPlayer's lifetime Pro costs $9.99 for one platform or $12.99 for all.",
+    "source": "December 2026 guide, read as a search summary",
+    "sure": "one report"
+   },
+   {
+    "claim": "The program answers every unknown GET address outside /api/ and /stream/ with the web page and status 200, which an app would try to read as data.",
+    "source": "internal/server/server.go, handleAsset, lines 640 to 680 in the apps worktree",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "The web page plays films in Safari's own player and stores nothing on the phone. It has no code for the lock screen, picture in picture or AirPlay beyond what Safari gives.",
+    "source": "web/src/Watch.tsx, web/index.html, web/src/caps.ts",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "Film addresses in the program are signed and need no cookie, so a TV that fetches the film itself can be served.",
+    "source": "internal/server/routes.go line 71 and routes_play.go lines 537 and 619",
+    "sure": "seen in source or description"
+   },
+   {
+    "claim": "First-time downloads from hard disks on a Windows Jellyfin ran at 1.41 Gbit/s when the file was read in 16 KiB pieces and 3.71 Gbit/s with 256 KiB pieces.",
+    "source": "jellyfin/jellyfin issue 18829, 2 Dec 2026",
+    "sure": "one report"
+   },
+   {
+    "claim": "Best order for this owner: Streamyfin, Moonfin, Swiftfin; Infuse only with an Apple TV and a wish to pay.",
+    "source": "Weighed from the facts above against an iPhone, no TV and the wish for offline films",
+    "sure": "my inference"
+   }
+  ],
+  "unknown": [
+   "Whether any of these apps works with this program: nothing has been tried on a real iPhone.",
+   "Which iOS version the owner's iPhone has. Moonfin, Swiftfin, Infuse and Swiftly need iOS 18; Streamyfin needs 16.4.",
+   "How AirPlay, the floating window and a locked phone behave with the page in Safari. Another helper is looking at AirPlay from Safari; I did not use their results.",
+   "What exactly the free Infuse plays, and whether downloads, picture in picture, background sound and AirPlay need Pro.",
+   "What Infuse-Download (offline downloads) asks for: no recording found.",
+   "The lowest Jellyfin version Infuse accepts, and whether it needs the /socket connection.",
+   "Whether Moonfin really shows picture subtitles (PGS) on an iPhone: handbook and source disagree.",
+   "When Streamyfin 0.56 reaches the App Store. I could not see an official release of it, only the version number in the source.",
+   "VidHub and SenPlayer: whether they have a short-code sign-in, which parts are paid, and how well the floating window works.",
+   "These sites could not be opened from here, so their content is known only from search summaries: support.firecore.com, community.firecore.com, apps.apple.com, jellyfin.org, forum.jellyfin.org, reddit.com, swiftlyplayer.com, perfectmediaserver.com. They would have to be allowed in the session's network settings to check prices and limits at the source."
+  ],
+  "files": [
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/out/infuse-direct-8.5.9-requests.json : the 78 requests Infuse-Direct 8.5.9 sent to a real Jellyfin, in order, with addresses, headers and bodies (ids and names already replaced by the recorder). Taken from braedonsaunders/ether, licence GPL-3.0.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/web/ksdk/required.json : for each of 357 answer types, the members the Kotlin library insists on, for v1.8.12 and v1.9.4.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/scripts/ksdk_required.py and infuse_requests.py : the scripts that made these two files.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/repos/polyfin/internal/jellyfin/testdata/jellyfin-12.4/ : 169 files with the shapes of a real Jellyfin 12.4's answers (MIT licence). The files under playback/profiles are inputs, not recordings.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/web/issues/ : saved GitHub problem reports about Infuse, Swiftfin, Findroid, VidHub and SenPlayer with small servers.",
+   "/tmp/claude-0/s/468649698126/scratchpad/apps-infuse-others/repos/ : copies of the apps' source as of 23 Dec 2026 (streamyfin and the released streamyfin-0.55.2, Moonfin-Core and its wiki, Swiftfin, swiftly-player, plezy, findroid, Wholphin, jellyfin-androidtv, jellyfin-ios, Fladder, the three client libraries) and of small servers. The whole folder is 3.9 GB. Do not use the server-source quotations in the documents of polyfin, thalia and MovieClaw."
+  ]
+ }
+}
