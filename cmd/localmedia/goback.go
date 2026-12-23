@@ -101,6 +101,7 @@ func wentBack(from, kept string) string {
 // stillHere puts the note right when going back was cut short, by a power
 // cut for example: a version that is running has not been left.
 func stillHere(dataDir string) {
+	db.TidyGoBack(dataDir)
 	if st := update.ReadState(dataDir); st.WentBack && st.To == version {
 		st.Result, st.Problem, st.WentBack = "ok", "", false
 		update.WriteState(dataDir, st)

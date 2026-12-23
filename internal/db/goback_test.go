@@ -194,6 +194,16 @@ func TestAPowerCutWhileGoingBackLeavesAWholeDatabase(t *testing.T) {
 		if err := os.CopyFS(cut, os.DirFS(dir)); err != nil {
 			t.Fatal(err)
 		}
+		if step == "kept" { // (copying the folder has made two files of the one)
+			names, _ := filepath.Glob(filepath.Join(cut, backupDir, "localmedia-schema8-*"))
+			if len(names) != 1 {
+				t.Fatalf("kept as %v", names)
+			}
+			os.Remove(names[0])
+			if err := os.Link(filepath.Join(cut, FileName), names[0]); err != nil {
+				t.Skip("this disk gives a file no second name")
+			}
+		}
 		// The newer program is still the one that starts then.
 		d, err := Open(cut)
 		if err != nil {
@@ -202,6 +212,13 @@ func TestAPowerCutWhileGoingBackLeavesAWholeDatabase(t *testing.T) {
 		}
 		defer d.Close()
 		doors(t, "the power went when it was "+step, d)
+		TidyGoBack(cut) // as the program does when it starts
+		if m, _ := filepath.Glob(filepath.Join(cut, "*going-back*")); len(m) > 0 {
+			t.Errorf("the power went when it was %q, and %v stays for good", step, m)
+		}
+		if m, _ := filepath.Glob(filepath.Join(cut, backupDir, "localmedia-schema8-*")); len(m) > 0 != (step == "exchanged") {
+			t.Errorf("the power went when it was %q, and of the newer layout there are the copies %v", step, m)
+		}
 		if note := lines(t, d, `SELECT key FROM settings WHERE key='`+NoteKey+`'`); note != "" {
 			t.Errorf("the power went when it was %q, and the database had to be mended", step)
 		}
@@ -209,7 +226,7 @@ func TestAPowerCutWhileGoingBackLeavesAWholeDatabase(t *testing.T) {
 	if _, err := GoBack(dir, copied); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"in one file", "copied", "carried over", "kept", "exchanged"}; !slices.Equal(steps, want) {
+	if want := []string{"copied", "in one file", "carried over", "kept", "exchanged"}; !slices.Equal(steps, want) {
 		t.Errorf("looked at %q", steps)
 	}
 }
