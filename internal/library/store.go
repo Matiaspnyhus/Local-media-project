@@ -778,8 +778,7 @@ func (s *storing) afterLosses() error {
 		if len(s.files[item]) == 0 {
 			continue // it is no more
 		}
-		there := s.others(item, nil)
-		if len(there) == 0 {
+		if len(s.others(item, nil)) == 0 {
 			// The last file is gone. If the same film is there under
 			// another item, what was watched counts for that one now.
 			for _, e := range s.files[item] {
@@ -789,7 +788,6 @@ func (s *storing) afterLosses() error {
 					}
 				}
 			}
-			continue
 		}
 		if err := s.fitName(item); err != nil {
 			return err
@@ -798,12 +796,28 @@ func (s *storing) afterLosses() error {
 	return nil
 }
 
+// stored are the files of an item that the database has as being there:
+// those that can be counted on, or else those in another library folder.
+// Of these it may be known by now that they are gone, but that is for the
+// look at that folder to say.
+func (s *storing) stored(item string) []*entry {
+	there := s.others(item, nil)
+	if len(there) == 0 {
+		for _, e := range s.files[item] {
+			if e.lib != s.folder.ID && !e.missing && !e.dropped {
+				there = append(there, e)
+			}
+		}
+	}
+	return there
+}
+
 // fitName sees to it that an item goes by the name of a file it still has,
 // and is at home where that is. (A misspelt film was copied to its right
 // name, and then the misspelt one was deleted.)
 func (s *storing) fitName(item string) error {
 	for {
-		there := s.others(item, nil)
+		there := s.stored(item)
 		if len(there) == 0 {
 			return nil
 		}
@@ -957,7 +971,7 @@ type notes struct {
 	infos  map[string]localInfo
 	asides []aside          // what that and the pictures change for items whose files are as before
 	dull   map[string]stamp // the info files that held nothing useful
-	undull []string         // those on the list of dull ones that are no longer there
+	undull []string         // those on the list of dull ones that are gone, or useful by now
 }
 
 func (n notes) none() bool { return len(n.asides)+len(n.dull)+len(n.undull) == 0 }
@@ -1015,7 +1029,10 @@ func (l *look) readNotes(videos []*entry) (n notes, err error) {
 		}
 		n.infos, failed, n.dull = a.infos, a.failed, map[string]stamp{}
 		for _, rel := range read {
-			if _, useful := n.infos[rel]; !useful && !failed[rel] {
+			_, useful := n.infos[rel]
+			if _, was := dull[rel]; was && useful {
+				n.undull = append(n.undull, rel)
+			} else if !useful && !failed[rel] {
 				n.dull[rel] = l.found.infos[rel]
 			}
 		}
