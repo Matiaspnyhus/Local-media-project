@@ -173,7 +173,7 @@ func TestPlayableMarksFollowTheDeviceReport(t *testing.T) {
 	// As ffprobe would have recorded an MKV with H.264 and Dolby sound.
 	var fileID string
 	e.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, film).Scan(&fileID)
-	e.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
+	e.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
 	e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,bit_depth,is_default) VALUES(?,0,'video','h264',8,1),(?,1,'audio','ac3',0,1)`, fileID, fileID)
 
 	get := func() itemView {

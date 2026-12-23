@@ -22,6 +22,7 @@ import (
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 	"github.com/Matiaspnyhus/Local-media-project/internal/ids"
 	"github.com/Matiaspnyhus/Local-media-project/internal/playback"
+	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
 )
 
 // textSubtitles are the subtitle formats made of text, which can be shown
@@ -53,8 +54,31 @@ type fileTracks struct {
 	// file beside it (see sidecarKey).
 	subs     []playback.Subtitle
 	pictures int // picture subtitles, which cannot be shown yet
+	inside   int // subtitles of either kind inside the file, so far
 }
 
+// add puts in the next track of the file.
+func (ft *fileTracks) add(st probe.Stream) {
+	t := playback.Track{Codec: st.Codec, Tag: st.CodecTag, BitDepth: st.BitDepth, Channels: st.Channels, Language: st.Language, Title: st.Title,
+		Default: st.Default, Forced: st.Forced, Commentary: st.Commentary, HearingImpaired: st.HearingImpaired}
+	switch st.Kind {
+	case "video":
+		pictureOf(&t, st.Width, st.Height, st.FrameRate, st.ColorTransfer, st.SideData)
+		ft.media.Video = append(ft.media.Video, t)
+	case "audio":
+		ft.media.Audio = append(ft.media.Audio, t)
+	case "subtitle":
+		if textSubtitles[t.Codec] {
+			ft.subs = append(ft.subs, playback.Subtitle{Key: "e" + strconv.Itoa(ft.inside), Language: t.Language, Forced: t.Forced,
+				HearingImpaired: t.HearingImpaired, Default: t.Default, Title: t.Title})
+		} else {
+			ft.pictures++
+		}
+		ft.inside++
+	}
+}
+
+// loadTracks is what the library noted about a file.
 func (s *Server) loadTracks(fileID string, probed bool, container string) (fileTracks, error) {
 	ft := fileTracks{media: playback.Media{Probed: probed, Container: container}}
 	// How many bits a second the file spends: only a lesson about a slow
@@ -66,53 +90,52 @@ func (s *Server) loadTracks(fileID string, probed bool, container string) (fileT
 	if err != nil {
 		return ft, err
 	}
-	nSub := 0
 	for rows.Next() {
-		var kind, frameRate, transfer, sideData string
-		var t playback.Track
-		var def, forced, com, hi, width, height int
-		if err := rows.Scan(&kind, &t.Codec, &t.Tag, &t.BitDepth, &t.Channels, &t.Language, &t.Title, &def, &forced, &com, &hi,
-			&width, &height, &frameRate, &transfer, &sideData); err != nil {
+		var st probe.Stream
+		var def, forced, com, hi int
+		if err := rows.Scan(&st.Kind, &st.Codec, &st.CodecTag, &st.BitDepth, &st.Channels, &st.Language, &st.Title, &def, &forced, &com, &hi,
+			&st.Width, &st.Height, &st.FrameRate, &st.ColorTransfer, &st.SideData); err != nil {
 			rows.Close()
 			return ft, err
 		}
-		t.Default, t.Forced, t.Commentary, t.HearingImpaired = def != 0, forced != 0, com != 0, hi != 0
-		switch kind {
-		case "video":
-			pictureOf(&t, width, height, frameRate, transfer, sideData)
-			ft.media.Video = append(ft.media.Video, t)
-		case "audio":
-			ft.media.Audio = append(ft.media.Audio, t)
-		case "subtitle":
-			if textSubtitles[t.Codec] {
-				ft.subs = append(ft.subs, playback.Subtitle{Key: "e" + strconv.Itoa(nSub), Language: t.Language, Forced: t.Forced,
-					HearingImpaired: t.HearingImpaired, Default: t.Default, Title: t.Title})
-			} else {
-				ft.pictures++
-			}
-			nSub++
-		}
+		st.Default, st.Forced, st.Commentary, st.HearingImpaired = def != 0, forced != 0, com != 0, hi != 0
+		ft.add(st)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return ft, err
 	}
-	rows, err = s.db.Query(`SELECT rel_path, format, language, is_forced FROM sidecars WHERE file_id=? ORDER BY rel_path`, fileID)
+	return ft, s.addSidecars(&ft, fileID)
+}
+
+// tracksIn is the same for a file that has been inspected again, because it
+// has changed since the library noted anything about it (see insideNow).
+func (s *Server) tracksIn(fileID string, r probe.Result) (fileTracks, error) {
+	ft := fileTracks{media: playback.Media{Probed: true, Container: r.Container, BitRate: int(r.BitRate)}}
+	for _, st := range r.Streams {
+		ft.add(st)
+	}
+	return ft, s.addSidecars(&ft, fileID)
+}
+
+// addSidecars puts in the subtitle files that lie beside a film.
+func (s *Server) addSidecars(ft *fileTracks, fileID string) error {
+	rows, err := s.db.Query(`SELECT rel_path, format, language, is_forced FROM sidecars WHERE file_id=? ORDER BY rel_path`, fileID)
 	if err != nil {
-		return ft, err
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var rel, format, lang string
 		var forced int
 		if err := rows.Scan(&rel, &format, &lang, &forced); err != nil {
-			return ft, err
+			return err
 		}
 		if textSubtitles[strings.ToLower(format)] {
 			ft.subs = append(ft.subs, playback.Subtitle{Key: sidecarKey(rel), Language: lang, Forced: forced != 0})
 		}
 	}
-	return ft, rows.Err()
+	return rows.Err()
 }
 
 // sidecarKey names a subtitle file beside a film in addresses: "x" and a
@@ -401,6 +424,12 @@ func (s *Server) playCaps(u *User) *playback.Caps {
 	return s.capsFor(u)
 }
 
+// byConverter says that a film reaches the device through the converter
+// program, which repackages it at the least, and not as the file it is.
+func byConverter(p playback.Plan) bool {
+	return p.Method == playback.Remux || p.Method == playback.Audio || p.Method == playback.Convert
+}
+
 func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	itemID := chi.URLParam(r, "id")
@@ -457,36 +486,44 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	if scope, err := s.scopeOf(itemID); err == nil {
 		mem = s.loadMemory(u.ID, scope)
 	}
-	choice := playback.Choose(ft.media.Audio, ft.subs, s.loadPrefs(u.ID), mem)
-	if in.Audio != nil && *in.Audio >= 0 && *in.Audio < len(ft.media.Audio) {
-		choice.Audio = *in.Audio
-	}
+	prefs := s.loadPrefs(u.ID)
 	caps, limits := s.playCaps(u), s.limits(u)
-	// The viewer picked the sound for this play only if the request names
-	// it; otherwise it comes from their settings or an earlier pick.
-	want := playback.Want{Audio: choice.Audio, AudioAuto: in.Audio == nil, Subtitle: -1, Lower: in.Lower}
-	plan := planOf(ft.media, durationMs, caps, want, limits)
-	if plan.Playable == playback.No {
-		// The preferred sound track may be what stands in the way (it takes
-		// repackaging to switch, which a file that does not say how long it
-		// is cannot have). The file's own main track is better than nothing.
-		// This second plan is the one the copy was judged by (see judge),
-		// with this viewer's wish for a lighter picture and the PC as busy
-		// as it is now, so a copy the lists say plays is not refused here
-		// for its sound.
-		main := want
-		main.Audio, main.AudioAuto = -1, false
-		if alt := planOf(ft.media, durationMs, caps, main, limits); alt.Playable != playback.No {
-			plan, want = alt, main
+	var choice playback.Choice
+	var want playback.Want
+	var plan playback.Plan
+	decide := func() {
+		choice = playback.Choose(ft.media.Audio, ft.subs, prefs, mem)
+		if in.Audio != nil && *in.Audio >= 0 && *in.Audio < len(ft.media.Audio) {
+			choice.Audio = *in.Audio
+		}
+		// The viewer picked the sound for this play only if the request names
+		// it; otherwise it comes from their settings or an earlier pick.
+		want = playback.Want{Audio: choice.Audio, AudioAuto: in.Audio == nil, Subtitle: -1, Lower: in.Lower}
+		plan = planOf(ft.media, durationMs, caps, want, limits)
+		if plan.Playable == playback.No {
+			// The preferred sound track may be what stands in the way (it takes
+			// repackaging to switch, which a file that does not say how long it
+			// is cannot have). The file's own main track is better than nothing.
+			// This second plan is the one the copy was judged by (see judge),
+			// with this viewer's wish for a lighter picture and the PC as busy
+			// as it is now, so a copy the lists say plays is not refused here
+			// for its sound.
+			main := want
+			main.Audio, main.AudioAuto = -1, false
+			if alt := planOf(ft.media, durationMs, caps, main, limits); alt.Playable != playback.No {
+				plan, want = alt, main
+			}
 		}
 	}
+	decide()
 
 	path := filepath.Join(libPath, filepath.FromSlash(rel))
-	if plan.Method == playback.Remux || plan.Method == playback.Audio || plan.Method == playback.Convert {
+	now := fileNow{id: fileID, library: libPath, path: path, size: size, mtime: mtime}
+	if byConverter(plan) {
 		// Before any helper program is pointed at the file: it must be a
 		// real file inside its library, and be there. (A drive that was
 		// unplugged takes its films with it.)
-		f, now, err := openMedia(libPath, rel)
+		f, st, err := openMedia(libPath, rel)
 		if err != nil {
 			writeErr(w, http.StatusNotFound, "That file is not available right now.")
 			return
@@ -495,7 +532,27 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		// What is found out about the file from here on is kept for the
 		// file as it is at this moment. The library may have noted its size
 		// and date before it was replaced by another of the same name.
-		size, mtime = now.Size(), now.ModTime().Unix()
+		now.size, now.mtime = st.Size(), st.ModTime().Unix()
+	}
+	if byConverter(plan) && s.changed(now) {
+		// What the library knows is about the file as it was. Its length,
+		// its tracks and even its format may be others now, so the decision
+		// is made again with what is in it.
+		inside, err := s.insideNow(patience, now)
+		switch {
+		case err == nil:
+			if ft, err = s.tracksIn(fileID, inside); err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not read the file's details.")
+				return
+			}
+			container, durationMs = inside.Container, inside.DurationMs
+			decide()
+		case r.Context().Err() != nil || s.notInTime(w, now, err):
+			return // the viewer has gone, or has been told to try again
+		default:
+			// It is played by what was known before, which is all there is.
+			s.log.Printf("%s has changed since the library was looked over, and what is in it now could not be read: %s", filepath.Base(path), s.pathless(strings.ReplaceAll(err.Error(), path, filepath.Base(path))))
+		}
 	}
 	var grid hls.Grid
 	var convert *hls.Convert
@@ -503,7 +560,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		// Converting starts from a few facts about the picture (where its
 		// clock stands, how fast its frames come, what shape they are),
 		// found by a short look at the file the first time.
-		facts, err := s.pictureFacts(patience, fileID, path, size, mtime)
+		facts, err := s.pictureFacts(patience, now)
 		if err == nil && facts.RateNum > 0 && facts.RateDen > 0 {
 			// The decision went by the frame rate the library noted. The
 			// converter goes by the one the look has found, which is the
@@ -516,16 +573,8 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			grid, convert, err = convertSpec(facts, plan.Video)
 		}
 		if err != nil {
-			if r.Context().Err() != nil {
-				return // the viewer has gone
-			}
-			if errors.Is(err, context.DeadlineExceeded) {
-				// Nothing is the matter with the film, as far as is known.
-				// The look carries on, and the next Play finds what it found.
-				s.log.Printf("%s was not started: finding out about its picture took too long", filepath.Base(path))
-				w.Header().Set("Retry-After", "5")
-				writeErr(w, http.StatusServiceUnavailable, "This PC could not read the film in time. The disk it is on may have been asleep: try again in a moment.")
-				return
+			if r.Context().Err() != nil || s.notInTime(w, now, err) {
+				return // the viewer has gone, or has been told to try again
 			}
 			s.log.Printf("%s cannot be converted: %s", filepath.Base(path), s.pathless(strings.ReplaceAll(err.Error(), path, filepath.Base(path))))
 			plan = unplayable(plan, "This PC could not work out how to convert this film's picture.")
@@ -542,9 +591,9 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		"container":  strings.TrimPrefix(ext, "."),
 		"explain":    plan.Explain(),
 	}
-	if plan.Method == playback.Remux || plan.Method == playback.Audio || plan.Method == playback.Convert {
+	if byConverter(plan) {
 		if convert == nil {
-			grid = s.grid(r.Context(), fileID, path, size, mtime, durationMs)
+			grid = s.grid(r.Context(), fileID, path, now.size, now.mtime, durationMs)
 		}
 		spec := hls.Spec{Path: path, Grid: grid, VideoCodec: ft.media.Video[0].Codec,
 			AudioTrack: plan.AudioTrack, AudioCopy: plan.AudioCopy, Owner: u.SessionID, Convert: convert}
@@ -808,9 +857,8 @@ func (s *Server) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var libPath, rel string
-	var size, mtime int64
-	if err := s.db.QueryRow(`SELECT l.path, f.rel_path, f.size, f.mtime FROM files f JOIN libraries l ON l.id=f.library_id WHERE f.id=? AND f.missing=0`,
-		fileID).Scan(&libPath, &rel, &size, &mtime); err != nil {
+	if err := s.db.QueryRow(`SELECT l.path, f.rel_path FROM files f JOIN libraries l ON l.id=f.library_id WHERE f.id=? AND f.missing=0`,
+		fileID).Scan(&libPath, &rel); err != nil {
 		writeErr(w, http.StatusNotFound, "Not found.")
 		return
 	}
@@ -854,19 +902,45 @@ func (s *Server) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	f, _, err := openMedia(libPath, rel)
+	f, st, err := openMedia(libPath, rel)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "That file is not available right now.")
 		return
 	}
 	f.Close()
+	// Of the file as it is now: of one that has been replaced, the kept copy
+	// is the old film's.
+	now := fileNow{id: fileID, library: libPath, path: filepath.Join(libPath, filepath.FromSlash(rel)), size: st.Size(), mtime: st.ModTime().Unix()}
 	n, _ := strconv.Atoi(key[1:])
-	var codec string
-	if err := s.db.QueryRow(`SELECT codec FROM streams WHERE file_id=? AND kind='subtitle' ORDER BY idx LIMIT 1 OFFSET ?`, fileID, n).Scan(&codec); err != nil || !textSubtitles[codec] {
+	if !textSubtitles[s.subtitleCodec(r.Context(), now, n)] {
 		writeErr(w, http.StatusNotFound, "Not found.")
 		return
 	}
-	s.subtitleByFFmpeg(w, r, filepath.Join(libPath, filepath.FromSlash(rel)), n, false, keptName(fileID, key, size, mtime))
+	s.subtitleByFFmpeg(w, r, now.path, n, false, keptName(fileID, key, now.size, now.mtime))
+}
+
+// subtitleCodec is the format of a subtitle track inside a file, counted from
+// 0, and "" where there is none.
+func (s *Server) subtitleCodec(ctx context.Context, f fileNow, n int) string {
+	if s.changed(f) {
+		// Play has offered what is in the file now, and so must this.
+		ctx, cancel := context.WithTimeout(ctx, playWait)
+		defer cancel()
+		if inside, err := s.insideNow(ctx, f); err == nil {
+			for _, st := range inside.Streams {
+				if st.Kind == "subtitle" {
+					if n == 0 {
+						return st.Codec
+					}
+					n--
+				}
+			}
+			return ""
+		}
+	}
+	var codec string
+	s.db.QueryRow(`SELECT codec FROM streams WHERE file_id=? AND kind='subtitle' ORDER BY idx LIMIT 1 OFFSET ?`, f.id, n).Scan(&codec)
+	return codec
 }
 
 // convertsPictures says whether this PC converts the picture of films a

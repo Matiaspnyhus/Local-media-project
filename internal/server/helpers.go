@@ -17,20 +17,21 @@ import (
 	"time"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
+	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
 )
 
-// Besides the converter that makes chunks (package hls), two things start
+// Besides the converter that makes chunks (package hls), three things start
 // helper programs on a viewer's request: taking a subtitle track out of a
-// film (ffmpeg reads the whole file) and finding where a film can be cut
-// (ffprobe jumps through it). Without care, every request starts its own,
-// and one viewer's browser, or a script signed in as anyone, can start
-// hundreds. So:
+// film (ffmpeg reads the whole file), finding where a film can be cut
+// (ffprobe jumps through it), and a short look at what a film is made of
+// (see filmlooks.go). Without care, every request starts its own, and one
+// viewer's browser, or a script signed in as anyone, can start hundreds. So:
 //
 //   - requests for the same thing share one run;
 //   - only a few runs of each kind go at once, and the rest wait;
 //   - a search that failed is not tried again on every Play.
 //
-// The two kinds have a limit each, so that a film never waits to start
+// Each kind has a limit of its own, so that a film never waits to start
 // because two long subtitle jobs are busy.
 const (
 	maxSubtitleJobs = 2
@@ -63,12 +64,19 @@ type helpers struct {
 	cutFails map[string]cutFailure // by file
 	cutSlots chan struct{}
 
+	// What short looks at films' files have found (see filmlooks.go).
+	pictures *filmLooks[hls.PictureFacts]
+	insides  *filmLooks[probe.Result]
+
+	placeMu sync.Mutex
+	places  map[string]chan struct{} // see placesIn
+
 	// clocks has nothing to do with helper programs. It is kept here with
 	// the rest of what the server holds in memory about films being played
 	// (see playerClocks).
 	clocks playerClocks
 
-	// convert is what converting pictures needs kept (see convert.go).
+	// convert is what the converter on this PC can do (see convert.go).
 	convert *conversion
 }
 
@@ -76,8 +84,27 @@ func newHelpers() *helpers {
 	return &helpers{
 		subJobs: map[string]*subtitleJob{}, subSlots: make(chan struct{}, maxSubtitleJobs),
 		cutRuns: map[string]*cutSearch{}, cutFails: map[string]cutFailure{}, cutSlots: make(chan struct{}, maxCutSearches),
-		convert: newConversion(),
+		// What is in a file is found out here only where it has changed since
+		// the library was last looked over, which few have.
+		pictures: newFilmLooks[hls.PictureFacts](5000), insides: newFilmLooks[probe.Result](200),
+		places:  map[string]chan struct{}{},
+		convert: &conversion{},
 	}
+}
+
+// placesIn is where runs of one kind for the files of one library take their
+// turns, most of them at a time. Every library has places of its own because
+// libraries tend to lie on disks of their own: two films on a drive that has
+// died must not keep a film on another one from its turn.
+func (h *helpers) placesIn(library, kind string, most int) chan struct{} {
+	h.placeMu.Lock()
+	defer h.placeMu.Unlock()
+	places := h.places[kind+" "+library]
+	if places == nil {
+		places = make(chan struct{}, most)
+		h.places[kind+" "+library] = places
+	}
+	return places
 }
 
 // subtitleJob is one subtitle being taken out of a film. However many

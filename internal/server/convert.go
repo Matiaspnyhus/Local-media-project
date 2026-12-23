@@ -15,66 +15,25 @@ import (
 
 // This file is where the decision to convert a film's picture (package
 // playback) meets the converter that does it (package hls): what this PC's
-// converter can do, the facts about a film's picture that a conversion
-// starts from, and the settings one play is converted at.
+// converter can do, and the settings one play is converted at. The facts
+// about a film's picture that a conversion starts from are found by a look
+// at its file (see pictureFacts).
 
-// conversion is what the server keeps in memory for converting pictures.
+// conversion is what the server keeps in memory about this PC's converter:
+// what it was built to do. ffmpeg is asked in the background (see
+// askConverter), and nothing holds mu while it runs.
 type conversion struct {
-	// What the converter on this PC was built to do. ffmpeg is asked in the
-	// background (see askConverter), and nothing holds mu while it runs.
 	mu      sync.Mutex
 	known   bool          // ffmpeg has answered, and can is its answer
 	can     hls.Abilities // nothing, until then
 	asking  chan struct{} // closed when the ask under way ends; nil when none is
 	askedAt time.Time     // when that ask began
 	retryAt time.Time     // after a failed ask: not before this
-
-	// Facts about films' pictures, kept while the program runs, the looks
-	// at films that are under way, and the ones that failed a while ago.
-	factMu    sync.Mutex
-	facts     map[string]keptFacts   // by file
-	looks     map[string]*factsLook  // by file and stamp
-	lookFails map[string]lookFailure // by file
-	factSlots chan struct{}
 }
 
-type keptFacts struct {
-	stamp string
-	facts hls.PictureFacts
-}
-
-// factsLook is one look at a film's picture. Every Play of the film while
-// it runs waits for the same one.
-type factsLook struct {
-	done  chan struct{} // closed when facts and err are set
-	facts hls.PictureFacts
-	err   error
-}
-
-// lookFailure remembers that a look failed for a file as it was then.
-type lookFailure struct {
-	stamp string
-	at    time.Time
-	err   error
-}
-
-const (
-	// maxFactLooks is how many films are looked at at once. A look is a few
-	// short reads, so this is hardly ever reached.
-	maxFactLooks = 2
-	// lookRetryAfter is how long a failed look at a file is remembered:
-	// long enough that pressing Play again and again does not keep the PC
-	// reading a file it can make nothing of. It is far shorter than for a
-	// failed search for cuts (cutRetryAfter), because here the film does
-	// not play meanwhile, and it may only have been the disk that had a bad
-	// moment.
-	lookRetryAfter = time.Minute
-	// maxKeptFacts bounds the memory the kept facts take.
-	maxKeptFacts = 5000
-	// abilityRetry is how long after ffmpeg could not be asked what it can
-	// do it is asked again.
-	abilityRetry = time.Minute
-)
+// abilityRetry is how long after ffmpeg could not be asked what it can do it
+// is asked again.
+const abilityRetry = time.Minute
 
 // How long things may take. (Variables so that tests need not wait as
 // long, nor depend on how fast they run.)
@@ -85,19 +44,10 @@ var (
 	// from when ffmpeg was asked, so that ten requests in a row do not wait
 	// ten times.
 	abilityWait = 2 * time.Second
-	// playWait is how long a Play waits for that and for the look at the
-	// film's picture, together.
+	// playWait is how long a Play waits for that and for the looks at the
+	// film's file (see filmLooks), together.
 	playWait = 20 * time.Second
-	// factLookLimit is how long one look may take. It takes a moment,
-	// except on a disk that has to wake up first. It is longer than anyone
-	// waits for it: what it finds is there for the next Play.
-	factLookLimit = 45 * time.Second
 )
-
-func newConversion() *conversion {
-	return &conversion{facts: map[string]keptFacts{}, looks: map[string]*factsLook{}, lookFails: map[string]lookFailure{},
-		factSlots: make(chan struct{}, maxFactLooks)}
-}
 
 // abilities says what this PC's converter can do. Until ffmpeg has said so
 // itself that is nothing, and state tells why.
@@ -259,94 +209,6 @@ func planOf(m playback.Media, durationMs int64, c *playback.Caps, w playback.Wan
 		}
 	}
 	return withLength(p, durationMs)
-}
-
-// pictureFacts returns the facts about a film's picture that converting it
-// starts from (see hls.PictureFacts), looking at the file the first time
-// and keeping the answer for as long as the file stays the same. size and
-// mtime are the file's own, as they are when it is asked for: a file that
-// was replaced since the library last looked it over is looked at afresh.
-//
-// A look that failed is remembered for a while, as a failed search for cuts
-// is: pressing Play again must not start the same doomed look, with every
-// other film waiting behind it. One that was only cut short by the clock is
-// not, since the disk may be awake by the next press.
-func (s *Server) pictureFacts(ctx context.Context, fileID, path string, size, mtime int64) (hls.PictureFacts, error) {
-	if s.ffprobe == "" {
-		return hls.PictureFacts{}, errors.New("the file inspector is not installed")
-	}
-	stamp := fmt.Sprintf("%d-%d", size, mtime)
-	c := s.helpers.convert
-	c.factMu.Lock()
-	if k, ok := c.facts[fileID]; ok && k.stamp == stamp {
-		c.factMu.Unlock()
-		return k.facts, nil
-	}
-	if f, ok := c.lookFails[fileID]; ok && f.stamp == stamp && time.Since(f.at) < lookRetryAfter {
-		c.factMu.Unlock()
-		return hls.PictureFacts{}, f.err // it failed a moment ago; it would fail again
-	}
-	key := fileID + " " + stamp
-	look := c.looks[key]
-	if look == nil {
-		if s.ctx.Err() != nil {
-			c.factMu.Unlock()
-			return hls.PictureFacts{}, s.ctx.Err()
-		}
-		look = &factsLook{done: make(chan struct{})}
-		c.looks[key] = look
-		s.background.Add(1)
-		go s.lookAtPicture(look, key, fileID, stamp, path)
-	}
-	c.factMu.Unlock()
-	// The look belongs to no one request: a viewer who gives up leaves it
-	// running for the next.
-	select {
-	case <-look.done:
-		return look.facts, look.err
-	case <-ctx.Done():
-		return hls.PictureFacts{}, ctx.Err()
-	}
-}
-
-// lookAtPicture runs one look, when its turn comes, and keeps what it finds.
-func (s *Server) lookAtPicture(look *factsLook, key, fileID, stamp, path string) {
-	defer s.background.Done()
-	c := s.helpers.convert
-	select {
-	case c.factSlots <- struct{}{}:
-		ctx, cancel := context.WithTimeout(s.ctx, factLookLimit)
-		look.facts, look.err = hls.ProbePicture(ctx, s.ffprobe, path)
-		if look.err != nil && ctx.Err() != nil {
-			// It was cut short, by the clock or by the program closing.
-			// Whatever ffprobe said last, that is not about the file.
-			look.err = ctx.Err()
-		}
-		cancel()
-		<-c.factSlots
-	case <-s.ctx.Done():
-		look.err = s.ctx.Err()
-	}
-	c.factMu.Lock()
-	delete(c.looks, key)
-	switch {
-	case look.err == nil:
-		if len(c.facts) >= maxKeptFacts {
-			c.facts = map[string]keptFacts{} // each is found again when next needed
-		}
-		c.facts[fileID] = keptFacts{stamp: stamp, facts: look.facts}
-		delete(c.lookFails, fileID)
-	case !errors.Is(look.err, context.DeadlineExceeded) && !errors.Is(look.err, context.Canceled):
-		// Old entries go when a new one comes.
-		for id, f := range c.lookFails {
-			if time.Since(f.at) >= lookRetryAfter {
-				delete(c.lookFails, id)
-			}
-		}
-		c.lookFails[fileID] = lookFailure{stamp: stamp, at: time.Now(), err: look.err}
-	}
-	c.factMu.Unlock()
-	close(look.done)
 }
 
 // sizeFor is how large a film's picture is made at a setting whose frame is

@@ -39,7 +39,7 @@ func filmWith(t *testing.T, streams []string, beside map[string]string) trackEnv
 	film := e.firstItem(c, "Track Film")
 	var fileID string
 	e.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, film).Scan(&fileID)
-	e.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
+	e.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
 	for _, row := range streams {
 		if _, err := e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,is_default,is_forced,is_commentary,is_hearing_impaired,language,title) VALUES(?,`+row+`)`, fileID); err != nil {
 			t.Fatal(err)
@@ -213,7 +213,7 @@ func TestAChoiceCarriesToTheNextEpisode(t *testing.T) {
 	for _, id := range []string{ep1, ep2, other} {
 		var fileID string
 		e.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, id).Scan(&fileID)
-		e.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=1400000 WHERE id=?`, fileID)
+		e.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=1400000 WHERE id=?`, fileID)
 		for _, row := range []string{`0,'video','h264',1,0,'',''`, `1,'audio','aac',1,0,'jpn',''`, `2,'audio','aac',0,0,'eng','5.1'`, `3,'audio','aac',0,0,'eng','Stereo'`,
 			`4,'subtitle','subrip',0,0,'eng',''`, `5,'subtitle','subrip',0,1,'eng','Signs'`} {
 			if _, err := e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,is_default,is_forced,language,title) VALUES(?,`+row+`)`, fileID); err != nil {
@@ -243,7 +243,7 @@ func (e trackEnv) setTracks(t *testing.T, item string, rows ...string) {
 	t.Helper()
 	var fileID string
 	e.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, item).Scan(&fileID)
-	e.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=1400000 WHERE id=?`, fileID)
+	e.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=1400000 WHERE id=?`, fileID)
 	for _, row := range rows {
 		if _, err := e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,is_default,is_forced,is_commentary,is_hearing_impaired,language,title) VALUES(?,`+row+`)`, fileID); err != nil {
 			t.Fatal(err)

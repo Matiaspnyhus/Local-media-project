@@ -64,7 +64,7 @@ func (r *restartEnv) inspected(c *http.Cookie) (film string) {
 	film = r.firstItem(c, "Some Movie")
 	var fileID string
 	r.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, film).Scan(&fileID)
-	r.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
+	r.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
 	if _, err := r.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,bit_depth,is_default) VALUES(?,0,'video','h264',8,1),(?,1,'audio','ac3',0,1)`, fileID, fileID); err != nil {
 		r.t.Fatal(err)
 	}
