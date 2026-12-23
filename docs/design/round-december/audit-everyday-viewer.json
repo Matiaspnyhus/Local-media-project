@@ -1,0 +1,160 @@
+{
+ "findings": [
+  {
+   "severity": "high",
+   "title": "A page left open on one device throws away the place, and the \"watched\" mark, made on another",
+   "where": "web/src/Watch.tsx:107-128 (save, onHide and the clean-up of that effect); internal/server/routes.go:232-238 (the last report always wins). The same code is in the published v0.3.1 (web/src/App.tsx, about lines 853-875).",
+   "evidence": "Seen in Chromium with a 103-minute film.\n(a) Laptop paused at 1801 s and its page left open. The film was carried on with on the phone (saved: 4810 s). The laptop's page only came to the front, nothing was pressed: the saved place went back to 1801 s. The film was then finished on the phone (watched), and the laptop's tab was closed: 1801 s, watched = false, and the film stood in Continue watching again. The code is the same on every device, so a phone picked up the next morning does it too.\n(b) Looking at another tab while a repackaged or converted film is still starting: its length is known after about 0.3 s, but it reached its place only after 0.6 to 1.1 s here (small test films). In that gap the page sends 0, and the place went from 2400 s to 0 (Old Reel converted, Le Dernier Phare repackaged; a film sent as it is was fine).\n(c) Leaving with Back sends nothing, because the clean-up runs when the player is already gone. Up to 10 s, or a jump just made, is lost (left at 4812 s: no request).",
+   "suggestion": "Other programs report a place only from a film that is playing or being stopped. Smallest change, tried on my copy: in save() send nothing while the film has not played since it was handed to the player (v.played.length === 0), send nothing when the place is less than a second from the last one sent, and make it a layout effect so that Back still finds the player. With that, (a), (b) and (c) all came out right. The patch is in /tmp/claude-0/s/468649698126/scratchpad/evening/small-repairs.patch and still applies to the working branch. Only my own scripts were run on it, not the browser test. A lasting test: pause on one device, finish on the other, bring the first to the front. Because it destroys what people have watched, it belongs in the next small version.",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "Order: one sign-in for the whole house. A plain second sign-in should come before M5, not in M6",
+   "where": "internal/server/routes.go:101-140 (first-time setup is the only place that creates a user) and the route table above it; web/src/Settings.tsx; PLAN.md, M5 checkpoint and M6",
+   "evidence": "POST /api/users, /api/profiles and /api/members all answer 404. Two people on the one sign-in, seen on my copy: he sets English sound and subtitles always, and her next episode opens in English with subtitles. She stops an episode at 25:00, and his first viewing opens at 25:00. He goes back and stops at 2:00, and she carries on at 2:00. He finishes it, and it is gone from her screen while Next up moves on. Everybody also has the owner's pages (folders, updates, keys: all 200).\nThe PC's half is already there. With a 'member' row added by hand to my own test database, that person signs in, has an empty Continue watching and Next up, their own languages and 0 films watched, and settings, update, folders, libraries and support bundle all answer 403. Only the way to create such a person is missing.",
+   "suggestion": "Plex, Jellyfin, Emby and Netflix have one person per viewer from the first evening. PLAN.md puts people in M6, after the two-week trial at the end of M5 in which a household is to judge the program, and the store apps of M5 sign in with a name and password anyway. Move only the plain part forward, before M5: a 'People' card for the owner to add someone (name, password), set a new password, and remove someone, on a few routes with the Owner policy. The tables are there already. PINs, limits for children and quick switching between people can stay in M6. The order is the owner's to decide.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "Opening a film for a second counts as watching it: it fills Continue watching, takes the \"watched\" mark away and can empty a show's Next up",
+   "where": "internal/server/routes.go:232-238 (handleProgress), internal/server/routes_library.go:530 (Continue watching) and nextUp below it, internal/server/routes_play.go:436; web/src/Library.tsx:497 (a cover plays at once). The server rule is the same in v0.3.1.",
+   "evidence": "Four films were opened from their covers for 0.5 to 2.5 s and left again. All four then stood in Continue watching as 'Stopped at 0:00'. Copper Valley, watched before, lost its mark and headed the row with 'Carry on watching'.\nOn the phone, a show was watched up to S2E1 with Next up at S2E2. One stray tap on S1E2 and Back after a second: Next up is empty, S1E2 is 'Stopped at 0:00', 7 of 10 watched became 6, and the show's page says to carry on with S1E2. Since nothing can be marked by hand, the only cure is to play S1E2 to its end.",
+   "suggestion": "By default Jellyfin keeps no place before 5 % and Kodi none in the first 3 minutes. Jellyfin did take the mark away on a second viewing; its users reported that as a fault, and it was changed in 2026 (its issues 7535 and 15761).\nSmallest change, tried on my copy: note nothing before one minute (or a twentieth of a short film), never let playing take the mark away, and let Continue watching and Play go by the place (under 92 %) instead of by the mark. Result: looks leave nothing, the marks stay, Next up stays at S2E2, and a second viewing stopped at 25 min is offered and opens at 25 min. The existing server tests on saving, Next up and who is watching pass unchanged; I did not run the whole suite. It is in the same patch as the first finding. The page must then say 'Stopped at' before 'Watched' when a film has a place (Library.tsx:394, 408, 562; ShowPage.tsx:12, 107).",
+   "size": "small"
+  },
+  {
+   "severity": "high",
+   "title": "When an episode ends nothing happens, and the player has no \"next episode\"",
+   "where": "web/src/Watch.tsx:394 (onEnded only saves); internal/server/routes_play.go handlePlay (its answer names no next episode)",
+   "evidence": "Three episodes in a row took 7 presses. At the end the page stays on the last picture, unchanged 15 s later, and in full screen too. The only things to press are Back, 'Open in another player' and 'How is this playing?'. Each further episode means Back and finding the marked one in the list. The program knows the answer: back on the first screen, Next up names the right episode at once.",
+   "suggestion": "Plex, Jellyfin, Emby and Netflix show the next episode at the end and start it after some seconds unless stopped. Netflix also asks after a few untouched episodes whether anyone is still there.\nSmallest: Play's answer names the episode that follows in plain order, specials left out, whether or not it has been watched, so a second viewing works too. Add a 'Next episode' button, and at the end a card 'Next: ... in 10 seconds' with 'Play now' and 'Stop', using the same video element so that full screen and volume stay. After three episodes without a touch, wait for a press: the PC is kept awake while something plays, so a sleeper would otherwise keep it up all night. Offer an on/off choice in Settings. The iPhone's own full-screen player has to be tried on a real phone.",
+   "size": "medium"
+  },
+  {
+   "severity": "high",
+   "title": "Nothing can be marked as watched or not watched, and nothing can be taken off Continue watching or Next up",
+   "where": "internal/server/routes.go, route table (no such route); web/src/Library.tsx and web/src/ShowPage.tsx (no such control)",
+   "evidence": "For a film seen elsewhere, a season seen on television, or a film given up after 40 minutes there is no button and no route. The only way to a mark is to open the film and drag to the very end: dragged to 95 % and left after 3 s it was not kept, dragged to 100 % it was, and that would be needed for every episode of a season. By the code, a film given up stays in Continue watching for good, a show tried once stays in Next up for good (no age limit), and a film stopped at credits longer than 8 % of it is never marked. PLAN.md names 'mark watched' only in M5's checklist for store apps.",
+   "suggestion": "Plex, Jellyfin, Emby and Kodi mark a film, an episode, a season or a show from its menu. Plex also has 'Remove from Continue Watching'; Jellyfin's users still ask for it.\nSmallest: one route that sets watched or not watched for an item and, given a season or a show, for all its episodes; one route that forgets a place; and a small menu on covers, episodes and seasons with 'Watched', 'Not watched', 'Take off this list', and for episodes 'Watched up to here'. 'Not watched' and 'Take off' must delete the row rather than set the place to 0, because nextUp looks at the row with the latest time and offers nothing when that one is not watched. M5's apps need the same functions underneath.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "A film paused in the evening does not carry on the next day, and the page gives a wrong reason",
+   "where": "internal/server/server.go:142 (linkLife 12 h), internal/hls/hls.go:228 (Forget 12 h), web/src/Watch.tsx:205-217 and 305-312",
+   "evidence": "(a) Page left paused past the 12 hours (tried with them shortened to 30 s on my copy): a film sent as it is gets 403, and the page says 'This browser could not play this file. If the app said it could, that is a mistake worth reporting: export a support bundle...'. A repackaged one plays its last 30 s and says 'This film stopped while it was being repackaged ... Go back and try again'.\n(b) The program was restarted while films were paused, as an update or a restart of the PC would do, with nothing shortened: the original goes on, but the repackaged and converted ones stop after 20 to 40 s of film with the same words (403 on every chunk).\n(c) The program was stopped in mid-film, standing in for a PC that is asleep or off. After a jump, the film sent as it is says the same 'could not play this file' 31 s later. Pressing Back then correctly says 'Cannot reach your films ... Is the PC switched on and awake'.",
+   "suggestion": "In other programs pressing Play again simply goes on. Smallest: when the player gives up, ask Play once more from the present place before saying anything (carryOn in Watch.tsx already does this for a change of sound). If the PC does not answer, show the sentence that Back already shows. Only when a fresh start fails too, say that the browser cannot play the film. Do this before M4's lessons per device (docs/design/M4.md) learn from playback errors; otherwise, as I read the design, an expired link or a sleeping PC could teach a device that it cannot play a film it can.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Order: what an evening needs most is in no milestone. Make a small \"everyday\" round before M5",
+   "where": "PLAN.md, M4 to M9",
+   "evidence": "Next episode, marking by hand, taking something off a row, what was added lately, a page for a film, and finding by length or kind are in none of M4 to M9. The one mention is 'mark watched' in M5's checklist for store apps. M5 ends with the two-week trial in which the household judges the program.",
+   "suggestion": "Proposed order, for the owner to decide:\n1. Soon, as a small version: the lost place and the one-second looks. Both are faults in the published v0.3.1, both are small, and a repair has been tried. The next-day failure and the keys and volume are small enough to go with them.\n2. Before M5, an 'everyday' round: second sign-in, next episode, marks and taking off, recently added, film page, finding. M5's store apps need most of the same functions on the PC (marks, latest, genres, next up).\n3. Then M5. M6 keeps PINs, limits for children, thumbnails, chapters and skip intro.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Choosing a film starts it: there is no page to read about it first, and no \"from the beginning\"",
+   "where": "web/src/Library.tsx:497 (a cover calls onPlay), web/src/App.tsx (play), web/src/Watch.tsx (the story stands under the running film)",
+   "evidence": "Pressing a cover plays at once. The story can be read only after the film has started, in search results, or on the one large card at the top. The languages can be read only after it has started. A half-watched film opened at 2467 s with only Back, 'Open in another player' and 'How is this playing?' to press, so starting over means dragging the slider. This is also why merely looking at films does the damage described in the finding on one-second looks.",
+   "suggestion": "Plex, Jellyfin, Emby and Netflix open a page first, with 'Carry on from 41:07' and 'From the beginning'. Smallest: a page for a film like the one shows already have (cover, story, length, languages of sound and subtitles) with Play, Carry on, From the beginning and the marks. Continue watching and Next up keep starting at once. A first step on its own: a 'From the beginning' button on the player page whenever a film opens at a place.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "Nothing says what was added this week",
+   "where": "internal/library/library.go:407-482 (items.created_at is stored), internal/server/routes_library.go (itemView, showView and handleHome never send it), web/src/Library.tsx",
+   "evidence": "After two films and one episode were added and 'Look for new files' was pressed, the note said 'Found 30 video files (3 new)' without saying which. The new films stand unmarked in the alphabet among the others. The page is told no date, so it cannot show one.",
+   "suggestion": "Plex, Jellyfin and Emby have a 'recently added' row on the first screen. Smallest: a third row built from the date that is already stored: films, and shows with new episodes, newest first, at most 24. On the day of the first scan everything is new, so show the row only once something has arrived later than the library itself. M5's apps ask for the same list.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "\"Something for 90 minutes\", \"a comedy\" and \"one we have not seen\" cannot be asked",
+   "where": "web/src/Library.tsx (only Films and Shows), internal/server/routes_library.go handleSearch (titles only), internal/library/local.go and internal/metadata/tmdb.go:131-147 (genres are in the info files and in TMDB's answers, and are dropped)",
+   "evidence": "The only controls on the shelf are 'Films', 'Shows' and 'Look for new files', and the order is always the alphabet. Searching for 'comedy', 'romance', '90 min', '1 h 31', '1998', 'french', 'norwegian', 'ferry' (a word in a description) or 'dovr' (for Dover) finds nothing. With 420 invented films the shelf is 45 phone screens long, and the last film beginning with 'Winter' stands on screen 43. On a laptop it is 19 screens. Finding a 90-minute film means reading the lengths under the covers.",
+   "suggestion": "Plex, Jellyfin, Emby and Kodi sort by title, date added, year and length, and filter by genre and unwatched. First step, in the page alone: 'Not seen', 'Up to 90 min', 'Up to 2 hours', the orders 'Title' and 'Shortest', and letters to jump by (lengths and marks are already in the list; 'Newest' comes with the finding on what was added). Second step: read genres from info files and from TMDB (search answers carry genre numbers, a film's own answer the names), store them, and let search look at genre, year and description too.",
+   "size": "medium"
+  },
+  {
+   "severity": "medium",
+   "title": "A foreign film starts without subtitles although the right ones lie beside it, and nothing says which language a film is in",
+   "where": "internal/playback/tracks.go:82-113 (with nothing chosen, 'want' is empty and full subtitles are never shown), web/src/Watch.tsx:402 (Sound is shown only with more than one track), web/src/Settings.tsx:224 (15 languages)",
+   "evidence": "A person who has never opened Settings, with a Norwegian browser, opens a French film that has Norwegian and English subtitle files beside it: French sound, subtitles Off. Settings meanwhile shows 'Show subtitles: when the sound is in another language' as the current choice. Norwegian picked by hand works, but the next film with a Norwegian file starts with them off again. After choosing 'Subtitles in: Norwegian' in Settings it is right.\nA film with only Norwegian sound: neither the shelf nor the player page names the language. Settings offers 15 languages, while the program can name about 30 (Icelandic, Ukrainian, Arabic and others are missing from the choice).",
+   "suggestion": "Until a person has saved a choice, take the browser's first language as their subtitle language when the sound is in another one. Name the sound even when there is only one track ('Sound: Norwegian'). In Settings, offer the languages that occur in the library. Plex and Jellyfin also let each person set these languages, but their first run or account page asks for a language.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "Titles and descriptions always come in English, and the English title replaces the film's own",
+   "where": "internal/metadata/tmdb.go:157-185 (no language is asked for), internal/metadata/enrich.go (title and sort_title are overwritten)",
+   "evidence": "Run with the recorded answers from the project's own tests: a file called 'Le Fabuleux Destin d'Amélie Poulain (2001)' is filed under that name before the lookup, and as 'Amélie' with an English description after it. The request carries no language. So a household's films in its own language can end up filed under titles nobody there uses. Search still finds the name in the file. This applies only once the TMDB key is saved.",
+   "suggestion": "Plex, Jellyfin and Emby have a setting for the language of titles and descriptions. Smallest: one choice beside the TMDB key, 'Titles and descriptions in ...', starting with the browser's language, sent as language= with every lookup of a film, show or season. Take the English text when a description comes back empty, and look everything up again when the choice changes. Films named by an info file keep their own title, as now.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "On the PC the usual keys do not work, and every film starts at full volume again",
+   "where": "web/src/Watch.tsx (the browser's own controls, no key handling, volume not kept), web/src/memory.ts useArrive (puts the focus on the heading)",
+   "evidence": "Just after a film opens, the space bar scrolls the page by 61 px and the film plays on; arrows, f, m and k do nothing. After a click on the picture the space bar pauses, but an arrow key jumps about 71 s in a 118-minute film (1 % of it), so there is no quick way back to a missed line. f and m still do nothing. With the volume at a quarter, the next film, and so the next episode, opens at full.",
+   "suggestion": "Plex, Jellyfin, Netflix and YouTube pause with space, go about 10 s with the arrows, use f for full screen and m for mute, and keep the volume. Smallest: one key handler on the player page that leaves fields and buttons alone, buttons '10 s back' and '10 s on' beside the film, and the volume remembered in this browser.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "A first screen left open does not notice what was watched elsewhere",
+   "where": "web/src/Library.tsx:79 (loads on arrival, and again only while files are still being inspected)",
+   "evidence": "Phone left on the first screen; S1E2 of a show then watched to the end on another device; phone picked up again (visibilitychange, focus and pageshow events sent by the test). It still offered S1E2 and asked the PC nothing, while the PC's own answer was already S1E3. Phones keep pages open for days, so this will be common. By the code, pressing it plays the finished episode from the start.",
+   "suggestion": "Other programs fetch the list again when they come to the front. Smallest: when the page becomes visible again and its list is older than a minute, load it again without moving the page.",
+   "size": "small"
+  },
+  {
+   "severity": "medium",
+   "title": "A long show opens at its top, with nothing there to carry on with",
+   "where": "web/src/ShowPage.tsx:10-45, web/src/memory.ts useArrive",
+   "evidence": "A made-up show with 198 episodes, watched up to S6E13. Its page opens at the top, where the only button is Back. The episode marked 'Watch this next' is 8.6 screens down on a laptop and 10.5 on a phone.",
+   "suggestion": "Plex, Jellyfin and Netflix have a 'Continue: S6 E14' button at the top and show one season at a time. Smallest: that button (nextEpisode already finds the episode), and seasons that have been watched folded shut.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Subtitles switched on in the player's own menu are forgotten with the next episode",
+   "where": "web/src/Watch.tsx (nothing listens to the video's text tracks)",
+   "evidence": "A subtitle track was switched on the way the browser's own menu does it (the test set the track to 'showing'). The page's list still said 'Off', the PC was told nothing, and the next episode had none. Picked in the page's own list, the choice carried to the next episode. In full screen, and in the iPhone's own player, the player's menu is the only one within reach.",
+   "suggestion": "Listen for the change event on the video's text tracks and remember it like a pick from the list, ignoring the changes the page makes itself. Try it on a real iPhone.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Several episodes of one show stand separately in Continue watching, and shows given up stay in Next up for ever",
+   "where": "internal/server/routes_library.go:530 and nextUp below it",
+   "evidence": "Three half-watched episodes of one show gave three entries in Continue watching. nextUp has no age limit (from the code), so every show whose first episode was tried stays there.",
+   "suggestion": "Keep one entry per show, the latest. Leave out of Next up what has not been touched for a year, which is Jellyfin's default; Plex also has a limit. Together with 'Take off this list' this keeps both rows short.",
+   "size": "small"
+  },
+  {
+   "severity": "low",
+   "title": "Watching a finished show a second time gets no \"next\"",
+   "where": "internal/server/routes_library.go nextUp (only unwatched episodes are ever next)",
+   "evidence": "All episodes watched, S1E1 watched again to the end: Next up offers nothing. In a show watched up to S2E2, watching S1E3 again makes Next up name S2E3, not S1E4.",
+   "suggestion": "The 'Next episode' button in plain order, proposed in the finding on the end of an episode, covers this. Jellyfin has a separate setting for rewatching in Next Up; that is not needed here at first.",
+   "size": "small"
+  }
+ ],
+ "held": "What worked, on my own copy at 463906a in Chromium at laptop and phone size:\n- A place carries over to another device when the first page is not left open.\n- A finished episode is marked, and Next up is right across seasons; specials are never next. The show page marks the next episode, and Back returns to the same row.\n- Changing the sound in mid-film takes under half a second at the same place and is remembered.\n- Subtitles picked in the page's own list carry to the next episode. A language set in Settings is followed.\n- A watched film opens at its beginning.\n- A repackaged and a converted film paused for a minute and a half go on without trouble.\n- When the PC cannot be reached, the first screen says so in plain words.\n- A 'member' sign-in is fully separate and is refused every owner page that I tried.\n- Falling asleep: a film plays to its end and is marked watched, as in other programs; an episode stops by itself because nothing follows it.\n\nNothing in the project or its other worktrees was changed. My folder is /tmp/claude-0/s/468649698126/scratchpad/evening (my copy, scripts, screenshots, and small-repairs.patch with the two repairs I tried). My copy is registered as a git worktree at evening/src. All programs I started have been stopped.",
+ "not_checked": [
+  "A real iPhone or Safari: its full-screen player, its own subtitle menu, how long it keeps a page, and whether the next episode can start in full screen",
+  "Real switching between tabs or apps: the test sent the browser events itself",
+  "Windows, a laptop that really sleeps, and a real update in the night: a stopped or restarted program stood in for them",
+  "The real 12-hour limit: it was shortened to 30 seconds on my copy",
+  "Long, heavy films: the test films were small (640x360, 5 pictures a second), so real start-up gaps are probably longer than the ones given",
+  "The two tried repairs against the whole test suite or the browser test: only my own scripts and a handful of server tests were run",
+  "Live TMDB answers: the title finding rests on the recorded answers in the project's tests",
+  "Other programs were not run. Checked on the web: Jellyfin's 5 % and 90 % limits, its lost-mark issues and its one-year Next up limit, Kodi's 3 minutes, and Plex's 'Remove from Continue Watching'. The Plex and Kodi sites could not be reached from here, so the rest of what is said about other programs is general knowledge",
+  "A TV, store apps, and several people watching at the same moment"
+ ]
+}

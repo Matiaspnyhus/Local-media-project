@@ -1,0 +1,498 @@
+From 2bacbb6831da5d46fbe17bc5ff640746e86993e4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 15:56:39 +0000
+Subject: [PATCH] Fit the pieces of this round together
+
+- Every place that has ffmpeg or ffprobe read a file now tells it to open
+  that one file and nothing else (package onefile).
+- The page puts its mark on questions too, since the list of the PC's
+  folders is only given to a request that bears it.
+- A new password set on the PC, because the old one was forgotten, signs
+  out the owner's other devices and nobody else's.
+- The table of whose each address is knows the library's new ones.
+- The camera's film that cannot be played is one that does not say how long
+  it is: the HDR film it was plays now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01KC2RSMke3wKgaX8A1SWevg
+---
+ e2e/look-library.mjs                |  7 ++++--
+ e2e/look.mjs                        |  2 +-
+ internal/hls/convert.go             |  4 +++-
+ internal/hls/convert_test.go        |  5 +++--
+ internal/hls/facts.go               |  5 ++++-
+ internal/hls/grid.go                |  9 +++++---
+ internal/hls/hls.go                 |  4 +++-
+ internal/onefile/onefile_test.go    |  9 +-------
+ internal/server/helpers.go          | 10 +++++----
+ internal/server/newpassword.go      | 10 +++++----
+ internal/server/newpassword_test.go |  4 ++--
+ internal/server/one_file_test.go    | 35 +++++++++++++++++++++++++++++
+ internal/server/signins.go          |  1 +
+ internal/server/whose_test.go       |  7 ++++++
+ internal/subs/extract.go            |  4 +++-
+ internal/subs/extract_test.go       |  8 ++++---
+ internal/subs/subs.go               |  6 +++--
+ web/src/api.ts                      | 10 ++++-----
+ 18 files changed, 100 insertions(+), 40 deletions(-)
+ create mode 100644 internal/server/one_file_test.go
+
+diff --git a/e2e/look-library.mjs b/e2e/look-library.mjs
+index fe32905..2cdf42e 100644
+--- a/e2e/look-library.mjs
++++ b/e2e/look-library.mjs
+@@ -39,7 +39,7 @@ export const films = [
+     plot: 'Strangers share a compartment for one night and agree never to say where they are really going.' },
+   { title: 'Everyone at the Table Is Lying', year: 2022, mins: 119, art: ['table', '#6e1f28', '#f1e4d1', '#c98d3f', '#2b1416'], type: 'sans',
+     plot: 'Eight guests, seven chairs. A dinner party where the only honest person is the one who was not invited.', main: true },
+-  { title: 'The Glass Orchard', year: 2024, mins: 138, art: ['orchard', '#f7e3da', '#e9a6a0', '#8c5a78', '#3b2c4a'], type: 'thin', hdr: true,
++  { title: 'The Glass Orchard', year: 2024, mins: 138, art: ['orchard', '#f7e3da', '#e9a6a0', '#8c5a78', '#3b2c4a'], type: 'thin', hdr: true, endless: true,
+     plot: 'In a greenhouse the size of a town, a gardener grows the last apple tree and a great many excuses.' },
+   { title: 'Kestrel Down', year: 1979, mins: 96, old: true,
+     plot: 'A pilot walks out of the hills three days after his own funeral.' },
+@@ -357,7 +357,10 @@ export async function makeLibrary(browser, parent, ffmpeg) {
+     const name = f.year ? `${plain} (${f.year})` : plain
+     const folder = f.home ? ['Home videos'] : ['Films', name]
+     const ext = f.old ? '.avi' : f.main || f.hdr || i % 4 === 2 ? '.mkv' : '.mp4'
+-    const tags = f.main ? ['-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default', '-metadata:s:a:1', 'language=nor', '-disposition:a:1', '0'] : ext === '.mp4' ? ['-movflags', '+faststart'] : []
++    // Made as if it were sent live, a film does not say how long it is. Such a
++    // one can only be sent as it is, never repackaged or converted, so there
++    // is a film here that cannot be played.
++    const tags = f.endless ? ['-live', '1'] : f.main ? ['-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default', '-metadata:s:a:1', 'language=nor', '-disposition:a:1', '0'] : ext === '.mp4' ? ['-movflags', '+faststart'] : []
+     await lengthen(await clip(f, 'film' + i), f.mins + (i % 7) / 7, tags, inFolder(...folder, name + ext))
+     if (!f.noPlot) writeFileSync(inFolder(...folder, name + '.nfo'), nfo('movie', f))
+     if (f.art) await photo(posterPage(f), 500, 750, inFolder(...folder, 'poster.jpg'))
+diff --git a/e2e/look.mjs b/e2e/look.mjs
+index 5885ccd..66cf943 100644
+--- a/e2e/look.mjs
++++ b/e2e/look.mjs
+@@ -128,7 +128,7 @@ const screens = {
+     await p.waitForFunction(() => document.querySelector('[data-testid=elsewhere-offer]') || /Opened/.test(document.querySelector('[data-testid=elsewhere-said]').textContent))
+     return 'whole'
+   } },
+-  'unplayable': { state: 'full', about: 'a film this device and this PC cannot play', take: async (p) => {
++  'unplayable': { state: 'full', about: 'a film this device cannot play and this PC cannot convert, as it does not say how long it is', take: async (p) => {
+     await watch(p, 'The Glass Orchard')
+     await p.waitForSelector('div[data-testid=play-problem]')
+   } },
+diff --git a/internal/hls/convert.go b/internal/hls/convert.go
+index 8d4c60c..254afb7 100644
+--- a/internal/hls/convert.go
++++ b/internal/hls/convert.go
+@@ -7,6 +7,8 @@ import (
+ 	"strconv"
+ 	"strings"
+ 	"time"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ )
+ 
+ // Convert says how a film's picture is converted. A Spec that has one is
+@@ -192,7 +194,7 @@ func convertArgs(spec Spec, startSeg int) []string {
+ 		// asTheFilmIs.
+ 		a = append(a, "-reinit_filter:v", "0")
+ 	}
+-	a = append(a, "-i", spec.Path)
++	a = append(a, onefile.Film(spec.Path)...)
+ 
+ 	// The picture, step by step. First all frames are made to be of one kind.
+ 	chain := c.asTheFilmIs()
+diff --git a/internal/hls/convert_test.go b/internal/hls/convert_test.go
+index c3884b1..64d49d0 100644
+--- a/internal/hls/convert_test.go
++++ b/internal/hls/convert_test.go
+@@ -17,6 +17,7 @@ import (
+ 	"testing"
+ 	"time"
+ 
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ 	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
+ )
+ 
+@@ -533,7 +534,7 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
+ 	const alike = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,scale=3840:1600:flags=bicubic:interl=-1,"
+ 	const ordinary = ",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL" +
+ 		",setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v] -map [v]"
+-	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 -i film.mkv" +
++	want := "-hide_banner -nostdin -loglevel error -reinit_filter:v 0 " + strings.Join(onefile.Film("film.mkv"), " ") +
+ 		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,scale=1920:800:flags=bicubic" + ordinary +
+ 		" -c:v libx264 -preset veryfast -crf 22 -maxrate 10000k -bufsize 20000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
+ 		" -fps_mode vfr -force_key_frames 3,6,9,12,15,18,21,24 -map 0:a:1 -c:a copy" + out
+@@ -545,7 +546,7 @@ func TestTheCommandLineForAConvertedPicture(t *testing.T) {
+ 	// drops what comes before three frames ahead of the cut, and asks for
+ 	// key frames from this cut on.
+ 	spec.AudioCopy, c.Preset, c.MaxRateK = false, SuperFast, 5000
+-	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 -i film.mkv" +
++	want = "-hide_banner -nostdin -loglevel error -ss 13.020 -noaccurate_seek -reinit_filter:v 0 " + strings.Join(onefile.Film("film.mkv"), " ") +
+ 		" -filter_complex [0:v:0]" + alike + "fps=24000/1001:start_time=0.000,trim=start=14.890,scale=1920:800:flags=bicubic" + ordinary +
+ 		" -c:v libx264 -preset superfast -crf 22 -maxrate 5000k -bufsize 10000k -profile:v high -bf 0 -sc_threshold 0 -g 146 -forced-idr 1" +
+ 		" -fps_mode vfr -force_key_frames 15,18,21,24 -map 0:a:1 -af atrim=start=14.890 -c:a aac -ac 2 -b:a 192k" + out
+diff --git a/internal/hls/facts.go b/internal/hls/facts.go
+index 43669ba..8e531a7 100644
+--- a/internal/hls/facts.go
++++ b/internal/hls/facts.go
+@@ -7,8 +7,11 @@ import (
+ 	"fmt"
+ 	"math"
+ 	"os/exec"
++	"slices"
+ 	"strconv"
+ 	"strings"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ )
+ 
+ // FactsVersion is the number of the way PictureFacts are found. Facts that
+@@ -627,7 +630,7 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
+ 		return PictureFacts{}, errors.New("ffprobe is not available")
+ 	}
+ 	look := func(tracks string, a ...string) ([]byte, error) {
+-		cmd := exec.CommandContext(ctx, ffprobe, append(append([]string{"-v", "error", "-select_streams", tracks}, a...), "-of", "json", path)...)
++		cmd := exec.CommandContext(ctx, ffprobe, slices.Concat([]string{"-v", "error", "-select_streams", tracks}, a, []string{"-of", "json"}, onefile.Film(path))...)
+ 		hideWindow(cmd)
+ 		out, err := cmd.Output()
+ 		if err != nil {
+diff --git a/internal/hls/grid.go b/internal/hls/grid.go
+index 9f725aa..28cddc7 100644
+--- a/internal/hls/grid.go
++++ b/internal/hls/grid.go
+@@ -11,6 +11,8 @@ import (
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ )
+ 
+ // Grid says where a film is cut into chunks: the time each chunk begins, in
+@@ -226,8 +228,8 @@ func PlainCuts(ctx context.Context, ffprobe, path string, durationMs int64) Grid
+ // kind of file.
+ func clockStart(ctx context.Context, ffprobe, path string) (startMs, leadMs int64, format string) {
+ 	// The start as the file states it, and the first frame stored in it.
+-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+-		"-show_entries", "packet=pts_time:stream=start_time:format=format_name", "-of", "default=noprint_wrappers=1", path)
++	cmd := exec.CommandContext(ctx, ffprobe, append([]string{"-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
++		"-show_entries", "packet=pts_time:stream=start_time:format=format_name", "-of", "default=noprint_wrappers=1"}, onefile.Film(path)...)...)
+ 	hideWindow(cmd)
+ 	out, _ := cmd.Output()
+ 	started, first := false, math.NaN()
+@@ -268,7 +270,8 @@ func keyFrames(ctx context.Context, ffprobe, path, intervals string) (keys []int
+ 	if intervals != "" {
+ 		a = append(a, "-read_intervals", intervals)
+ 	}
+-	cmd := exec.CommandContext(ctx, ffprobe, append(a, "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path)...)
++	a = append(append(a, "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0"), onefile.Film(path)...)
++	cmd := exec.CommandContext(ctx, ffprobe, a...)
+ 	hideWindow(cmd)
+ 	out, err := cmd.Output()
+ 	if err != nil {
+diff --git a/internal/hls/hls.go b/internal/hls/hls.go
+index a302525..78bfbe4 100644
+--- a/internal/hls/hls.go
++++ b/internal/hls/hls.go
+@@ -43,6 +43,8 @@ import (
+ 	"sync"
+ 	"sync/atomic"
+ 	"time"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ )
+ 
+ // SegmentSeconds is how long each chunk is meant to be. Chunks are cut at
+@@ -871,7 +873,7 @@ func args(spec Spec, startSeg int) []string {
+ 			a = append(a, "-ss", fmt.Sprintf("%d.%03d", at/1000, at%1000), "-noaccurate_seek")
+ 		}
+ 	}
+-	a = append(a, "-i", spec.Path, "-map", "0:v:0", "-c:v", "copy")
++	a = append(append(a, onefile.Film(spec.Path)...), "-map", "0:v:0", "-c:v", "copy")
+ 	if spec.VideoCodec == "hevc" {
+ 		a = append(a, "-tag:v", "hvc1")
+ 	}
+diff --git a/internal/onefile/onefile_test.go b/internal/onefile/onefile_test.go
+index 45e5150..b7a4f07 100644
+--- a/internal/onefile/onefile_test.go
++++ b/internal/onefile/onefile_test.go
+@@ -552,14 +552,7 @@ func TestNamesThatLookLikeSomethingElse(t *testing.T) {
+ func TestEveryStartOfAHelperAsksHere(t *testing.T) {
+ 	except := map[string]string{
+ 		"internal/hls/abilities.go": "asks the converter what it can do, and gives it no file",
+-		// These wait until the work that goes on in them elsewhere is done.
+-		"internal/hls/hls.go":        "to be changed",
+-		"internal/hls/convert.go":    "to be changed",
+-		"internal/hls/facts.go":      "to be changed",
+-		"internal/hls/grid.go":       "to be changed",
+-		"internal/subs/extract.go":   "to be changed",
+-		"internal/subs/subs.go":      "to be changed",
+-		"internal/server/helpers.go": "to be changed",
++		"internal/hwprobe/words.go": "tests the graphics card with films this program has drawn itself",
+ 	}
+ 	// A line that starts a helper, or that names a file for it to read.
+ 	starts := regexp.MustCompile(`exec\.Command(Context)?\(.*(?i:ffmpeg|ffprobe)|"-i"`)
+diff --git a/internal/server/helpers.go b/internal/server/helpers.go
+index 73e82e9..def3254 100644
+--- a/internal/server/helpers.go
++++ b/internal/server/helpers.go
+@@ -20,6 +20,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ 	"github.com/Matiaspnyhus/Local-media-project/internal/probe"
+ )
+ 
+@@ -310,15 +311,16 @@ func (s *Server) runSubtitleJob(ctx context.Context, job *subtitleJob, path stri
+ 	case <-ctx.Done():
+ 		return
+ 	}
+-	from := path
++	from := onefile.Film(path)
+ 	var text []byte
+ 	if beside {
++		from = onefile.Captions(path)
+ 		if text = twoByteText(path); text != nil {
+-			from = "pipe:0"
++			from = onefile.CaptionText()
+ 		}
+ 	}
+-	cmd := exec.CommandContext(ctx, s.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-sub_charenc_mode", "ignore", "-i", from,
+-		"-map", "0:s:"+strconv.Itoa(n), "-f", "webvtt", "pipe:1")
++	a := append([]string{"-hide_banner", "-nostdin", "-loglevel", "error", "-sub_charenc_mode", "ignore"}, from...)
++	cmd := exec.CommandContext(ctx, s.ffmpeg, append(a, "-map", "0:s:"+strconv.Itoa(n), "-f", "webvtt", "pipe:1")...)
+ 	hideWindow(cmd)
+ 	if text != nil {
+ 		cmd.Stdin = bytes.NewReader(text)
+diff --git a/internal/server/newpassword.go b/internal/server/newpassword.go
+index fd91a39..e8cff99 100644
+--- a/internal/server/newpassword.go
++++ b/internal/server/newpassword.go
+@@ -22,8 +22,10 @@ import (
+ // there chooses "Set a new password" in the menu of the icon beside the
+ // clock. The program makes a code and opens a page of its own with the
+ // code in the address; the page asks for a new password and sends it back
+-// together with the code. The owner has the new password then, everybody
+-// is signed out everywhere, and the browser that was used is signed in.
++// together with the code. The owner has the new password then and is
++// signed out everywhere else, and the browser that was used is signed in.
++// The others stay signed in: a password that was forgotten is no sign that
++// anybody has broken in, and the owner can sign people out one by one.
+ //
+ // Where there is no icon, a start of the program with --new-password does
+ // the same, also while another copy is running (see AskForNewPassword).
+@@ -155,7 +157,7 @@ func (s *Server) handleNewPassword(w http.ResponseWriter, r *http.Request) {
+ 		writeErr(w, http.StatusInternalServerError, failed)
+ 		return
+ 	}
+-	ended, err := s.setPassword(owner, hash, "", `TRUE`) // everybody's sign-ins
++	ended, err := s.setPassword(owner, hash, "", `user_id=?`, owner)
+ 	if err != nil {
+ 		writeErr(w, http.StatusInternalServerError, failed)
+ 		return
+@@ -164,7 +166,7 @@ func (s *Server) handleNewPassword(w http.ResponseWriter, r *http.Request) {
+ 	// Wrong tries made before this, by whoever had forgotten the password,
+ 	// are nothing to wait ten minutes for any more.
+ 	s.limiter.forget()
+-	s.log.Printf("a new password was set for the owner on this PC, which ended %d sign-ins", ended)
++	s.log.Printf("a new password was set for the owner on this PC, which ended %d of their sign-ins", ended)
+ 	if err := s.startSession(w, r, owner, hash); err != nil {
+ 		writeErr(w, http.StatusInternalServerError, "The new password is saved, but signing in did not work. Please sign in with it.")
+ 		return
+diff --git a/internal/server/newpassword_test.go b/internal/server/newpassword_test.go
+index f9c717e..008d7f7 100644
+--- a/internal/server/newpassword_test.go
++++ b/internal/server/newpassword_test.go
+@@ -58,12 +58,12 @@ func TestAForgottenPasswordIsReplacedOnThePC(t *testing.T) {
+ 		Ended int
+ 	}
+ 	decode(t, w, &out)
+-	if w.Code != 200 || !out.OK || out.Name != "owner" || out.Ended != 2 || browser == nil {
++	if w.Code != 200 || !out.OK || out.Name != "owner" || out.Ended != 1 || browser == nil {
+ 		t.Fatalf("setting a new password: %d %s, cookie %v", w.Code, w.Body, browser)
+ 	}
+ 	e.want("the browser it was set in", 200, e.do("GET", "/api/people", local, browser, nil))
+ 	e.want("the owner's phone", 401, e.do("GET", "/api/movies", remote, phone, nil))
+-	e.want("the kid's TV", 401, e.do("GET", "/api/movies", remote, kid, nil))
++	e.want("the kid's TV, which has nothing to do with it", 200, e.do("GET", "/api/movies", remote, kid, nil))
+ 	e.want("the old password", 401, e.login(remote, "owner", "a good password"))
+ 	e.want("the new password", 200, e.login(remote, "owner", "a brand new password"))
+ 	e.want("the kid, with the password they had", 200, e.login(remote, "kid", "the kid's password"))
+diff --git a/internal/server/one_file_test.go b/internal/server/one_file_test.go
+new file mode 100644
+index 0000000..5a16c8d
+--- /dev/null
++++ b/internal/server/one_file_test.go
+@@ -0,0 +1,35 @@
++package server
++
++import (
++	"strings"
++	"testing"
++)
++
++// A file of subtitles that is only a list of other files shows nothing of
++// them: it is a file that could not be read (see package onefile).
++func TestSubtitlesBesideAFilmCannotPointElsewhere(t *testing.T) {
++	ffmpeg := needFFmpeg(t)
++	e := filmWith(t, []string{`0,'video','h264',1,0,0,0,'',''`, `1,'audio','aac',1,0,0,0,'eng',''`}, map[string]string{
++		"Track Film (2019).no.ass": "ffconcat version 1.0\nfile Other.srt\n",
++		"Track Film (2019).en.ass": styled(readCaptions),
++		"Other.srt":                "1\n00:00:01,000 --> 00:00:02,000\nWords of another file\n\n",
++	})
++	e.s.ffmpeg = ffmpeg
++	asked := 0
++	for _, s := range e.play(t).Subtitles {
++		w := e.do("GET", s.URL, remote, e.c, nil)
++		switch s.Language {
++		case "no":
++			if asked++; w.Code == 200 || strings.Contains(w.Body.String(), "another file") {
++				t.Errorf("the list of other files: answered %d with\n%s", w.Code, w.Body)
++			}
++		case "en": // a real one, to see that this is the way they are asked for
++			if asked++; w.Code != 200 || len(lacking(w.Body.String(), readCaptions)) > 0 {
++				t.Errorf("the real one: answered %d with\n%s", w.Code, w.Body)
++			}
++		}
++	}
++	if asked != 2 {
++		t.Errorf("%d of the two files were offered", asked)
++	}
++}
+diff --git a/internal/server/signins.go b/internal/server/signins.go
+index 6719741..9a0e265 100644
+--- a/internal/server/signins.go
++++ b/internal/server/signins.go
+@@ -90,6 +90,7 @@ func (s *Server) noteUse(signIn string, used int64) {
+ 	s.background.Add(1)
+ 	go func() {
+ 		defer s.background.Done()
++		defer s.survive("noting when a device was last used")
+ 		for s.writeUses() {
+ 		}
+ 	}()
+diff --git a/internal/server/whose_test.go b/internal/server/whose_test.go
+index 621b333..57fbe3b 100644
+--- a/internal/server/whose_test.go
++++ b/internal/server/whose_test.go
+@@ -71,6 +71,8 @@ var whose = map[string]string{
+ 	"POST /api/capabilities":        own,
+ 	"PUT /api/items/{id}/progress":  own,
+ 	"PUT /api/items/{id}/choice":    own,
++	"PUT /api/items/{id}/watched":   own,
++	"DELETE /api/items/{id}/place":  own,
+ 	"POST /api/hls/{token}/stop":    own,
+ 	"GET /api/prefs":                own,
+ 	"PUT /api/prefs":                own,
+@@ -90,6 +92,11 @@ var whose = map[string]string{
+ 	"GET /api/libraries":                        owners,
+ 	"POST /api/libraries":                       owners,
+ 	"POST /api/libraries/scan":                  owners,
++	"GET /api/libraries/unreadable":             owners,
++	"POST /api/libraries/unreadable":            owners,
++	"DELETE /api/libraries/{id}":                owners,
++	"POST /api/libraries/{id}/moved":            owners,
++	"DELETE /api/notices/{id}":                  owners,
+ 	"GET /api/support-bundle":                   owners,
+ 	"GET /api/settings":                         owners,
+ 	"PUT /api/settings/auto-update":             owners,
+diff --git a/internal/subs/extract.go b/internal/subs/extract.go
+index 5c99918..6cea4a0 100644
+--- a/internal/subs/extract.go
++++ b/internal/subs/extract.go
+@@ -18,6 +18,8 @@ import (
+ 	"sync"
+ 	"syscall"
+ 	"time"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ )
+ 
+ // Tools are the two programs this package runs.
+@@ -211,7 +213,7 @@ func (j job) args(film string) []string {
+ 	// little off zero in most films and hours off in a TV recording, and
+ 	// the subtitles would be on a different clock from the picture they
+ 	// are later laid over.
+-	a = append(a, "-copyts", "-i", film)
++	a = append(append(a, "-copyts"), onefile.Film(film)...)
+ 	for n, f := range j.forms {
+ 		if f == formNone {
+ 			continue
+diff --git a/internal/subs/extract_test.go b/internal/subs/extract_test.go
+index 83287f9..81b2246 100644
+--- a/internal/subs/extract_test.go
++++ b/internal/subs/extract_test.go
+@@ -397,7 +397,9 @@ func TestAFilmWithoutSoundIsFollowedByItsPicture(t *testing.T) {
+ func TestAFileOfSubtitlesAlone(t *testing.T) {
+ 	tl := tools(t)
+ 	whole := pgs(t, 1920, 1080, twoCaptions)
+-	dir, res, percents := extracted(t, tl, written(t, "alone.sup", whole))
++	film := filepath.Join(t.TempDir(), "alone.mkv")
++	made(t, tl, "-copyts", "-i", written(t, "alone.sup", whole), "-map", "0", "-c", "copy", film)
++	dir, res, percents := extracted(t, tl, film)
+ 	if len(res.Tracks) != 1 || res.Tracks[0].File != "p0.sup" || !res.Tracks[0].Done || res.Tracks[0].FirstMs != 2000 || res.Tracks[0].Width != 1920 || res.Tracks[0].Height != 1080 {
+ 		t.Fatalf("tracks: %+v", res.Tracks)
+ 	}
+@@ -448,7 +450,7 @@ func TestFontsAloneNeedNoReading(t *testing.T) {
+ // whatever the film says about itself.
+ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
+ 	path := `C:\Films\A "quoted"; rm -rf, [in] 'x' -map 0.mkv`
+-	plain := regexp.MustCompile(`^[A-Za-z0-9_.:/-]+$`)
++	plain := regexp.MustCompile(`^[A-Za-z0-9_.,:/-]+$`)
+ 	hostile := `ass -f null; shutdown "now" /etc/passwd`
+ 	seen := inventory{durationMs: 7200000}
+ 	for n, codec := range []string{"ass", "subrip", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "mov_text", "ssa", "webvtt", "dvb_teletext", "eia_608", hostile, ""} {
+@@ -480,7 +482,7 @@ func TestCommandLineIsBuiltOnlyFromTypedValues(t *testing.T) {
+ 		joined := "\x00" + strings.Join(a, "\x00") + "\x00"
+ 		copied := "\x00-bsf\x00setts=dts=N-1e9\x00-avoid_negative_ts\x000\x00-f\x00matroska\x00"
+ 		for _, want := range []string{
+-			"\x00-copyts\x00-i\x00", "\x00-nostdin\x00", "\x00-y\x00",
++			"\x00-copyts\x00-protocol_whitelist\x00file\x00-format_whitelist\x00", "\x00-nostdin\x00", "\x00-y\x00",
+ 			"-dump_attachment:t:0\x00fonts/f0\x00", "-dump_attachment:t:3\x00fonts/f3\x00", "-dump_attachment:t:4\x00fonts/f4\x00",
+ 			// Every track is copied out as it is, and its file is written
+ 			// from that copy afterwards.
+diff --git a/internal/subs/subs.go b/internal/subs/subs.go
+index 5b0f230..1e65e61 100644
+--- a/internal/subs/subs.go
++++ b/internal/subs/subs.go
+@@ -150,6 +150,8 @@ import (
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++
++	"github.com/Matiaspnyhus/Local-media-project/internal/onefile"
+ )
+ 
+ // Kind says what a subtitle track is made of.
+@@ -583,8 +585,8 @@ func inspect(ctx context.Context, wait patience, ffprobe, file string) (inventor
+ 		return inventory{}, errors.New("ffprobe is not available")
+ 	}
+ 	out, err := inTime(ctx, wait.look, func(ctx context.Context) ([]byte, error) {
+-		cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json",
+-			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition", "-i", file)
++		cmd := exec.CommandContext(ctx, ffprobe, append([]string{"-v", "error", "-print_format", "json",
++			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition"}, onefile.Film(file)...)...)
+ 		hideWindow(cmd)
+ 		cmd.WaitDelay = wait.stop
+ 		out, err := cmd.Output()
+diff --git a/web/src/api.ts b/web/src/api.ts
+index f636ac6..a97a795 100644
+--- a/web/src/api.ts
++++ b/web/src/api.ts
+@@ -9,11 +9,11 @@ export class ApiError extends Error {
+ }
+ 
+ async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+-  const headers: Record<string, string> = {}
+-  if (method !== 'GET') {
+-    headers['X-Requested-With'] = 'localmedia'
+-    headers['Content-Type'] = 'application/json'
+-  }
++  // This mark is what no other website can put on a request to the PC. The
++  // list of the PC's folders is only given to a request that bears it, so it
++  // is on questions too, not only on what changes something.
++  const headers: Record<string, string> = { 'X-Requested-With': 'localmedia' }
++  if (method !== 'GET') headers['Content-Type'] = 'application/json'
+   let res: Response
+   try {
+     res = await fetch(path, {
+-- 
+2.43.0
+
