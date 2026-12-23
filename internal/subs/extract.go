@@ -77,10 +77,11 @@ var (
 // gets further than the one before.
 //
 // When ctx ends, ffmpeg is stopped and nothing is kept. In every case
-// where an error is returned the folder has no index, and Load says
-// ErrNotExtracted: a run counts only when ffmpeg read the film to its end
-// (ErrNotReadThrough if it could not), ended well, and every file it was
-// to write is there and complete.
+// where an error is returned the folder has no index, not even that of an
+// earlier run, and Load says ErrNotExtracted: a run counts only when ffmpeg
+// read the film to its end (ErrNotReadThrough if it could not), ended well,
+// and every file it was to write is there and complete. (With ErrBusy the
+// folder is another run's, and what becomes of it is that one's matter.)
 //
 // A caller that may already have the result asks Load first; Extract
 // always does the work.
@@ -263,9 +264,6 @@ func (j job) args(film string) []string {
 }
 
 func (e *extraction) run(ctx context.Context) (res Result, err error) {
-	if e.tools.FFmpeg == "" {
-		return Result{}, errors.New("ffmpeg is not available")
-	}
 	e.reported = -1
 	if e.wait == (patience{}) {
 		e.wait = usualPatience
@@ -280,18 +278,6 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 			err = placeless(err, dir)
 		}
 	}()
-	// ffmpeg is started in another folder, where a path that is not whole
-	// would lead somewhere else: the film's, and ffmpeg's own if it was
-	// given as a path and not as a bare name to look up.
-	film, err := filepath.Abs(e.film)
-	if err != nil {
-		return Result{}, err
-	}
-	if filepath.Base(e.tools.FFmpeg) != e.tools.FFmpeg {
-		if e.tools.FFmpeg, err = filepath.Abs(e.tools.FFmpeg); err != nil {
-			return Result{}, err
-		}
-	}
 	busyMu.Lock()
 	if busy[dir] {
 		busyMu.Unlock()
@@ -304,6 +290,33 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		delete(busy, dir)
 		busyMu.Unlock()
 	}()
+
+	// The index of an earlier run goes first, before the film is so much as
+	// looked at. A film that is refused must not be left with what was taken
+	// from another one, or from the same one as it was before; and the
+	// folder never has an index while the files it lists are being replaced.
+	// (If it cannot be removed because there is no such folder, or something
+	// else is in its place, there is none.)
+	if err := os.Remove(filepath.Join(dir, indexName)); err != nil {
+		if _, there := os.Lstat(filepath.Join(dir, indexName)); there == nil {
+			return Result{}, err
+		}
+	}
+	if e.tools.FFmpeg == "" {
+		return Result{}, errors.New("ffmpeg is not available")
+	}
+	// ffmpeg is started in another folder, where a path that is not whole
+	// would lead somewhere else: the film's, and ffmpeg's own if it was
+	// given as a path and not as a bare name to look up.
+	film, err := filepath.Abs(e.film)
+	if err != nil {
+		return Result{}, err
+	}
+	if filepath.Base(e.tools.FFmpeg) != e.tools.FFmpeg {
+		if e.tools.FFmpeg, err = filepath.Abs(e.tools.FFmpeg); err != nil {
+			return Result{}, err
+		}
+	}
 
 	before, err := e.lookAt(ctx, film, true)
 	if err != nil {
@@ -322,12 +335,7 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Result{}, err
 	}
-	// The index of an earlier run goes first, so that the folder never has
-	// one while the files it lists are being replaced.
-	if err := os.Remove(filepath.Join(dir, indexName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Result{}, err
-	}
-	// So does whatever a run that was cut short left in the working folder.
+	// Whatever a run that was cut short left in the working folder goes too.
 	work := filepath.Join(dir, workName)
 	if err := removeWork(work); err != nil {
 		return Result{}, err

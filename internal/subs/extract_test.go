@@ -728,6 +728,45 @@ func TestAFailedRunLeavesNoResult(t *testing.T) {
 	nothingKept(t, dir)
 }
 
+// A film can be refused before anything of it is read. The folder then does
+// not keep what an earlier run put there either: that was taken from another
+// film, or from this one before it changed, and would be taken for its own.
+func TestARefusedFilmLeavesNoEarlierResult(t *testing.T) {
+	good := standInTools(t, "ok")
+	films := t.TempDir()
+	// Half of a film that is still being copied to its place.
+	half := append(bytes.Repeat([]byte("the first half "), 100000), make([]byte, 1500000)...)
+	if err := os.WriteFile(filepath.Join(films, "half.mkv"), half, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	over, end := context.WithCancel(context.Background())
+	end()
+	for name, c := range map[string]struct {
+		ctx   context.Context
+		tools Tools
+		film  string
+		want  error // if it is a certain one
+	}{
+		"part of the film is missing":  {context.Background(), good, "half.mkv", ErrNotReadThrough},
+		"told to stop before it began": {over, good, "whole.mkv", context.Canceled},
+		"no ffmpeg":                    {context.Background(), Tools{FFprobe: good.FFprobe}, "whole.mkv", nil},
+		"no ffprobe":                   {context.Background(), Tools{FFmpeg: good.FFmpeg, FFprobe: filepath.Join(films, "never installed")}, "whole.mkv", nil},
+	} {
+		dir := filepath.Join(t.TempDir(), "subs")
+		if _, err := Extract(context.Background(), good, "any.mkv", dir, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(dir); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Extract(c.ctx, c.tools, filepath.Join(films, c.film), dir, nil)
+		if err == nil || c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		nothingKept(t, dir)
+	}
+}
+
 // ffmpeg ending well is not enough: every file has to be there and
 // complete. A track whose copy is not is never taken for a shorter one. The
 // film is read once more for that track alone, and if its copy is whole
