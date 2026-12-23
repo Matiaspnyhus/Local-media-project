@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,10 +35,11 @@ import (
 //   - a search that failed is not tried again on every Play.
 //
 // Each kind has a limit of its own, so that a film never waits to start
-// because two long subtitle jobs are busy.
+// because two long subtitle jobs are busy. For the two kinds a Play waits
+// for, every library has a limit of its own as well (see placesIn).
 const (
 	maxSubtitleJobs = 2
-	maxCutSearches  = 2
+	maxCutSearches  = 2 // in a library
 	// cutSearchLimit is how long one search may take. Nearly every search
 	// takes a moment; a long TV recording on a slow disk has to be read
 	// through, which can take minutes.
@@ -49,8 +53,10 @@ const (
 
 // cutWait is how long a Play call waits for a search before starting the
 // film with the plain list of cuts. The search carries on, and the next
-// Play of the film finds its result. (A variable so that tests need not
-// wait as long.)
+// Play of the film finds its result. It is counted from when the search was
+// first asked for, so that pressing Play again during a long one does not
+// make anyone wait all over again. (A variable so that tests need not wait
+// as long.)
 var cutWait = 20 * time.Second
 
 // helpers is the state behind the sharing and the limits.
@@ -61,8 +67,8 @@ type helpers struct {
 
 	cutMu    sync.Mutex
 	cutRuns  map[string]*cutSearch // by file and stamp
+	cutting  map[string]*cutSearch // by file: the one of them that is at the file itself
 	cutFails map[string]cutFailure // by file
-	cutSlots chan struct{}
 
 	// What short looks at films' files have found (see filmlooks.go).
 	pictures *filmLooks[hls.PictureFacts]
@@ -83,7 +89,7 @@ type helpers struct {
 func newHelpers() *helpers {
 	return &helpers{
 		subJobs: map[string]*subtitleJob{}, subSlots: make(chan struct{}, maxSubtitleJobs),
-		cutRuns: map[string]*cutSearch{}, cutFails: map[string]cutFailure{}, cutSlots: make(chan struct{}, maxCutSearches),
+		cutRuns: map[string]*cutSearch{}, cutting: map[string]*cutSearch{}, cutFails: map[string]cutFailure{},
 		// What is in a file is found out here only where it has changed since
 		// the library was last looked over, which few have.
 		pictures: newFilmLooks[hls.PictureFacts](5000), insides: newFilmLooks[probe.Result](200),
@@ -467,16 +473,70 @@ var subtitleTemp = os.CreateTemp
 // cutSearch is one search for where a film can be cut. Every Play call
 // for the file while it runs waits for the same one.
 type cutSearch struct {
-	done chan struct{} // closed when grid and ok are set
-	grid hls.Grid      // the cuts found; when ok is false, the plain list to use instead
-	ok   bool
+	asked time.Time     // waiting for it is counted from here (see cutWait)
+	film  cutFilm       // set before the search is put in helpers.cutting
+	done  chan struct{} // closed when grid and ok are set
+	grid  hls.Grid      // the cuts found; when ok is false, the plain list to use instead
+	ok    bool
 }
 
 // cutFailure remembers that a search failed for a file as it was then.
 type cutFailure struct {
 	stamp string
+	film  cutFilm
 	at    time.Time
 	plain hls.Grid // the list to play by meanwhile
+}
+
+// cutFilm is what tells whether a list of cuts is about the same film when
+// its file has changed.
+//
+// A file may still be being written when it is played: a programme that is
+// being recorded, or a film that is being copied to the disk. It then has
+// another size at every Play, and what was found out about it a moment ago
+// is about a file that is no more. The fault: every Play of such a film, and
+// every change of its sound, had it read through once more, which on a large
+// file takes minutes. So:
+//
+//   - only one search at a time is at a film's file, whatever its size was
+//     when it began, and a Play that finds one going on waits for it;
+//   - while the file is being written, the list that was found last is used,
+//     made longer by what has been added since (see longer). Only when there
+//     is twice as much of the film as there was then is it searched anew.
+//     All these searches together then read at most twice what one of the
+//     finished film does, however often it is played.
+type cutFilm struct {
+	Head string `json:"head,omitempty"` // what its file begins with (see headOf)
+	Size int64  `json:"size,omitempty"`
+}
+
+// grewFrom says that this is the film it was, with more of it there, and not
+// yet so much more that it is worth searching anew.
+func (f cutFilm) grewFrom(was cutFilm) bool {
+	return f.Head != "" && f.Head == was.Head && f.Size >= was.Size && f.Size < 2*was.Size
+}
+
+// headOf stands for what a file begins with. That stays the same while the
+// rest is being written, and is another in every film. It is "" for a file
+// that is too short to tell, or cannot be read.
+func headOf(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b := make([]byte, 64<<10)
+	if _, err := io.ReadFull(f, b); err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
+
+// keptCuts is a list of cuts as it is stored.
+type keptCuts struct {
+	hls.Grid
+	cutFilm
 }
 
 // longestChunk is the longest chunk a list of cuts may hold and still be
@@ -517,6 +577,32 @@ func plainGrid(fromSearch hls.Grid, durationMs int64) hls.Grid {
 	return hls.Uniform(durationMs)
 }
 
+// longer is a list of cuts for a film of which there is more by now than
+// when the list was made. What has been added is cut at even distances, like
+// a plain list, but as far apart as the longest chunk so far: a stretch of
+// that length has a key frame in it, as far as is known of this film, and a
+// chunk without one is promised to the player and never made.
+func longer(g hls.Grid, durationMs int64) hls.Grid {
+	if !g.Valid() {
+		return hls.Uniform(durationMs)
+	}
+	step := int64(hls.SegmentSeconds * 1000)
+	for i := 1; i < len(g.Cuts); i++ {
+		step = max(step, g.Cuts[i]-g.Cuts[i-1])
+	}
+	step = min(step, longestChunk.Milliseconds()/2) // the last chunk may be nearly two of them
+	g.EndMs = g.StartMs + max(durationMs, 1000)
+	last := len(g.Cuts) - 1
+	for last > 0 && g.Cuts[last] >= g.EndMs {
+		last-- // a file that is being written may say it is a little shorter than before
+	}
+	g.Cuts = slices.Clone(g.Cuts[:last+1])
+	for at := g.Cuts[last] + step; at+step <= g.EndMs; at += step {
+		g.Cuts = append(g.Cuts, at)
+	}
+	return g
+}
+
 // grid returns where a file is cut into chunks, working it out the first
 // time the file is played this way. When that cannot be done (or not in
 // time for this request) the answer is a cut every few seconds, with which
@@ -543,15 +629,16 @@ func (s *Server) grid(ctx context.Context, fileID, path string, size, mtime, dur
 			h.cutMu.Unlock()
 			return hls.Uniform(durationMs)
 		}
-		run = &cutSearch{done: make(chan struct{})}
+		run = &cutSearch{asked: time.Now(), film: cutFilm{Size: size}, done: make(chan struct{})}
 		h.cutRuns[key] = run
 		s.background.Add(1)
-		go s.findCuts(run, key, fileID, stamp, path, durationMs)
+		go s.findCuts(run, key, fileID, stamp, path, mtime, durationMs)
 	}
+	enough := run.asked.Add(cutWait)
 	h.cutMu.Unlock()
 	// The search belongs to no one request: if this viewer gives up, the
 	// next Play for the film finds it still running, or finished.
-	limit := time.NewTimer(cutWait)
+	limit := time.NewTimer(time.Until(enough))
 	defer limit.Stop()
 	select {
 	case <-run.done:
@@ -563,25 +650,115 @@ func (s *Server) grid(ctx context.Context, fileID, path string, size, mtime, dur
 		return hls.Uniform(durationMs) // nobody is waiting for the answer
 	case <-limit.C:
 	}
-	// Still searching. One quick look tells where the film's clock starts,
-	// which the plain list has to agree with.
-	quick, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	return plainGrid(hls.PlainCuts(quick, s.ffprobe, path, durationMs), durationMs)
+	return s.plainCuts(ctx, path, durationMs) // still searching
 }
 
-// findCuts runs one search, when its turn comes, and stores what it finds.
-func (s *Server) findCuts(run *cutSearch, key, fileID, stamp, path string, durationMs int64) {
+// plainCuts is the plain list for a film that is still being searched. One
+// quick look tells where the film's clock starts, which the list has to
+// agree with.
+func (s *Server) plainCuts(ctx context.Context, path string, durationMs int64) hls.Grid {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return plainGrid(hls.PlainCuts(ctx, s.ffprobe, path, durationMs), durationMs)
+}
+
+// findCuts finds the cuts for one state of a file: by the list there is of
+// the film already if its file is still being written, and by a search
+// otherwise.
+func (s *Server) findCuts(run *cutSearch, key, fileID, stamp, path string, mtime, durationMs int64) {
 	defer s.background.Done()
 	h := s.helpers
-	var g hls.Grid
+	run.film.Head = headOf(path)
+	if h.aloneAt(s.ctx, fileID, run) {
+		var library string
+		var size, date int64
+		s.db.QueryRow(`SELECT library_id, size, mtime FROM files WHERE id=?`, fileID).Scan(&library, &size, &date)
+		// A file that is as it was when the library was last looked over is
+		// finished. Its date alone does not tell: Windows need not move it on
+		// while a program still has the file open to write to it.
+		if size != run.film.Size || date != mtime {
+			run.grid, run.ok = s.cutsSoFar(fileID, run.film, durationMs)
+		}
+		if !run.ok {
+			run.grid, run.ok = s.searchCuts(fileID, library, stamp, path, run.film, durationMs)
+		}
+	} else {
+		run.grid = s.plainCuts(s.ctx, path, durationMs)
+	}
+	h.cutMu.Lock()
+	delete(h.cutRuns, key)
+	if h.cutting[fileID] == run {
+		delete(h.cutting, fileID)
+	}
+	h.cutMu.Unlock()
+	close(run.done)
+}
+
+// aloneAt waits until no other search is at a film's file, and then puts
+// this one in its place. It says no when the other one has been going on for
+// as long as a Play waits for a search.
+func (h *helpers) aloneAt(ctx context.Context, fileID string, run *cutSearch) bool {
+	if run.film.Head == "" {
+		return true // there is no telling whether another search is about this film
+	}
+	for {
+		h.cutMu.Lock()
+		other := h.cutting[fileID]
+		if other == nil || other.film.Head != run.film.Head {
+			// (A search for a film that has been replaced since goes on by itself.)
+			h.cutting[fileID] = run
+			h.cutMu.Unlock()
+			return true
+		}
+		enough := other.asked.Add(cutWait)
+		h.cutMu.Unlock()
+		limit := time.NewTimer(time.Until(enough))
+		select {
+		case <-other.done:
+			limit.Stop()
+		case <-limit.C:
+			return false
+		case <-ctx.Done():
+			limit.Stop()
+			return false
+		}
+	}
+}
+
+// cutsSoFar is the list of cuts for a film whose file is still being
+// written, if there is a list from when there was less of it. After a search
+// that failed that is the plain one, for as long as the failure is
+// remembered.
+func (s *Server) cutsSoFar(fileID string, film cutFilm, durationMs int64) (hls.Grid, bool) {
+	h := s.helpers
+	h.cutMu.Lock()
+	f, failed := h.cutFails[fileID]
+	h.cutMu.Unlock()
+	if failed && film.grewFrom(f.film) && time.Since(f.at) < cutRetryAfter {
+		return longer(f.plain, durationMs), true
+	}
+	var text string
+	var kept keptCuts
+	if err := s.db.QueryRow(`SELECT grid FROM cuts WHERE file_id=?`, fileID).Scan(&text); err != nil || json.Unmarshal([]byte(text), &kept) != nil {
+		return hls.Grid{}, false
+	}
+	if !film.grewFrom(kept.cutFilm) || !usableGrid(kept.Grid) {
+		return hls.Grid{}, false
+	}
+	return longer(kept.Grid, durationMs), true
+}
+
+// searchCuts runs one search, when its turn comes, and stores what it finds.
+func (s *Server) searchCuts(fileID, library, stamp, path string, film cutFilm, durationMs int64) (g hls.Grid, ok bool) {
+	h := s.helpers
 	var err error
+	places := h.placesIn(library, "cuts", maxCutSearches)
 	select {
-	case h.cutSlots <- struct{}{}:
+	case places <- struct{}{}:
 		ctx, cancel := context.WithTimeout(s.ctx, cutSearchLimit)
 		g, err = hls.FindCuts(ctx, s.ffprobe, path, durationMs)
 		cancel()
-		<-h.cutSlots
+		<-places
 		if err == nil && !usableGrid(g) {
 			err = errors.New("the search did not find the film's key frames")
 		}
@@ -591,14 +768,14 @@ func (s *Server) findCuts(run *cutSearch, key, fileID, stamp, path string, durat
 	closing := s.ctx.Err() != nil
 	switch {
 	case err == nil:
-		if b, merr := json.Marshal(g); merr == nil {
+		if b, merr := json.Marshal(keptCuts{g, film}); merr == nil {
 			s.db.Exec(`INSERT INTO cuts(file_id,stamp,grid) VALUES(?,?,?) ON CONFLICT(file_id) DO UPDATE SET stamp=excluded.stamp, grid=excluded.grid`, fileID, stamp, string(b))
 		}
 	case !closing:
 		s.log.Printf("could not find where to cut %s; jumping in it will be less exact: %s", filepath.Base(path), s.pathless(err.Error()))
 	}
 	h.cutMu.Lock()
-	delete(h.cutRuns, key)
+	defer h.cutMu.Unlock()
 	switch {
 	case err == nil:
 		delete(h.cutFails, fileID)
@@ -610,9 +787,7 @@ func (s *Server) findCuts(run *cutSearch, key, fileID, stamp, path string, durat
 				delete(h.cutFails, id)
 			}
 		}
-		h.cutFails[fileID] = cutFailure{stamp: stamp, at: time.Now(), plain: g}
+		h.cutFails[fileID] = cutFailure{stamp: stamp, film: film, at: time.Now(), plain: g}
 	}
-	run.grid, run.ok = g, err == nil
-	h.cutMu.Unlock()
-	close(run.done)
+	return g, err == nil
 }
