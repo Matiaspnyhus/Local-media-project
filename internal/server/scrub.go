@@ -95,7 +95,7 @@ func lastRune(text string) rune {
 
 // scrubber takes out of a text what must not leave the house.
 type scrubber struct {
-	names map[string]bool // each word of everybody's name, in small letters
+	names map[string]bool // each word of everybody's name, as plain makes it
 }
 
 // scrubber knows the names of the people who can sign in now. Without them
@@ -114,13 +114,7 @@ func (s *Server) scrubber() (scrubber, error) {
 		if err := rows.Scan(&name); err != nil {
 			return c, err
 		}
-		for _, word := range strings.FieldsFunc(name, func(r rune) bool { return !inWord(r) }) {
-			// One letter by itself says nobody's name, and is all over any
-			// text.
-			if utf8.RuneCountInString(word) > 1 {
-				c.names[strings.ToLower(word)] = true
-			}
-		}
+		c.addName(name)
 	}
 	return c, rows.Err()
 }
@@ -134,8 +128,10 @@ func (c scrubber) text(t string) string {
 // which can be as long as a secret and have dots in them like an address.
 //
 // A name goes wherever it stands as a word, in large or small letters and
-// with an s at its end ("Kims film"). So the word goes too when it is not
-// meant as a name, which costs little.
+// with an s at its end ("Kims film"), and where it has grown together with a
+// number or with another word that begins with a capital letter (see
+// scrub_words.go). So the word goes too when it is not meant as a name,
+// which costs little.
 func (c scrubber) name(t string) string {
 	if len(c.names) == 0 {
 		return t
@@ -154,12 +150,7 @@ func (c scrubber) name(t string) string {
 		if end < 0 {
 			end = len(t)
 		}
-		word := strings.ToLower(t[:end])
-		if c.names[word] || c.names[strings.TrimSuffix(word, "s")] {
-			out.WriteString("[name]")
-		} else {
-			out.WriteString(t[:end])
-		}
+		out.WriteString(c.word(t[:end]))
 		t = t[end:]
 	}
 	return out.String()

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Addresses of both kinds are taken out of the log before it goes into the
@@ -57,10 +59,11 @@ func TestNamesAreTakenOut(t *testing.T) {
 		"Kim and kim, KIM's and Kims":              "[name] and [name], [name]'s and [name]",
 		"Åse Bøs birthday, ÅSE_BØ.mp4, åse-film":   "[name] [name] birthday, [name]_[name].mp4, [name]-film",
 		"Ørn Lie 2019 (J).mkv":                     "[name] [name] 2019 (J).mkv",
-		"Kimono, Akim and Kim2 are something else": "",
-		"The Matrix (1999).mkv":                    "",
-		"Et flott år – 100 % gøy.mkv":              "",
-		"broken \xff\xfe bytes":                    "",
+		"Kimono, Akim and Skim are something else": "",
+		"Kim2 is Kim":                 "[name]2 is [name]",
+		"The Matrix (1999).mkv":       "",
+		"Et flott år – 100 % gøy.mkv": "",
+		"broken \xff\xfe bytes":       "",
 	} {
 		if want == "" {
 			want = in
@@ -171,6 +174,89 @@ func TestTheEndOfTheLogBeginsWithAWholeLine(t *testing.T) {
 		got := string(e.s.log.tail(size))
 		if got != "" && !strings.HasPrefix(got, "20") || strings.Contains(got, "5678") || !strings.HasSuffix(whole, got) {
 			t.Fatalf("the last %d bytes of the log:\n%s", size, got)
+		}
+	}
+}
+
+// Names grow together with numbers and with other words in the names of
+// files, and a Mac writes the mark on a letter as a character of its own.
+func TestNamesAreTakenOutWhereTheyHaveGrownTogether(t *testing.T) {
+	c := scrubber{names: map[string]bool{}}
+	for _, name := range []string{"Tobias", "Signe", "Kim", "Åse", "McDonald", "ola89", "Jo\u0301zef", "Anna 7 12"} {
+		c.addName(name)
+	}
+	const apart = "\u030a" // the ring of an å by itself
+	for text, want := range map[string]string{
+		"Tobias2019.mp4":                    "[name]2019.mp4",
+		"2019Tobias.mp4":                    "2019[name].mp4",
+		"TobiasBirthday.mp4":                "[name]Birthday.mp4",
+		"Birthday2017Signe.mp4":             "Birthday2017[name].mp4",
+		"Kims2020.mp4":                      "[name]2020.mp4",
+		"KimsFilm.mp4":                      "[name]Film.mp4",
+		"DVDSigne.mp4":                      "DVD[name].mp4",
+		"TobiasOgSigne.mp4":                 "[name]Og[name].mp4",
+		"TobiasSigne.mp4":                   "[name][name].mp4",
+		"Åse2019.mp4":                       "[name]2019.mp4",
+		"ÅseOgKari.mp4":                     "[name]OgKari.mp4",
+		"A" + apart + "se på hytta.mp4":     "[name] på hytta.mp4",
+		"A" + apart + "ses2018.mp4":         "[name]2018.mp4",
+		"A" + apart + "SE.mp4":              "[name].mp4",
+		"Józef 1.mp4":                       "[name] 1.mp4",
+		"Ola at the lake, Ola89, ola2.mp4":  "[name] at the lake, [name], [name]2.mp4",
+		"McDonald, McDonalds2, OldMcDonald": "[name], [name]2, Old[name]",
+		// What nobody is called stays, letter for letter.
+		"Kimono.mp4, S01E12, x264-GROUP7": "Kimono.mp4, S01E12, x264-GROUP7",
+		"Pa" + apart + " hytta med é":     "Pa" + apart + " hytta med é",
+		"The Signer (2012) 1080p DTS-HD":  "The Signer (2012) 1080p DTS-HD",
+	} {
+		if got := c.name(text); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+	// A word without end takes no time without end.
+	began := time.Now()
+	long := strings.Repeat("aB1", 200000)
+	if c.name(long) != long || time.Since(began) > 20*time.Second {
+		t.Errorf("a long word was changed, or took %v", time.Since(began))
+	}
+}
+
+// The parts of a word are the word, cut where another one seems to begin.
+func TestThePartsOfAWord(t *testing.T) {
+	for word, want := range map[string]string{
+		"": "", "kim": "kim", "Kim": "Kim", "KIM": "KIM", "Kim2019": "Kim|2019", "2019kim": "2019|kim", "KimBirthday": "Kim|Birthday",
+		"DVDKim": "DVD|Kim", "A\u030aseOg": "A\u030ase|Og", "aa\u030aB": "aa\u030a|B", "x264": "x|264",
+	} {
+		if got := strings.Join(parts(word), "|"); got != want {
+			t.Errorf("%q is cut into %q, want %q", word, got, want)
+		}
+	}
+}
+
+// What a page says of itself, and what it calls what happened, go through it
+// like everything else.
+func TestTheSupportFileNamesNobodyInWhatAPageSays(t *testing.T) {
+	e := newEnv(t)
+	owner := e.setup()
+	e.add(owner, "Kim", "a first password")
+	phone := e.signInAs("Kim", "a first password", iPhone)
+	e.want("a report", 200, e.do("POST", "/api/client-events", remote, phone, map[string]string{"kind": "Kims player stopped", "detail": "nothing more"}))
+	r := httptest.NewRequest("GET", "/api/support-bundle", nil)
+	r.RemoteAddr = remote
+	r.Host = "192.168.1.10:8177"
+	r.AddCookie(owner)
+	r.Header.Set("User-Agent", "The Browser of Kim/9")
+	w := httptest.NewRecorder()
+	e.s.ServeHTTP(w, r)
+	files := bundleFiles(t, w)
+	for name, want := range map[string]string{"playback-problems.json": "[name] player stopped", "info.json": "The Browser of [name]/9", "log.txt": "client event [name] player stopped"} {
+		if !strings.Contains(files[name], want) {
+			t.Errorf("%s lacks %q:\n%s", name, want, files[name])
+		}
+	}
+	for name, text := range files {
+		if strings.Contains(text, "Kim") {
+			t.Errorf("%s names somebody:\n%s", name, text)
 		}
 	}
 }
