@@ -233,6 +233,9 @@ func TestADriveThatHangsWhileFilesAreInspected(t *testing.T) {
 // taken once more. A film that turns up meanwhile does not wait until that
 // is over.
 func TestTakingFingerprintsGivesWay(t *testing.T) {
+	was := printRest
+	printRest = 0
+	defer func() { printRest = was }()
 	h := newHouse(t, "Films")
 	h.prints = false
 	for i := range 250 {

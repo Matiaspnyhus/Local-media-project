@@ -281,11 +281,15 @@ func storeProbe(d *sql.DB, fileID string, at stamp, r probe.Result) error {
 	return tx.Commit()
 }
 
+var printRest = time.Second // (a variable, so that tests need not wait)
+
 // PrintPending takes the fingerprints that are missing or out of date, a
 // few files at a time. After an update of the program that can be all of
 // them, and somebody may be watching a film from the same disk. So it takes
-// its time: it rests for as long as it works. It ends early when enough
-// says so; what is left is done by the next call.
+// its time: it rests for as long as it works, and for a second at least.
+// (Each time something is stored, all pages that are open have to read the
+// database again.) It ends early when enough says so; what is left is done
+// by the next call.
 func PrintPending(ctx context.Context, d *sql.DB, enough func() bool) error {
 	list, err := jobs(d, `f.missing=0 AND f.away=0 AND l.away_since=0 AND (f.print_size<>f.size OR f.print_mtime<>f.mtime) ORDER BY f.library_id, f.rel_path`)
 	if err != nil {
@@ -316,7 +320,7 @@ func PrintPending(ctx context.Context, d *sql.DB, enough func() bool) error {
 					return nil
 				}
 				select {
-				case <-time.After(min(time.Since(began), 2*time.Second)):
+				case <-time.After(min(max(time.Since(began), printRest), 2*time.Second)):
 				case <-ctx.Done():
 				}
 			}
