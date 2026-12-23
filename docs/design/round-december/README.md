@@ -1,0 +1,10 @@
+# What the helpers reported in the round of December 2026
+
+Kept so that the work can be carried on if this conversation ends. Raw reports,
+in the helpers' own words; `docs/decisions.md` says what was decided and built.
+`page-half.md` lists what the page still has to do. `names.txt` is a list of
+invented file names with the answers a household would expect.
+
+- wf_1fed6a65-df9: build:play
+- wf_7ae02acf-7d1: look:names, look:library, look:windows-first-day, look:security
+- wf_9502f87e-0f3: repair:slow-jump, build:library
