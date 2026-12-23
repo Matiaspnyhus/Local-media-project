@@ -1,6 +1,6 @@
 # M4, the graphics card: the design, and the test that comes first
 
-**State on 2026-12-23: ready to build from. Nothing of it is built yet.** This is the revision of the draft of 2026-11-12. The lead's decisions and a critic's 21 problems are worked in (section 9 says where each went), and every command was checked against the converter the program ships (section 2 says how, and what was wrong).
+**State on 2026-12-23: the test of section 3 is built (`internal/hwprobe`), but nothing starts it yet; the button is next (5.6, S2). Films on the card (section 5) are not built. No graphics card has run any of it.** The design is the revision of the draft of 2026-11-12: the lead's decisions and a critic's 21 problems are worked in (section 9 says where each went), and every command was checked against the converter the program ships (section 2 says how, and what was wrong). Section 3 says what was built. Where building it changed the design, 3.14 says so and why.
 
 It replaces these parts of `M4.md`: decisions 1 and 14, "Hardware rows" and the relaunch rule (section 3), "Hardware probe" (section 4), acceptance test 3, and slice 7. The research behind it is in `M4-hardware-research.md`.
 
@@ -12,7 +12,7 @@ Nobody who worked on this has a graphics card, and GitHub's machines have none. 
 
 Numbers marked *provisional* are a start and are kept as named constants.
 
-Sections: 1 the design, 2 what was checked and what was wrong, 3 the test (`internal/hwprobe`) for its builder, 4 what the owner reads, 5 stage two, 6 keeping the PC awake, 7 still open, 8 what cannot be tested here, 9 where the 21 problems went.
+Sections: 1 the design, 2 what was checked and what was wrong, 3 the test (`internal/hwprobe`), 4 what the owner reads, 5 stage two, 6 keeping the PC awake, 7 still open, 8 what cannot be tested here, 9 where the 21 problems went.
 
 ## 1. The design
 
@@ -201,7 +201,7 @@ What the draft had right: the names of all encoders, filters and options, the tw
 
 ### 2.4 The test played through without a card
 
-The words of sections 1 and 3, run by the twin on the shipped converter. Every run ended well, every key frame lay on its cut and nowhere else, decode time equalled show time, and the frame times and the header were those of the processor's own run.
+The words of sections 1 and 3, run by the twin on the shipped converter, with the films at their full size, before the package was built. (The package's own tests now play the same through on very small films, with these and more mistakes: 3.13.) Every run ended well, every key frame lay on its cut and nowhere else, decode time equalled show time, and the frame times and the header were those of the processor's own run.
 
 | film | paths | key frames (ms) | picture against the processor's, average / worst frame | after a jump | worst frame at the join |
 |---|---|---|---|---|---|
@@ -230,13 +230,14 @@ Faults made on purpose, and what noticed them: no key frames asked for (keys mis
 
 So the check calls "wrong" what is certainly wrong (a wrong frame, swapped colours), and leaves wrong colours to a person: they come out as "needs a look". `scale_cuda` shrinks more roughly than the processor does, most of all from 4K to 720p and below (worked out from the source: 47 dB from 4K to 1080p, 35 to 720p). That is a matter of taste for the owner's eyes, not a fault.
 
-## 3. The test: `internal/hwprobe`, for its builder
+## 3. The test: `internal/hwprobe`
 
 ### 3.1 Rules
 
 - One new Go package without cgo. Nothing else in the repository changes in this step. From the rest of the program it uses only `hls.Lattice`.
 - It keeps its own copy of the processor's row for now, held to the program's by a test (3.13). `internal/hls` exports its rows in a later step, and the copy goes.
 - **Arguments are made only of whole numbers and fixed words.** Nothing ffmpeg, Windows, the environment or the caller said ever becomes part of one. Files have fixed names, and every process runs with `cmd.Dir = WorkDir`, so no path is ever an argument.
+- One test at a time, because there is one card: a second `Run` returns `ErrRunning` at once.
 - One process at a time, except the pair and the `nvidia-smi` beside the long run.
 - It writes and removes only files whose fixed names are in this section, by name, never a folder: leftovers before the test, each file as soon as nothing needs it, the rest at the end. The files take about 200 MB at most (*guess*).
 - It decides nothing. `Judge` puts the report into words for the page, and nothing reads them but the page.
@@ -264,13 +265,14 @@ type Progress struct {
 func Run(ctx context.Context, o Options) (*Report, error)
 func Latest(dir string) (*Report, error) // nil when there is none
 func Recover(dir string) error           // at every start of the program, before any test
+func Sweep(workDir string)               // at every start too: films that a test left behind when it went down
 func Bundle(dir string) ([]byte, error)  // the up to four reports as one JSON list, newest first: the download
 func Judge(r *Report) Verdict            // pure
 
-var ErrNoConverter, ErrFilmStarted, ErrStopped, ErrClosing error
+var ErrNoConverter, ErrRunning, ErrFilmStarted, ErrStopped, ErrClosing error
 ```
 
-`Run` returns an error only when there is nothing to report: a program is missing or does not start (`ErrNoConverter`), a folder cannot be made, or the first report cannot be written. In every other case it returns the report, also when it was cut short. The server cancels with a cause (`context.WithCancelCause`): `ErrFilmStarted`, `ErrStopped` (the owner), `ErrClosing` (the program ends).
+`Run` returns an error only when there is nothing to report: a program is missing or does not start (`ErrNoConverter`), a test is running already (`ErrRunning`), a folder cannot be made, or the first report cannot be written. In every other case it returns the report, also when it was cut short. The server cancels with a cause (`context.WithCancelCause`): `ErrFilmStarted`, `ErrStopped` (the owner), `ErrClosing` (the program ends). A context that ends for any other reason counts as the last of these.
 
 ### 3.3 The films
 
@@ -327,7 +329,7 @@ so every time in an output is 1000 ms later than in the film.
 
 - **whole**: `HEAD GLOBAL INPUT -i NAME -filter_complex [0:v:0]PICTURE[v] -map [v] ENCODER -force_key_frames T[1],T[2],… ENDING`; the key frames are left out when there are none.
 - **jump** to chunk N: the same with `-ss JUMP -noaccurate_seek` before `-i`, `JUMP` = clock(Cuts[N] − lead − container start), `trim` in the picture, and the targets from T[N] on. The first fragment holds the three frames before the cut, which the program throws away.
-- **speed**: `HEAD GLOBAL INPUT -stream_loop -1 -i NAME -filter_complex … -map [v] ENCODER -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1`. It writes one line for each frame: `0, dts, pts, duration, size, 0x…`, counted in 1001/24000 s; lines that begin with `#` are not frames. The window opens one second after the first of them and lasts 4 s (long runs: 25 s, with the first and the last 4 s also taken by themselves). Then the package ends the run, which counts as `ok`. Speed = film time between the first and the last line in the window, divided by the time between their arrivals. The time to the first line is kept too.
+- **speed**: `HEAD GLOBAL INPUT -stream_loop -1 -i NAME -filter_complex … -map [v] ENCODER -force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1`. It writes one line for each frame: `0, dts, pts, duration, size, 0x…`, counted in 1001/24000 s; lines that begin with `#` are not frames. The window opens one second after the first of them and lasts 4 s (long runs: 25 s, with the first and the last 4 s also taken by themselves). Then the package ends the run, which counts as `ok`. Speed = film time between the first and the last line in the window, divided by the time between their arrivals. Several lines often come in together. Of those that open the window only the last counts, because the others were made before it. The time to the first line is kept too.
 - **open**: `HEAD GLOBAL -f lavfi -i testsrc2=size=1920x1080:rate=24000/1001:duration=2,format=FMT ENCODER -force_key_frames 1 -an -f framecrc pipe:1`, FMT `yuv420p` for NVIDIA and `nv12` for Intel. Right are 48 frames, key frames being the first and the 25th (a line of any other frame has a field `F=0x0`).
 - **decode/<vendor>/<sample>**: both sides read the same sample, the first on the card. The card's filter is in the row on purpose: if ffmpeg decodes on the processor instead, the run fails.
 
@@ -397,12 +399,16 @@ The runs that decide come first, so that a test cut short is still worth reading
 | 10 | `warm` | `/long` of every path on `hdr` that has passed so far, `nvidia-smi` in the middle of `nvidia-full`'s and once at the end; the power source again |
 
 - A path is tried when its encoder and filters are in the converter's lists (`-encoders`, `-filters`: `h264_nvenc`; `scale_cuda`, `tonemap_cuda`; `h264_qsv`; `hwmap`, `vpp_qsv`; for HDR on the processor `tonemapx`) and its vendor's opening run ended well. Intel is tried on Windows only. The list of adapters never decides it.
+- If one of those lists cannot be read, everything is taken to be there, and the report says that the list is not known. What is missing then shows in the runs.
 - `intel-full` is opened by `intel-encode/open`; its own Direct3D words are tried by its first run.
-- **An opening that is refused gets a second chance,** because its words are partly guesses, and every test the owner has to repeat costs a new version. NVIDIA, when `open` ended as `settings-refused` or `unknown`: `nvidia-encode/open-500`, the same with `-g 500`, which is longer than every test film. If that ends well, every NVIDIA run of this test uses 500 where 10000000 stands. If not: `nvidia-encode/open-plain`, with `-c:v h264_nvenc` and no other word for the encoder. Intel, when `open` ended as `settings-refused`, `did-not-open` or `unknown`: `intel-encode/open-plain`, without GLOBAL and with `-c:v h264_qsv` alone. A plain opening is only for the report, which then shows whether the card or our words are to blame. No path is tried after it.
+- **An opening that is refused gets a second chance,** because its words are partly guesses, and every test the owner has to repeat costs a new version. NVIDIA, when `open` ended as `settings-refused` or `unknown`: `nvidia-encode/open-500`, the same with `-g 500`, which is longer than every test film. If that ends well, every NVIDIA run of this test uses 500 where 10000000 stands. If not: `nvidia-encode/open-plain`, with `-c:v h264_nvenc` and no other word for the encoder. Intel, when `open` ended as `settings-refused`, `did-not-open` or `unknown`: `intel-encode/open-plain`, without GLOBAL and with `-c:v h264_qsv` alone. After `our-words` both get the plain opening at once. A plain opening is only for the report, which then shows whether the card or our words are to blame. No path is tried after it.
 - If no vendor starts, only steps 1, 2, 4 and 6 are left, with the processor alone.
-- After a later card run that ended as `bad-state`, `unknown` or by a limit, the vendor is opened once more (`…/open-check`). If that fails, or at the third such run, the vendor is given up: the rest is "the card stopped answering".
-- `notTried` holds the id and one of these: `not in this converter`, `only on Windows`, `the card did not start`, `no film`, `out of time`, `cancelled`, `stuck`, `the card stopped answering`.
-- About 170 processes. *Guess* for the owner's PC: under six minutes in all, and what decides about NVIDIA (steps 1 to 6) in the first minute and a half.
+- **After trouble the card is asked whether it still answers.** Trouble is a run that ended as `bad-state`, as `unknown` or by a limit. (Not `unknown` in the decoding tables: a card that cannot decode a format is expected to say so, and not all its ways of saying it are known.) Then the vendor is opened once more: `…/open-check`, later `…/open-check-2` and so on. If that does not end well, the vendor is given up: the rest is "the card stopped answering". If it does, the card is well, and the way it was used is in doubt: after the third trouble in one path no more of *that path* is tried ("this path kept failing"), and the vendor's other path goes on. The decoding runs of a vendor are counted by themselves.
+- **`/long` is made for a path** with nothing against it (3.7) on `hdr` but perhaps `picture-needs-a-look` or `rate`, whose limits are guesses; for the processor when its own runs passed and a card started. For any other: "this path has not passed".
+- `nvidia-smi` in the middle of a long run looks during `nvidia-full`'s, or during `nvidia-encode`'s when that is all there is. The look at the end is made also when the time is up. If it fails or hangs, it is entered among the runs as `nvidia-smi`, with what it said: why NVIDIA's own program cannot reach the card may explain everything else. If it cannot be ended, NVIDIA's card is not touched again. If the PC has an NVIDIA card and no such program, `notKnown` says so.
+- A sample is made when it is first needed.
+- `notTried` holds the id and one of these: `not in this converter`, `only on Windows`, `the card did not start`, `no film`, `out of time`, `cancelled`, `stuck`, `the card stopped answering`, `this path kept failing`, `this path has not passed`, `could not write`.
+- 171 processes when everything goes well (*ran*, pretended). *Guess* for the owner's PC: under six minutes in all, and what decides about NVIDIA (steps 1 to 6) in the first minute and a half.
 
 ### 3.6 Limits, and how a run ends
 
@@ -417,14 +423,16 @@ The runs that decide come first, so that a test cut short is still worth reading
 | making `sdr`, `hdr`, `hlg`, `gaps`, a sample | | 45, 90, 30, 30, 15 s |
 | `nvidia-smi` | | 5 s |
 
+"First output" is the first of the standard output. What a driver says meanwhile does not count.
+
 Every process goes through one function, which always comes back. `ended` is one of: `ok`, `failed` (any other exit code), `no output`, `time limit`, `too much` (over 64 MB of output), `cancelled`, `stuck`, `not started`, and `went down`, which only `Recover` writes.
 
 - `exec.Command`, not `CommandContext`: with that, `Wait` has no end when the process has none, and a driver can hold on to a process that was killed. Two pipes made with `os.Pipe`, each read by a goroutine of its own; `Wait` in another; one `select` over the first output, the two timers, the context and the exit.
 - After the exit, the readers get 2 seconds for what is left. After a kill, the process gets 5 seconds. If it is still there, it is let go: nothing waits for it again, the run is `stuck`, its vendor is not touched again in this test, and the test goes on with the processor and the other vendor. (*ran* on Linux, with a process for every ending, the one that cannot be killed included.)
 - Kept of the error output: the first and the last 128 KB. Standard input is empty.
-- A ticker looks at the clock on the wall every second. If it has jumped by more than 10 seconds, the PC slept or stood still: the run is marked `slept` and repeated once.
+- A ticker looks at the clock on the wall every second. If it has jumped by more than 10 seconds, the PC slept or stood still: the run is marked `slept` and repeated once, under the same id, and the later one counts. One that is stuck is not repeated. The time that was slept does not count as time the test took.
 - On Windows every process is hidden as in `internal/hls/hide_windows.go`. Making films and comparing may run below normal priority (`BELOW_NORMAL_PRIORITY_CLASS`), so that the PC stays usable; what is measured runs at normal.
-- After `Budget` nothing new is started. A cancelled test kills what runs and comes back within seconds. The server does not wait for that: the film that cancelled it starts at once.
+- After `Budget` no run is started any more. The checks of the last one are still made. A cancelled test kills what runs and comes back within seconds. The server does not wait for that: the film that cancelled it starts at once.
 
 ### 3.7 The checks
 
@@ -435,15 +443,15 @@ Every process goes through one function, which always comes back. `ended` is one
 | `times` | the show times are, text for text, those of the processor's run of the same kind. Otherwise the report says where they first part |
 | `header` | the same bytes in `whole`, `jump` and `again` of one path and film |
 | `picture` | *same*: 30 dB or more on average and 25 or more in the worst frame. *Wrong*: under 20 on average, or under 15 in the worst frame, or not as many frames as there should be. *Needs a look*: anything between |
-| `join` | exit 0, 47 frames, the worst at 25 dB or more. Not made when `keys` failed |
-| `rate` | on average at most 1.25 times the ceiling. (The processor's own `sdr` comes to 1.08.) The highest second is noted, not judged |
+| `join` | exit 0, 47 frames, the worst at 25 dB or more. Not made when `keys` failed in either of the two runs |
+| `rate` | on average at most 1.25 times the ceiling. (The processor's own `sdr` comes to 1.08, and is not judged by it.) The highest second is noted, not judged |
 | `speed` | at least twice the speed a play needs, which is 1.5 times playing speed for `sdr` and 1.2 for `hdr`, and not below the processor's for that film. The lowest speed measured counts, the warm one included |
 
 All these numbers are *provisional*. `join` and `picture` may not ask for a run without lines marked `[error]`: a jump in `gaps` prints some with the processor too.
 
 ### 3.8 Failure words
 
-Looked for in everything the run said, before cleaning; the first match in this order is the run's `class`, and a failed run without a match is `unknown`. The words explain a failure, they never decide that there was one: that is for the exit code, the output and the checks. The one exception is `our-words`, which is a fault of the test even in a run that ended well.
+Looked for in everything the run said, before cleaning; the first match in this order is the run's `class`, and a failed run without a match is `unknown`. (A run that ran into a limit has a class only when a word explains it.) The words explain a failure, they never decide that there was one: that is for the exit code, the output and the checks. The one exception is `our-words`, which is a fault of the test even in a run that ended well.
 
 | class | any of |
 |---|---|
@@ -461,7 +469,7 @@ The Linux words among them were seen here, the Windows ones read in the source. 
 
 ### 3.9 Looking at the PC
 
-Windows only; elsewhere the system's name, the number of processors and nothing more. A read that fails puts its name into `notKnown`, and the test goes on. Calls that `golang.org/x/sys/windows` lacks go through `NewLazySystemDLL`, with `Find()` before `Call()`, which panics when the call does not exist. None of this has run on a Windows machine.
+Windows only; elsewhere the system's name, the number of processors and nothing more. A read that fails puts its name into `notKnown`, and the test goes on; so does one that falls over or does not come back within ten seconds. Calls that `golang.org/x/sys/windows` lacks go through `NewLazySystemDLL`, with `Find()` before `Call()`, which panics when the call does not exist. **None of this has run on a Windows machine yet.** The first will be GitHub's: a test there (`TestWhatWindowsSays`) logs all that comes back and reads every device the machine has in the way a graphics card is read, because it probably has no such card.
 
 | what | from |
 |---|---|
@@ -476,11 +484,11 @@ Windows only; elsewhere the system's name, the number of processors and nothing 
 | of each: whether it works | `CM_Get_DevNode_Status`. A problem number, or the service `BasicDisplay`, means "a card without a working driver" |
 | `nvidia-smi` | only by its full path in the system folder (`GetSystemDirectory`): `--query-gpu=name,driver_version,memory.total,memory.used,utilization.gpu,pstate,temperature.gpu --format=csv,noheader,nounits`, one line of seven fields |
 
-Always in `notKnown`: `card-asleep-before-first-start`. Nothing that could find it out leaves the card asleep. What the report has instead is how long the first and the second opening took and how long ago the last test was.
+The names that can stand in `notKnown`: `pc` (nothing came back), `processor`, `memory`, `service`, `remote-desktop`, `power`, `power-mode`, `adapters`, `account-name`, `last-report`, `hwaccels`, `devices`, `encoders`, `filters`, `nvidia-smi`; and always `vc1` and `card-asleep-before-first-start`. Nothing that could find the last one out leaves the card asleep. What the report has instead is how long the first and the second opening took and how long ago the last test was.
 
 ### 3.10 Cleaning
 
-**What is kept of what a run said:** every line marked `[fatal]`, `[error]` or `[warning]`, and lines with one of these telling words: `has Compute SM`, `supports NVENC`, `CUDA capable devices found`, `Loaded Nvenc version`, `Nvenc initialized`, `mode enabled`, `Lookahead enabled`, `NVDEC capabilities`, `format supported`, `Using device `, `MFX session`, `implementation version`, `profile:`, `GopPicSize`, `IdrInterval`, `TargetUsage`, `RateControlMethod`, `TargetKbps`, `VDENC`, `Using input frames context`, `partial HW acceleration`, `frames in, `, `frames decoded`, `Stream mapping`. Equal lines become one with a count. A failed run keeps its first and last 20 lines, a good one its first 12.
+**What is kept of what a run said:** every line that is not marked `[info]`, `[verbose]`, `[debug]` or `[trace]` (so also a line without any mark, which did not come from ffmpeg itself), and of the marked ones those with one of these telling words: `has Compute SM`, `supports NVENC`, `CUDA capable devices found`, `Loaded Nvenc version`, `Nvenc initialized`, `mode enabled`, `Lookahead enabled`, `NVDEC capabilities`, `format supported`, `Using device `, `MFX session`, `implementation version`, `profile:`, `GopPicSize`, `IdrInterval`, `TargetUsage`, `RateControlMethod`, `TargetKbps`, `VDENC`, `Using input frames context`, `partial HW acceleration`, `frames in, `, `frames decoded`, `Stream mapping`. Equal lines become one with "(3 times)" behind it. A failed run keeps its first and last 20 lines with "(12 lines left out)" between them, a good one its first 12.
 
 **How a line is cleaned.** Only such free text is searched: lines from processes, names read from the PC, and the package's own Go errors, which may hold paths. Everything else in the report is a number or a fixed word. In this order (*ran*, as Go code, on every example below):
 
@@ -489,7 +497,7 @@ Always in `notKnown`: `card-asleep-before-first-start`. Nothing that could find 
 3. `0x` with 9 to 16 digits becomes `[address]`. Hexadecimal digits and dashes, 24 or more in a row, become `[number]`. 12 to 16 hexadecimal digits with a letter among them become `[address]`. Error codes of eight digits (`887a0005`) stay.
 4. Four numbers from 0 to 255 with dots between become `[address]`. Versions such as `9.18.13.697` and `32.0.15.6094` do not fit that and stay.
 5. A path (`X:\`, `X:/`, `\\name`, or `/x/…` not right after a letter, a digit, `:` or `/`) becomes `[path]`. It ends with the first file name that ends in `dll`, `exe`, `sys`, `mkv`, `mp4`, `ts` or `json`, and only that name is kept. Without one it ends at a quote, `<`, `>`, `|`, `*`, `?`, at `: ` or with the line, spaces included: rather too much than too little.
-6. **Private words:** the account name, each word of the name shown for it, the PC's name, and `Options.Private`. Only words of two letters or more, compared as whole words without regard to capitals, also with `?` for letters outside ASCII. Not looked for are the report's own words: every word of any argument, the failure and telling words, and user, users, home, temp, test, admin, guest, default, public, owner, windows, win, max, min, media, film, nvidia, intel, amd. A line with a private word is **removed and counted** (`removed`). How many private words could not be looked for is counted too. Nothing else is emptied, ever.
+6. **Private words:** each word of the account's name, of the name shown for it, of the name of its folder, of the PC's name, and of `Options.Private`. Only words of two letters or more, found anywhere in the text where no letter or digit stands right before or after them, without regard to capitals; also with a `?` for each letter outside ASCII, or for each byte of one. Not looked for are the report's own words: every word of any argument, the failure and telling words, and a list of words that name nobody (`everyday` in `clean.go`): user, users, home, temp, test, admin, guest, default, public, owner, windows, win, max, min, media, film; the makers' names and the words of their cards' names (geforce, rtx, laptop, desktop, graphics, …); and the small words of English (the, and, of, …), because a sign-in may be called "The Kids". `laptop` and `desktop` matter most: Windows itself calls a PC `LAPTOP-` or `DESKTOP-` and some letters, and "Laptop GPU" is part of the name of the very card this test is for. A line with a private word is **removed and counted** (`removed`). How many private words could not be looked for is counted too. Nothing else is emptied, ever.
 7. Cut at 300 characters.
 
 | line | becomes |
@@ -499,15 +507,16 @@ Always in `notKnown`: `card-asleep-before-first-start`. Nothing that could find 
 | `[h264_nvenc @ 000001f2a3b4c5d6] Loaded Nvenc version 13.0` | `[h264_nvenc] Loaded Nvenc version 13.0` |
 | `hello Sam, resampling failed`, account Sam | removed, counted |
 | `resampling failed, max 8, user data ok, test 3`, accounts Sam, Max, User, Test | stays as it is |
+| `NVIDIA GeForce RTX 3060 Laptop GPU`, a PC called `LAPTOP-4F7K2Q` | stays as it is |
 
 Names read from the PC are printable ASCII, at most 80 characters, and cleaned too. A version or a date is digits, dots, dashes and slashes, or it is dropped.
 
 ### 3.11 The report file
 
-`hardware-report.json` in `Dir` is the newest; `hardware-report-1.json` to `-3.json` are the three before it, moved along when a test starts. The newest is written again after every run, and also **before every run that opens hardware**, then with `inFlight` naming that run. So whatever crashes, the disk holds a report that says what was being tried.
+`hardware-report.json` in `Dir` is the newest; `hardware-report-1.json` to `-3.json` are the three before it, moved along when a test starts. The newest is written again as soon as a run has ended and once more when its checks are made, and also **before every run that opens hardware**, then with `inFlight` naming that run. So whatever crashes, the disk holds a report that says what was being tried.
 
 - Written as `hardware-report.new`, `Sync`, then put in place of the old one: `MoveFileEx` with replace and write-through on Windows, `os.Rename` elsewhere; tried again for up to 2 seconds when something holds the file open.
-- If the marker cannot be written, the run is not started and the test ends, `state` "could not write".
+- If the marker cannot be written, the run is not started and the test ends, `state` "could not write". If only a report after a run cannot be written, nothing is lost: the next one holds everything too.
 - At most 512 KB: if it is larger, the `said` of runs that ended well goes first.
 
 `Recover` runs at every start of the program. If the newest report still says `running`, the program or the PC went down in the middle: `state` becomes `went down`. With an `inFlight` run, that run becomes the last entry of `runs` (`ended`: `went down`), and its vendor counts as not trustworthy until the owner presses the button again. Without one, nobody is blamed.
@@ -515,24 +524,33 @@ Names read from the PC are printable ASCII, at most 80 characters, and cleaned t
 ```json
 { "version": 1, "app": "", "state": "running|finished|cancelled|out of time|could not write|went down",
   "cause": "film|owner|closing", "started": "2026-12-23T18:02:00Z", "tookMs": 0, "sinceLastTestSec": 0,
-  "inFlight": { "id": "nvidia-full/hdr/whole", "vendor": "nvidia", "started": "" },
+  "inFlight": { "id": "nvidia-full/hdr/whole", "vendor": "nvidia", "args": [], "started": "" },
   "pc": { "system": "windows", "build": 0, "processor": "", "cores": 0, "memoryMB": 0, "service": false, "remoteDesktop": false,
     "powerAtStart": { "source": "mains|battery|unknown", "percent": 0, "saver": false, "mode": "" }, "powerAtEnd": {},
     "adapters": [ { "vendor": "", "name": "", "driver": "", "publicDriver": "", "driverDate": "", "problem": 0, "works": true } ] },
   "nvidiaSmi": [ { "when": "after opening|during the long run|at the end", "name": "", "driver": "", "memoryMB": 0, "usedMB": 0,
     "busyPercent": 0, "state": "P0", "celsius": 0 } ],
   "converter": { "ffmpeg": "", "ffprobe": "", "hwaccels": [], "devices": [], "encoders": [], "filters": [] },
-  "films": [ { "id": "sdr", "made": true, "asExpected": true, "tookMs": 0, "bytes": 0, "class": "", "said": [], "removed": 0 } ],
+  "films": [ { "id": "sdr", "made": true, "asExpected": true, "tookMs": 0, "bytes": 0, "ended": "", "class": "", "said": [], "removed": 0 } ],
   "runs": [ { "id": "nvidia-full/hdr/jump", "args": [], "started": "", "tookMs": 0, "ended": "ok", "exit": 0, "slept": false, "class": "",
-    "said": [], "removed": 0, "firstOutputMs": 0, "firstChunkMs": 0, "bytes": 0, "frames": 0,
-    "keysMs": [], "missingMs": [], "extraMs": [], "orderOk": true, "timesSame": true, "firstDifferenceMs": 0,
+    "said": [], "removed": 0, "firstOutputMs": 0, "firstChunkMs": 0, "bytes": 0, "frames": 0, "unread": "",
+    "keysMs": [], "missingMs": [], "extraMs": [], "leadOk": true, "orderOk": true, "timesSame": true, "firstDifferenceMs": 0,
     "headerBytes": 0, "header": "the first 16 digits of its SHA-256", "averageKbit": 0, "highestKbit": 0,
     "speed": 0, "speedFirst4s": 0, "speedLast4s": 0, "firstFrameMs": 0 } ],
   "comparisons": [ { "id": "nvidia-full/hdr/jump:picture", "with": "software/hdr/whole", "frames": 0, "wanted": 0,
-    "average": 0, "lowest": 0, "y": 0, "u": 0, "v": 0, "ended": "ok", "class": "" } ],
-  "decoding": { "nvidia": [ { "sample": "h264-10", "onCard": false, "average": 0, "class": "" } ], "intel": [] },
+    "average": 0, "lowest": 0, "lowestFrame": 0, "y": 0, "u": 0, "v": 0, "ended": "ok", "class": "", "said": [], "removed": 0 } ],
+  "decoding": { "nvidia": [ { "sample": "h264-10", "onCard": false, "frames": 0, "average": 0, "class": "" } ], "intel": [] },
   "notTried": [ { "id": "", "why": "" } ], "notKnown": [ "card-asleep-before-first-start" ], "privateWordsNotSearchable": 0 }
 ```
+
+What is not plain from the names:
+
+- `ended` of a film stands there only when making it or looking at it did not end well.
+- `exit` is left out when the package ended the run. On Windows ffmpeg's own numbers are seen as they are (-22), elsewhere only their last eight bits (234).
+- `unread` says how ffprobe ended when it could not list what a run made. `leadOk`: a jump began with a key frame a little before its chunk. `lowestFrame`: which of the compared frames was the worst, counted from 0.
+- Comparisons are called `<run>:picture`, `<run>:join`, `<run>:source`. One that was cancelled is not entered.
+- `percent` is left out when there is no battery.
+- A whole report is about 90 KB (*ran*, pretended).
 
 Encoders and filters are kept only when their name contains `264`, `265`, `nvenc`, `qsv`, `amf`, `cuda`, `d3d11`, `scale`, `tonemap`, `hwmap`, `hwdownload`, `vpp`, `bwdif`, `subtitles`, `overlay`. Fields that do not apply are left out. The names at the top level are held to a list by a test: whoever adds one has to look at the sentence beside the download (section 4), which says what the file holds.
 
@@ -562,17 +580,17 @@ type Vendor struct {
 type Speeds struct{ Ordinary, HDR *float64 } // times playing speed, rounded as below; nil when not measured
 ```
 
-- **For each path and film** (`sdr`, `hdr`): passed, or why not, from: `reference` (the processor's own runs did not pass their checks), `ran`, `keys`, `order`, `times`, `header`, `join`, `picture-wrong`, `picture-needs-a-look`, `rate`, `speed`, `not-faster`, `not-tried`. `nvidia-encode` and `intel-encode` have no picture runs of their own on `hdr`: there they pass with their `sdr` checks and their `hdr` speed.
+- **For each path and film** (`sdr`, `hdr`): passed, or why not, from: `reference` (the processor's own runs did not pass their checks), `ran`, `keys`, `order`, `times`, `header`, `join`, `picture-wrong`, `picture-needs-a-look`, `rate`, `speed`, `not-faster`, `not-tried`. `nvidia-encode` and `intel-encode` have no picture runs of their own on `hdr`: there they pass with their `sdr` checks and their `hdr` speed. The last run of a name counts. When `reference` stands against a path, nothing is said about its times, pictures and join, because there is nothing to hold them against. `ran` also means that ffprobe could not read what came out, and `picture-needs-a-look` also that a comparison ran into its limit. `speed` counts `/long` too.
 - **For each vendor one word**, the first of these that is true:
-  1. `test-at-fault`: a run of one of its own paths or of the processor's was `our-words`; or the film `sdr` could not be made; or the processor's own `sdr` ran and did not pass its checks. (Only its own paths: Intel's words for Windows have never been tried, and a slip in them says nothing about NVIDIA.)
+  1. `test-at-fault`: a run that decides (an opening, or `whole`, `jump`, `again`, `speed`, `long` on `sdr` or `hdr`) of one of its own paths or of the processor's was `our-words`; or the film `sdr` could not be made; or the processor's own `sdr` ran and did not pass its checks. (Only its own paths: Intel's words for Windows have never been tried, and a slip in them says nothing about NVIDIA.)
   2. `stuck`; `went-down`.
   3. `not-tried`: its encoder is not in the converter's list, or this is Intel and not Windows. `nothing-yet`: the test ended before its opening.
   4. `did-not-answer`: the opening ended as `bad-state` or at a limit, or the vendor was given up later (3.5).
-  5. The opening did not end well for another reason, by its class: `driver-too-old` (with the versions found and needed); `busy`; `no-driver` → `card-without-driver` if Windows lists an adapter of that vendor, otherwise `no-card`; `no-card`; `did-not-open` → `card-without-driver` if its adapter has no working driver, `no-card` if there is none, otherwise `failed`; anything else → `failed`.
+  5. The opening (`open-500` if there was one) did not end well for another reason, by its class: `driver-too-old` (with the versions found and needed); `busy`; `no-driver` → `card-without-driver` if Windows lists an adapter of that vendor, otherwise `no-card`; `no-card`; `did-not-open` → `card-without-driver` if its adapter has no working driver, `no-card` if there is none, otherwise `failed`; anything else → `failed`.
   6. `not-finished`: the checks that decide (steps 2 to 6, for Intel step 8) did not all run, because the test ended early.
-  7. What its paths did with `sdr`, the best of them: passed → `passed` if one of them passed `hdr` too, otherwise `passed-ordinary`; only `picture-needs-a-look` or `rate` against it → `needs-a-look`; only `speed` or `not-faster` → `not-faster`; anything else → `wrong-results`.
+  7. What its paths did with `sdr`, the best of them: passed → `passed` if one of them passed `hdr` too, otherwise `passed-ordinary`; only `picture-needs-a-look` or `rate` against it → `needs-a-look`; those and `speed` or `not-faster` → `not-faster`; anything else → `wrong-results`. But "the films did not come out right" is only said of films that came out: if every one of the runs that decide it was turned away as `busy`, the word is `busy`; if every one ended at a limit or as `bad-state`, `did-not-answer`; and if none could be tried, `failed`.
 - **The speeds to quote**, for each film, of the processor and of each vendor's first path in the order of 1.1 that passed (or, when none did, the first whose speed was measured): the lowest measured, from 3 up as a whole number rounded down, below that rounded down to the half.
-- **Notes:** `battery` (at the start or the end), `slept`, `busy` (30 % or more in the first `nvidia-smi`), `out-of-time`, `stopped`, `film-started`, `closed`, `could-not-write`.
+- **Notes,** in this order: `battery` (at the start or the end), `slept`, `busy` (30 % or more in the first `nvidia-smi`), and how a test ended that did not end by itself: `out-of-time`, `could-not-write`, `stopped`, `film-started`, `closed`.
 
 ### 3.13 Tests that need no graphics card
 

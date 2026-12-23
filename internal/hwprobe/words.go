@@ -172,10 +172,13 @@ func picture(path string, f *film, from int64, w way) string {
 		whole      = "bwdif=mode=send_frame:parity=auto:deint=interlaced"
 		noHDRNotes = "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
 		noNotes    = "sidedata=mode=delete"
-		inBT709    = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
 	)
-	// Which frames there are comes first, on every path: these two steps hand
-	// frames on without looking inside, so they work on a card's frames too.
+	// First every frame is told what the film's colours are, whatever it says of
+	// itself: the steps that change colours go by that. Which frames there are
+	// comes next, on every path. All this hands frames on without looking inside,
+	// so it works on a card's frames too.
+	steps := []string{f.light.colours()}
+	add := func(s ...string) { steps = append(steps, s...) }
 	counting := "fps=" + rate + ":start_time=" + clock(f.anchor)
 	if from != wholeFilm {
 		counting += ",trim=start=" + clock(from)
@@ -191,8 +194,6 @@ func picture(path string, f *film, from int64, w way) string {
 		notes = noNotes
 	}
 
-	var steps []string
-	add := func(s ...string) { steps = append(steps, s...) }
 	switch path {
 	case nvidiaFull:
 		size := fmt.Sprintf("scale_cuda=w=%d:h=%d:interp_algo=bicubic", f.w, f.h)
@@ -201,7 +202,7 @@ func picture(path string, f *film, from int64, w way) string {
 		} else {
 			// Without the last two words the card's filter picks a newer method,
 			// which gives other colours than the processor's.
-			add(counting, size, f.light.colours(), "tonemap_cuda="+curve+":tonemap_mode=max:tradeoff=disabled:format=yuv420p")
+			add(counting, size, "tonemap_cuda="+curve+":tonemap_mode=max:tradeoff=disabled:format=yuv420p")
 		}
 		if w.inMemory {
 			add("hwdownload", "format=yuv420p", notes, "setsar=1", "format=yuv420p", inBT709)
@@ -214,19 +215,23 @@ func picture(path string, f *film, from int64, w way) string {
 		if f.light == ordinary {
 			add(size+":format=nv12:passthrough=0", notes, "setsar=1", inBT709)
 		} else {
-			add(size+":passthrough=0", "hwdownload", "format=p010le", f.light.colours(), "tonemapx="+curve+":format=nv12", notes, "setsar=1", "format=nv12", inBT709)
+			add(size+":passthrough=0", "hwdownload", "format=p010le", "tonemapx="+curve+":format=nv12", notes, "setsar=1", "format=nv12", inBT709)
 		}
 	default:
 		format := "yuv420p"
 		if path == intelEncode {
 			format = "nv12" // the only one Intel's encoder takes
 		}
+		// In memory a frame of another size is made as large as the others before
+		// anything else. A recording may have some, where one programme ends and
+		// the next begins; those of the test films all pass untouched.
+		add(fmt.Sprintf("scale=%d:%d:flags=bicubic:interl=-1", f.width, f.height))
 		if f.light == ordinary {
 			add(whole)
 		}
 		add(counting, fmt.Sprintf("scale=%d:%d:flags=bicubic", f.w, f.h))
 		if f.light != ordinary {
-			add("format=yuv420p10le", f.light.colours(), "tonemapx="+curve+":format="+format)
+			add("format=yuv420p10le", "tonemapx="+curve+":format="+format)
 		}
 		add(notes, "setsar=1", "format="+format, inBT709)
 	}
@@ -277,9 +282,15 @@ func keyFrames(targets []int64) string {
 	return "-force_key_frames " + strings.Join(at, ",")
 }
 
+// asTheyAre keeps ffmpeg from taking all the steps of picture down and putting
+// them up again when a frame says something else of itself than the one before:
+// the step that counts frames would then begin again at the start of the film.
+// (When a card's frames change their size, ffmpeg does it all the same.)
+const asTheyAre = "-reinit_filter:v 0"
+
 // wholeWords converts a film from its beginning to its end.
 func wholeWords(path string, f *film, w way) []string {
-	return command(head(path != software), global(path), input(path), "-i", f.file,
+	return command(head(path != software), global(path), input(path), asTheyAre, "-i", f.file,
 		"-filter_complex", "[0:v:0]"+picture(path, f, wholeFilm, w)+"[v]", "-map", "[v]",
 		encoder(path, f.maxK, w), keyFrames(f.targets[1:]), ending)
 }
@@ -288,7 +299,7 @@ func wholeWords(path string, f *film, w way) []string {
 // viewer jumps there.
 func jumpWords(path string, f *film, w way) []string {
 	cut := f.cuts[f.jump]
-	return command(head(false), global(path), input(path), "-ss", clock(cut-f.lead-f.clockStart), "-noaccurate_seek", "-i", f.file,
+	return command(head(false), global(path), input(path), "-ss", clock(cut-f.lead-f.clockStart), "-noaccurate_seek", asTheyAre, "-i", f.file,
 		"-filter_complex", "[0:v:0]"+picture(path, f, cut-trimMs, w)+"[v]", "-map", "[v]",
 		encoder(path, f.maxK, w), keyFrames(f.targets[f.jump:]), ending)
 }
@@ -298,7 +309,7 @@ func jumpWords(path string, f *film, w way) []string {
 // the lines any more ffmpeg ends by itself. (-t is there in case even that
 // fails.)
 func speedWords(path string, f *film, w way) []string {
-	return command(head(false), global(path), input(path), "-stream_loop -1 -i", f.file,
+	return command(head(false), global(path), input(path), asTheyAre, "-stream_loop -1 -i", f.file,
 		"-filter_complex", "[0:v:0]"+picture(path, f, wholeFilm, w)+"[v]", "-map", "[v]",
 		encoder(path, f.maxK, w), "-force_key_frames expr:gte(t,n_forced*3) -an -t 1800 -f framecrc pipe:1")
 }

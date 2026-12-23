@@ -114,9 +114,13 @@ func plan(films ...*film) map[string]*film {
 // are listed in wherever all of them are.
 var filmOrder = []string{"sdr", "hdr", "gaps", "hlg"}
 
-// colours are the words that say how an HDR film's colours are meant. They have
-// to be set where the film is drawn, and again in front of the step that makes
-// HDR normal: as output options they do not reach the file.
+// inBT709 says of every frame that its colours are those of ordinary video. It
+// is said of an ordinary film, and of every converted one.
+const inBT709 = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+
+// colours are the words that say how a film's colours are meant. For HDR they
+// have to be set where the film is drawn: as output options they do not reach
+// the file. And they come first whenever a film is converted (see picture).
 func (l light) colours() string {
 	switch l {
 	case pq:
@@ -124,7 +128,7 @@ func (l light) colours() string {
 	case hlg:
 		return "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv"
 	}
-	return ""
+	return inBT709
 }
 
 // source is what ffmpeg is told to draw.

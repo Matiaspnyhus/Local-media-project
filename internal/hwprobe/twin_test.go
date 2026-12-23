@@ -120,7 +120,9 @@ var mistakes = map[string]func([]string) []string{
 		if !slices.Contains(a, "-ss") {
 			return a
 		}
-		return inPicture(func(p string) string { return strings.Replace(p, "scale=160:90", "scale=160:88", 1) })(a)
+		return inPicture(func(p string) string {
+			return strings.Replace(p, "scale=160:90:flags=bicubic,", "scale=160:88:flags=bicubic,", 1)
+		})(a)
 	},
 	// (So small a picture cannot be made that large, so it is padded.)
 	"far too many bits": func(a []string) []string {
