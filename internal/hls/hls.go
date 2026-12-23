@@ -37,6 +37,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +73,18 @@ type Spec struct {
 	// how. Grid is then the lattice that came with it (see Lattice), and
 	// VideoCodec does not matter.
 	Convert *Convert
+}
+
+// own returns a copy of spec that shares nothing with it. A session goes by
+// its spec for as long as it is open, and whoever opened it keeps theirs.
+func (spec Spec) own() Spec {
+	spec.Grid.Cuts = slices.Clone(spec.Grid.Cuts)
+	if spec.Convert != nil {
+		c := *spec.Convert
+		c.Targets = slices.Clone(c.Targets)
+		spec.Convert = &c
+	}
+	return spec
 }
 
 // Manager owns every running conversion.
@@ -298,6 +311,7 @@ func (m *Manager) Open(spec Spec) string {
 			spec.Grid.LeadMs = lead
 		}
 	}
+	spec = spec.own()
 	b := make([]byte, 16)
 	rand.Read(b)
 	token := hex.EncodeToString(b)

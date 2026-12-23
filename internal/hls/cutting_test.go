@@ -5,123 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
 // How a converted picture's stream is cut into chunks, tested without
-// ffmpeg. In ffmpeg's place the manager is given this test program itself:
-// started the way the manager starts ffmpeg, it writes out a stream the
-// test made by hand and, if told to, then stays alive without writing any
-// more. That gives a test what the real ffmpeg cannot be made to give: a
-// key frame in the wrong place, or a converter that has sent one chunk and
-// is still busy with the next.
-
-// fakeStream names the file the stand-in writes out, and fakeStays, when
-// set, makes it stay alive afterwards. They are environment variables,
-// which is how a test reaches a program the manager starts.
-const (
-	fakeStream = "LM_HLS_FAKE_CONVERTER"
-	fakeStays  = "LM_HLS_FAKE_CONVERTER_STAYS"
-)
-
-// This runs before anything else when the test program starts. The first
-// thing the manager says to ffmpeg is always "-hide_banner", which nobody
-// says to a test program: only then, and only with a stream named, does it
-// play the converter. Otherwise it is the test program it always was.
-func init() {
-	path := os.Getenv(fakeStream)
-	if path == "" || len(os.Args) < 2 || os.Args[1] != "-hide_banner" {
-		return
-	}
-	stream, err := os.ReadFile(path)
-	if err != nil {
-		os.Exit(3)
-	}
-	os.Stdout.Write(stream)
-	for os.Getenv(fakeStays) != "" {
-		time.Sleep(time.Hour) // until the manager stops it
-	}
-	os.Exit(0)
-}
-
-// standIn returns a manager whose "ffmpeg" writes out the stream given, and
-// what the manager logs.
-func standIn(t *testing.T, stays bool, stream ...[]byte) (*Manager, func() string) {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "stream.mp4")
-	if err := os.WriteFile(file, bytes.Join(stream, nil), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(fakeStream, file)
-	t.Setenv(fakeStays, map[bool]string{true: "yes"}[stays])
-	m, err := New(exe, filepath.Join(t.TempDir(), "chunks"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var logged strings.Builder
-	m.Log = func(format string, a ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		fmt.Fprintf(&logged, format+"\n", a...)
-	}
-	t.Cleanup(m.Close)
-	return m, func() string { mu.Lock(); defer mu.Unlock(); return logged.String() }
-}
-
-// The stand-in's stream is of a film at 23.976 frames a second, whose
-// picture ffmpeg counts in 24,000 ticks a second.
-const standInScale = 24000
-
-// standInHeader is a header with a sound track and a picture track.
-func standInHeader() []byte {
-	zeros := func(n int) []byte { return make([]byte, n) }
-	return bytes.Join([][]byte{
-		box("ftyp", []byte("isom"), u32(512), []byte("isomiso6mp41")),
-		box("moov",
-			box("mvhd", zeros(100)),
-			box("trak",
-				box("tkhd", u32(0, 0, 0, 2), zeros(68)),
-				box("mdia", box("mdhd", u32(0, 0, 0, 48000, 0)), box("hdlr", u32(0, 0), []byte("soun"), zeros(13)))),
-			box("trak",
-				box("tkhd", u32(0, 0, 0, 1), zeros(68)),
-				box("mdia", box("mdhd", u32(0, 0, 0, standInScale, 0)), box("hdlr", u32(0, 0), []byte("vide"), zeros(13))))),
-	}, nil)
-}
-
-// standInFragment is a fragment whose picture begins at ms on the film's
-// clock, with something to tell it by as its data.
-func standInFragment(ms float64) []byte {
-	ticks := uint32(math.Round((ms + clockShiftMs) * standInScale / 1000))
-	return append(
-		box("moof",
-			box("mfhd", u32(0, 1)),
-			box("traf", box("tfhd", u32(0x020000, 1)), box("tfdt", u32(0x01000000, 0, ticks)), box("trun", u32(0x000201, 1, 0, 300))),
-			box("traf", box("tfhd", u32(0x020000, 2)), box("tfdt", u32(0x01000000, 0, ticks*2)), box("trun", u32(0x000201, 1, 0, 300)))),
-		box("mdat", []byte(fmt.Sprintf("the picture from %.3f ms", ms)))...)
-}
-
-// standInSpec is the film the stand-in's streams are of: nine chunks, cut
-// at 0, 3003, 6006, ... 24024 ms.
-func standInSpec(t *testing.T) Spec {
-	t.Helper()
-	g, c := Lattice(0, 24983, 25025, 24000, 1001)
-	c.W, c.H, c.MaxRateK, c.LeadMs = 320, 180, 2500, 2000
-	if err := c.fits(g); err != nil || len(g.Cuts) != 9 {
-		t.Fatalf("the stand-in's film: %v %v", err, g.Cuts)
-	}
-	return Spec{Path: "film.mkv", Grid: g, AudioTrack: 0, Convert: &c}
-}
+// ffmpeg: a stand-in plays its part (see standIn). That gives a test what
+// the real ffmpeg cannot be made to give: a key frame in the wrong place,
+// or a converter that has sent one chunk and is still busy with the next.
 
 // A viewer who is waiting for a chunk gets it as soon as it is whole. Here
 // the converter has sent two chunks and is still busy with the third, as
