@@ -333,7 +333,7 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 	e.endMissing = before.lacks != ""
 	seen, err := inspect(ctx, e.wait, e.tools.FFprobe, film)
 	if err != nil {
-		return Result{}, err
+		return Result{}, e.forNow(err)
 	}
 	j := plan(seen)
 	res = Result{DurationMs: seen.durationMs, StartMs: seen.startMs, Tracks: seen.tracks, Fonts: []Font{}, FontsLeftOut: j.fontsLeft}
@@ -372,7 +372,7 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 			return Result{}, fmt.Errorf("%w: its file changed while it was being read", ErrNotReadThrough)
 		}
 		if err != nil {
-			return Result{}, err
+			return Result{}, e.forNow(err)
 		}
 		res.MissingMs, res.FileDamaged = e.missingMs, e.fileDamaged
 	}
@@ -423,6 +423,17 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		e.progress(100)
 	}
 	return res, nil
+}
+
+// forNow makes ErrNotReadThrough of an error that the film can be the cause
+// of, if the film's file is not all there. What is wrong may be just that,
+// and may be over when the rest has arrived: many MP4 files have the list of
+// what is in them at their very end, and cannot be opened before.
+func (e *extraction) forNow(err error) error {
+	if !e.endMissing || !unexplained(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %s, and nothing can be made of what there is: %w", ErrNotReadThrough, endsTooSoon, err)
 }
 
 // fileIs is what a film's file was like when it was looked at.

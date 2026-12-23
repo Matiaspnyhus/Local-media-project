@@ -193,9 +193,33 @@ func TestAFilmThatIsStillArrivingGivesWhatThereIsOfIt(t *testing.T) {
 }
 
 // A film of which only the heading has arrived, or whose last part cannot be
-// read although it is said to be there, is not a result.
+// read although it is said to be there, is not a result. Nor is one that
+// cannot be opened as long as its end is missing. All of them are worth
+// another try later, and the error says that.
 func TestAFilmOfWhichNothingCanBeReadIsNotAResult(t *testing.T) {
 	tl := tools(t)
+	// The list of what this one holds is at its end.
+	half := firstPart(t, madeFilm(t, tl, "phone"), 0.5)
+	dir := filepath.Join(t.TempDir(), "subs")
+	if _, err := Extract(context.Background(), tl, half, dir, nil); !errors.Is(err, ErrNotReadThrough) || !strings.Contains(err.Error(), "moov") || strings.Contains(err.Error(), filepath.Dir(half)) {
+		t.Errorf("half a film that has its list at the end: %v", err)
+	}
+	nothingKept(t, dir)
+	// The same when it is ffmpeg that can make nothing of it. If it can make
+	// nothing of a film that is all there, that is another matter, and so is a
+	// disk that is full.
+	arriving := written(t, "arriving.mkv", append(bytes.Repeat([]byte("the first half "), 100000), make([]byte, 1500000)...))
+	for _, c := range []struct {
+		how, film string
+		later     bool
+	}{{"fail", arriving, true}, {"fail", "whole.mkv", false}, {"statuses:228", arriving, false}} {
+		dir := filepath.Join(t.TempDir(), "subs")
+		if _, err := Extract(context.Background(), standInTools(t, c.how), c.film, dir, nil); err == nil || errors.Is(err, ErrNotReadThrough) != c.later {
+			t.Errorf("%s, with %s: %v", filepath.Base(c.film), c.how, err)
+		}
+		nothingKept(t, dir)
+	}
+	t.Setenv(standInVar, "")
 	for name, begins := range map[string]string{"streamed": "mdat", "late": "\x1F\x43\xB6\x75"} {
 		b := mustRead(t, madeFilm(t, tl, name))
 		at := bytes.Index(b, []byte(begins))
