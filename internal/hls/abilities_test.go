@@ -29,6 +29,7 @@ const (
  ..C scale             V->V       Scale the input video size and/or convert the image format.
  ... scale_vaapi       V->V       Scale to/from VAAPI surfaces.
  ... setparams         V->V       Force field, or color property for the output video frame.
+ ... setpts            V->V       Set PTS for the output video frame.
  ... setsar            V->V       Set the pixel sample aspect ratio.
  T.. sidedata          V->V       Manipulate video frame side data.
  ... subtitles         V->V       Render text subtitles onto input video using the libass library.

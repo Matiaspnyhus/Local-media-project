@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,7 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 		return f
 	}
 	pq := func(f *PictureFacts) { f.Matrix, f.Primaries, f.Transfer = "bt2020nc", "bt2020", "smpte2084" }
+	used := map[string]bool{} // the filters that every ffmpeg must have
 	for _, c := range []struct {
 		what string
 		film PictureFacts
@@ -116,6 +118,10 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 		{"a clip that is turned upright", film("h264", 1920, 1080, func(f *PictureFacts) { f.Rotation = 90 }), shipped, hd + fps + "scale=1080:1920:flags=bicubic" + notes + end},
 		{"a DVD", film("mpeg2video", 720, 576, func(f *PictureFacts) { f.SarNum, f.SarDen, f.Matrix, f.Primaries = 64, 45, "bt470bg", "bt470bg" }), shipped,
 			pal + all("720:576") + whole + fps + "scale=1024:576:flags=bicubic,format=yuv420p,colorspace=primaries=bt709:trc=srgb:space=bt709:range=tv:format=yuv420p" + notes + end},
+		{"an American DVD that is part film and part video", film("mpeg2video", 720, 480, func(f *PictureFacts) {
+			f.RateNum, f.RateDen, f.HalfTicks, f.Matrix, f.Primaries = 30000, 1001, true, "bt709", "bt709"
+		}), shipped,
+			hd + all("720:480") + whole + "setpts=PTS+1001/30000/4/TB,fps=30000/1001:start_time=0.000,scale=720:480:flags=bicubic" + notes + end},
 		{"HD in full range", film("mjpeg", 1280, 720, func(f *PictureFacts) { f.Pixels, f.Matrix, f.Primaries = "yuvj420p", "bt709", "bt709" }), shipped,
 			strings.Replace(hd, "range=tv", "range=pc", 1) + all("1280:720") + whole + fps + "scale=1280:720:flags=bicubic:in_range=pc:out_range=tv" + notes + end},
 		{"a recording of a computer's screen", film("h264", 1920, 1080, func(f *PictureFacts) { f.Pixels = "gbrp" }), shipped,
@@ -156,6 +162,27 @@ func TestTheStepsForEachKindOfFilm(t *testing.T) {
 		got := strings.TrimSuffix(strings.TrimPrefix(stepsOf(t, Spec{Path: "x", Grid: g, AudioTrack: -1, Convert: &conv}), "[0:v:0]"), "[v]")
 		if got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.what, got, c.want)
+		}
+		// The filters in it, and those that a run needs besides which begins in
+		// the middle and converts the sound too.
+		a := args(Spec{Path: "x", Grid: g, AudioTrack: 0, Convert: &conv}, 1, 8, 60)
+		steps := got + "," + strings.TrimSuffix(strings.TrimPrefix(a[slices.Index(a, "-filter_complex")+1], "[0:v:0]"), "[v]") + "," + a[slices.Index(a, "-af")+1]
+		for _, step := range strings.Split(steps, ",") {
+			name, _, _ := strings.Cut(step, "=")
+			if extra, known := map[string]bool{"bwdif": c.a.Bwdif, "tonemapx": c.a.Tonemapx, "zscale": c.a.Zscale, "tonemap": c.a.Tonemap}[name]; !known {
+				if used[name] = true; !slices.Contains(basicFilters, name) {
+					t.Errorf("%s: goes through %q, which no ffmpeg is asked for", c.what, name)
+				}
+			} else if !extra {
+				t.Errorf("%s: goes through %q, which this ffmpeg does not have", c.what, name)
+			}
+		}
+	}
+	// And none is asked for that nothing uses: for want of it no film at all
+	// would be converted.
+	for _, name := range basicFilters {
+		if !used[name] {
+			t.Errorf("every ffmpeg is asked for the filter %q, which no kind of film here goes through", name)
 		}
 	}
 	// What cannot be done is said, and nothing grey is made instead.

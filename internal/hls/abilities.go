@@ -64,7 +64,7 @@ func (a Abilities) ToneMapsDolbyVision() bool {
 // basicFilters are the filters that conversions of films in normal colour
 // use (see convertArgs). They are part of ffmpeg itself, and a build without
 // one of them is a rare thing.
-var basicFilters = []string{"fps", "trim", "scale", "colorspace", "setparams", "sidedata", "setsar", "format", "atrim"}
+var basicFilters = []string{"setpts", "fps", "trim", "scale", "colorspace", "setparams", "sidedata", "setsar", "format", "atrim"}
 
 // ParseAbilities reads what "ffmpeg -filters" and "ffmpeg -encoders" print.
 //
