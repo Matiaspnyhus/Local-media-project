@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -105,6 +106,8 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, l)
 }
 
+var errSetupDone = errors.New("setup is finished already")
+
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name     string `json:"name"`
@@ -132,30 +135,44 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "Could not save the password.")
 		return
 	}
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	if s.setupDone.Load() {
+	// The account and the folder come into being together, or neither does.
+	userID := ids.New()
+	libID, err := library.AddWith(s.ctx, s.db, in.Folder, func(add func() error) error {
+		return s.change(func() error {
+			if s.setupDone.Load() {
+				return errSetupDone
+			}
+			if _, err := s.db.Exec(`INSERT INTO users(id,name,password_hash,role,created_at) VALUES(?,?,?,?,?)`,
+				userID, in.Name, hash, "owner", time.Now().Unix()); err != nil {
+				return err
+			}
+			if err := add(); err != nil {
+				s.db.Exec(`DELETE FROM users WHERE id=?`, userID)
+				return err
+			}
+			s.setupDone.Store(true)
+			return nil
+		})
+	})
+	if err != nil && s.setupDone.Load() {
+		// Somebody pressed the button twice. (Whatever else is said of the
+		// folder then, such as that it is in the library already, is not
+		// what is the matter.)
 		writeErr(w, http.StatusConflict, "Setup is already finished.")
 		return
 	}
-	libID, err := library.Add(s.db, in.Folder)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		s.refused(w, "finish the setup", err)
 		return
 	}
-	userID := ids.New()
-	if _, err := s.db.Exec(`INSERT INTO users(id,name,password_hash,role,created_at) VALUES(?,?,?,?,?)`,
-		userID, in.Name, hash, "owner", time.Now().Unix()); err != nil {
-		s.db.Exec(`DELETE FROM libraries WHERE id=?`, libID)
-		writeErr(w, http.StatusInternalServerError, "Could not create the account.")
-		return
+	// The first look can take minutes. Like every other it ends when the
+	// program is closed, and the next start goes on with it.
+	var res library.ScanResult
+	if err := s.looking(func(ctx context.Context) (err error) { res, err = s.lookAt(ctx, []string{libID}); return err }); err != nil {
+		s.log.Printf("setup finished; the first look through the folder was not")
+	} else {
+		s.log.Printf("setup finished; first scan found %d video files", res.Total)
 	}
-	s.setupDone.Store(true)
-	res, err := library.Scan(s.db, libID)
-	if err != nil {
-		s.log.Printf("first scan failed: %v", err)
-	}
-	s.log.Printf("setup finished; first scan found %d video files", res.Total)
 	s.inspectSoon()
 	s.enrichSoon()
 	if err := s.startSession(w, r, userID); err != nil {
@@ -194,7 +211,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.limiter.reset(ip)
 	if err := s.startSession(w, r, id); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not sign in.")
+		writeErr(w, http.StatusInternalServerError, s.because("Could not sign in", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
