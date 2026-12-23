@@ -107,8 +107,18 @@ function useHere(starts: Start[], wall: RefObject<WallHandle | null>, bar: RefOb
       film.scrollIntoView({ block: 'start' })
       jumped.current = window.scrollY
       setHere(i)
+      // Going back from there with Shift and Tab leads to the same letter again
+      // (or the button A–Z), and not through the hundreds of films in between.
+      const back = (e: globalThis.KeyboardEvent) => {
+        if (e.key !== 'Tab' || !e.shiftKey) return
+        e.preventDefault()
+        const plates = bar.current?.querySelectorAll('button')
+        plates?.[plates.length > 1 ? i : 0].focus({ preventScroll: true })
+      }
+      film.addEventListener('keydown', back)
+      film.addEventListener('blur', () => film.removeEventListener('keydown', back), { once: true })
     },
-    [starts, wall],
+    [starts, wall, bar],
   )
   return [here, jump]
 }
@@ -117,8 +127,11 @@ const NAMES: Record<string, string> = { [SIGNS]: 'Numbers and signs', [OTHERS]: 
 
 function Plates({ starts, here, onPick }: { starts: Start[]; here: number; onPick: (i: number) => void }) {
   const group = useRef<HTMLDivElement>(null)
+  // The one that Tab leads to: where the page is, or the last one used.
   const [stop, setStop] = useState(Math.max(0, here))
-  useEffect(() => setStop(Math.max(0, here)), [here])
+  useEffect(() => {
+    if (!group.current?.contains(document.activeElement)) setStop(Math.max(0, here))
+  }, [here])
 
   const move = (e: KeyboardEvent) => {
     const all = Array.from(group.current?.children || []) as HTMLElement[]
@@ -134,7 +147,6 @@ function Plates({ starts, here, onPick }: { starts: Start[]; here: number; onPic
       : -1
     if (!all[to]) return
     e.preventDefault()
-    setStop(to)
     all[to].focus()
   }
   return (
@@ -145,6 +157,7 @@ function Plates({ starts, here, onPick }: { starts: Start[]; here: number; onPic
           tabIndex={i === stop ? 0 : -1}
           aria-label={NAMES[s.letter]}
           aria-current={i === here || undefined}
+          onFocus={() => setStop(i)}
           onClick={() => onPick(i)}
         >
           {s.letter}

@@ -1018,6 +1018,50 @@ try {
     assert.ok(!body.includes(Buffer.from('a good password')))
   })
 
+  // The letters of a long collection are worked out by the page, and the order
+  // of the films by the PC. Here the two have to agree.
+  await step('forty films have letters to jump to, in the order the PC keeps, keyboard only', async () => {
+    const names = ['12 Lanterns', '7 Bridges', "'Til the Tide Turns", 'A', 'A Blue Door', 'An Open Window', 'The Amber Ferry', 'Amber Road', 'Anchor', 'the quiet Harbour', 'The Zither', 'Theatre Street', 'Åse on the Ice', 'Élan']
+    for (let i = 0; names.length < 36; i++) names.push(`${i % 3 ? '' : 'The '}${'Copper,Distant,Early,Hollow,Kestrel,Last,Midnight,Orchard,Paper,Silver,Winter'.split(',')[i % 11]} ${i % 2 ? 'Signal' : 'Kitchen'}`)
+    for (const n of names) copyFileSync(join(here, 'fixtures', 'Test Clip.mp4'), join(media, `${n} (2001).mp4`))
+    assert.equal(await setupPage.locator('.plates').count(), 0, 'four films need no letters')
+    await focusByText(setupPage, 'Look for new files')
+    await setupPage.keyboard.press('Enter')
+    await setupPage.waitForSelector('text=Films (40)')
+    const titles = await setupPage.evaluate(async () => (await (await fetch('/api/movies')).json()).items.map((it) => it.title))
+    const letterOf = (title) => title.replace(/^(the|a|an) (?=.)/i, '')[0].toUpperCase().replace(/[^\p{L}]/u, '#')
+    const wanted = titles.map(letterOf).filter((l, i, all) => l !== all[i - 1])
+    assert.deepEqual(await setupPage.$$eval('.plates button', (all) => all.map((b) => b.textContent)), wanted, 'every letter once, in the order of the films: ' + titles.join(', '))
+    const at = () => setupPage.evaluate(() => {
+      const here = document.activeElement
+      const film = Array.from(document.querySelectorAll('[data-key^="films:"]')).indexOf(here)
+      return { film, inView: film >= 0 && here.getBoundingClientRect().top >= document.querySelector('.switch-bar').getBoundingClientRect().bottom, letter: here.textContent }
+    })
+    // One stop of the keyboard, the arrow keys along it, Enter to jump, and
+    // Shift and Tab back to it.
+    await pressUntilFocused(setupPage, '.plates [tabindex="0"]')
+    for (const [i, letter] of wanted.entries()) {
+      if (i) await setupPage.keyboard.press('ArrowRight')
+      assert.equal((await at()).letter, letter)
+      await setupPage.keyboard.press('Enter')
+      const now = await at()
+      assert.equal(now.film, titles.findIndex((t) => letterOf(t) === letter), `${letter} leads to its first film`)
+      assert.ok(now.inView, `the first film with ${letter} is not hidden below the bar`)
+      if (i < wanted.length - 1) await setupPage.keyboard.press('Shift+' + TAB)
+    }
+    // Who opens a film from there comes back to it.
+    const last = await at()
+    await setupPage.keyboard.press('Enter')
+    await setupPage.waitForSelector('video')
+    await focusByText(setupPage, '← Back')
+    await setupPage.keyboard.press('Enter')
+    await setupPage.waitForSelector('.plates')
+    await setupPage.waitForFunction(() => document.activeElement?.matches('[data-key^="films:"]'), null, { timeout: 5000 })
+    assert.equal((await at()).film, last.film, 'back from a film, the keyboard is on the same film')
+    // The PC is still looking into the new files; the folder is removed below.
+    await setupPage.waitForFunction(async () => (await (await fetch('/api/home')).json()).inspection.pending === 0, null, { timeout: 60000, polling: 500 })
+  })
+
   const real = consoleErrors.filter((e) => !/401|403|Failed to load resource/.test(e))
   assert.deepEqual(real, [], 'no script errors in the page')
   console.log(`\nAll ${steps.length} steps passed in ${browserName}.`)
