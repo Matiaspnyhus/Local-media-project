@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -100,6 +102,30 @@ func TestConverterTakenAway(t *testing.T) {
 		if took := time.Since(began); took > 30*time.Second {
 			t.Errorf("%+v: it took %v", c, took)
 		}
+	}
+}
+
+// The same in the middle of the list of what the cards can decode. A line that
+// says "it cannot" would be wrong there: the card was never asked.
+func TestConverterTakenAwayWhileDecoding(t *testing.T) {
+	gone, away := movable(t), false
+	r, _ := tested(t, context.Background(), standIn{}, func(o *Options, b *bench) {
+		o.FFmpeg = gone
+		leaveOut(stageSpeeds, stageNvidiaCloser, stageIntel, stageWarm)(o, b)
+		start := b.start
+		b.start = func(c *exec.Cmd) error {
+			if words := strings.Join(c.Args, " "); !away && strings.Contains(words, "qsv") && strings.Contains(words, "psnr") {
+				rename(t, gone, gone+"-locked away")
+				away = true
+			}
+			return start(c)
+		}
+	})
+	if last := r.Runs[len(r.Runs)-1]; r.State != stateNoStart || last.Ended != notStarted || !strings.HasPrefix(last.ID, "decode/intel/") {
+		t.Errorf("%s, the last run is %+v", r.State, last)
+	}
+	if n, i := r.Decoding[nvidia], r.Decoding[intel]; len(n) != len(samples) || len(i) != 0 {
+		t.Errorf("NVIDIA's list has %d lines, and Intel's says %s", len(n), asJSON(t, i))
 	}
 }
 
