@@ -112,10 +112,17 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// handleFolders lists folders of the PC for the folder picker. It is a
+// question, but one that opens what it is asked about, so it answers the
+// program's own page only, as everything does that changes something.
 func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
+	if !fromOurPage(r) {
+		writeErr(w, http.StatusForbidden, notOurPage)
+		return
+	}
 	l, err := library.ListDirs(r.URL.Query().Get("path"))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, sentence(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, l)

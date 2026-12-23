@@ -401,7 +401,7 @@ func (s *Server) guard(rt Route) http.HandlerFunc {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !sameOrigin(r) || r.Header.Get("X-Requested-With") != "localmedia" {
-				writeErr(w, http.StatusForbidden, "This request did not come from the Local Media page.")
+				writeErr(w, http.StatusForbidden, notOurPage)
 				return
 			}
 		}
@@ -645,6 +645,18 @@ func onThisPC(r *http.Request) bool {
 		return false
 	}
 	return !passedOn(r)
+}
+
+const notOurPage = "This request did not come from the Local Media page."
+
+// fromOurPage reports whether a question (a GET) was asked by the program's
+// own page, and not by another website through the browser, a link or a
+// picture somewhere. The page's own mark on a request shows it, which no
+// other site can put there without asking this server first. So does the
+// browser's own word that page and server are one: it puts that on the
+// questions of a page that does not mark them, and no page can.
+func fromOurPage(r *http.Request) bool {
+	return sameOrigin(r) && (r.Header.Get("X-Requested-With") == "localmedia" || r.Header.Get("Sec-Fetch-Site") == "same-origin")
 }
 
 // sameOrigin rejects writes that another website tries to send through the

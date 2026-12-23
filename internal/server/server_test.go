@@ -178,7 +178,7 @@ func TestBeforeSetupOnlyThePCIsAnswered(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatalf("a remote device could run setup: %d", w.Code)
 	}
-	if w := e.do("GET", "/api/setup/folders", local, nil, nil); w.Code != 200 {
+	if w := e.ask("GET", "/api/setup/folders", local, pcHost, nil, fromPage(pcHost), ""); w.Code != 200 {
 		t.Errorf("folder picker on the PC: %d %s", w.Code, w.Body)
 	}
 	if w := e.do("POST", "/api/setup", local, nil, map[string]string{"name": "o", "password": "short", "folder": e.media}); w.Code != 400 {
@@ -327,7 +327,7 @@ func TestBeforeSetupOnlyThePCsOwnAddressCanClaimTheServer(t *testing.T) {
 	// The browser on the PC, at the PC's address for itself, in each of
 	// its spellings.
 	for _, host := range []string{"127.0.0.1:8177", "[::1]:8177", "localhost:8177"} {
-		if w := e.ask("GET", "/api/setup/folders", local, host, nil, map[string]string{"Origin": "http://" + host}, ""); w.Code != 200 {
+		if w := e.ask("GET", "/api/setup/folders", local, host, nil, fromPage(host), ""); w.Code != 200 {
 			t.Errorf("the folder list on the PC at %s: %d %s", host, w.Code, w.Body)
 		}
 	}
