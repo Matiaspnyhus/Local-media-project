@@ -346,9 +346,10 @@ type Outcome struct {
 //
 // The picture after a step is never better than the one before, with one
 // exception: a picture that did not have to be converted (it was, on a
-// lesson's advice, for the viewer's wish for a lighter one, or to carry
-// the design of styled subtitles) goes back to the film's own when this PC
-// turns out too slow to convert it. That holds whatever is in the speed
+// lesson's advice or the device's own about large pictures, for the
+// viewer's wish for a lighter one, or to carry the design of styled
+// subtitles) goes back to the film's own when this PC turns out too slow to
+// convert it. That holds whatever is in the speed
 // table, measured in full, in part or not at all: pickRung never takes a
 // rung for faster than a lighter one was measured.
 func Replan(m Media, c *Caps, w Want, l Limits, e Evidence, pace float64, steps int) Outcome {

@@ -56,10 +56,18 @@ const (
 
 // Limits is what holds for one play besides the file and the device: what
 // this PC can do, how fast it has been measured to do it, and what earlier
-// trouble has taught. The zero value is a PC that cannot convert pictures.
+// trouble has taught. The zero value is a PC that cannot convert pictures,
+// as every PC was before there was such a thing.
 type Limits struct {
 	// Convert says this PC can convert pictures at all.
 	Convert bool `json:"convert"`
+	// Converter says, where Convert is false although this PC has a
+	// converter, what is the matter with it, so that a viewer whose film
+	// needs converting is told that and not left to blame the browser. ""
+	// is for Decide alone: the answers are then M3's, in M3's words, which
+	// speak of a later version. Whoever plans a film for a viewer says which
+	// it is.
+	Converter ConverterState `json:"converter"`
 	// NoConverter says this PC has no converter program at all, so it can
 	// neither repackage a film nor convert anything in it, whatever the
 	// device takes and whatever Convert says. It is told apart from a
@@ -108,6 +116,33 @@ type Limits struct {
 	// reports (Caps) is left as it reported it, so that the reason given
 	// can say which of the two it was.
 	Trouble []PictureKind `json:"trouble"`
+}
+
+// ConverterState is what keeps a PC that has a converter from converting
+// pictures (Limits.Converter).
+type ConverterState string
+
+const (
+	// ConverterLacks: it was built without what converting a picture takes.
+	ConverterLacks ConverterState = "lacks"
+	// ConverterAsked: it has been asked what it can do and has not answered
+	// yet. So it is for a moment after the program has started.
+	ConverterAsked ConverterState = "asked"
+	// ConverterSilent: asking it failed. It is asked again.
+	ConverterSilent ConverterState = "silent"
+)
+
+// words says it to a viewer whose film needs converting.
+func (s ConverterState) words() string {
+	switch s {
+	case ConverterLacks:
+		return "This PC's converter cannot convert pictures, so it cannot convert this film."
+	case ConverterAsked:
+		return "This PC is still finding out what its converter can do, so it cannot convert this film yet. Try again in a minute."
+	case ConverterSilent:
+		return "This PC's converter did not answer when the app asked what it can do, so this film cannot be converted at the moment. The app asks again in a minute."
+	}
+	return "This PC cannot convert pictures."
 }
 
 // Class sorts films by how much work their picture is to convert. The
@@ -314,13 +349,15 @@ func blind(p Plan, sub *Subtitle, w Want) Plan {
 }
 
 // advised converts a film that would play as it is (p) when there is
-// advice to: a lesson (the device had trouble showing this kind of picture,
-// the connection is too slow for the original, the device shows HDR
-// wrongly) or the viewer's wish for a lighter picture. Advice is not law.
-// Where this PC cannot follow it, the film plays as it would have without
-// it, which beats not playing.
+// advice to: the device's own word that it does not play a picture this
+// large smoothly (see unsmooth), a lesson (the device had trouble showing
+// this kind of picture, the connection is too slow for the original, the
+// device shows HDR wrongly) or the viewer's wish for a lighter picture.
+// Advice is not law. Where this PC cannot follow it, the film plays as it
+// would have without it, which beats not playing.
 func advised(p Plan, other []string, m Media, a *Track, c *Caps, w Want, l Limits) Plan {
 	v := m.Video[0]
+	large := unsmooth(v, c) // converted gives that reason itself
 	var why []string
 	if troubled(l.Trouble, v) {
 		why = append(why, "Its picture is "+named(v)+", which this device has had trouble showing.")
@@ -331,19 +368,26 @@ func advised(p Plan, other []string, m Media, a *Track, c *Caps, w Want, l Limit
 	if l.NoHDR && isHDR(v) {
 		why = append(why, "HDR colours were reported to look wrong on this device, so the picture is converted to normal colour.")
 	}
-	if w.Lower > 0 && len(why) == 0 {
+	if w.Lower > 0 && len(why) == 0 && !large {
 		// Said only where nothing else is: beside another reason the wish
 		// only picks the rung, and what the viewer sees of that is the
 		// smaller picture named among what is lost.
 		why = append(why, "You asked for a lighter picture.")
 	}
-	if len(why) == 0 || !l.Convert || l.NoConverter {
+	if len(why) == 0 && !large || !l.Convert || l.NoConverter {
 		return p
 	}
 	if q := converted(p, append(why, other...), m, a, c, w, l); q.Playable != No {
 		return q
 	}
 	return p
+}
+
+// unsmooth says a device plays the format of a picture like v, but does not
+// say that it does so smoothly when the picture is this large.
+func unsmooth(v Track, c *Caps) bool {
+	key := videoKey(v.Codec, v.BitDepth)
+	return sizeOf(v.Width, v.Height) == Size4K && c.Video[key] && !c.Tall[key]
 }
 
 // troubled says a device has had trouble showing a picture like v: a
@@ -437,7 +481,9 @@ func Lighter(m Media, p Plan) int {
 
 // converted is the plan that converts the picture, for the reasons given,
 // or the answer that says why this PC cannot. p carries the sound track
-// and the subtitles already settled.
+// and the subtitles already settled. A picture larger than the device says
+// it plays smoothly is a reason of its own, which is added here, once the
+// film is known to be converted: it is never why a film is refused.
 //
 // What comes out is 8-bit H.264 in chunks. Whether the device plays H.264
 // is not asked: everything that takes chunks does, and a lesson about
@@ -477,6 +523,9 @@ func converted(p Plan, why []string, m Media, a *Track, c *Caps, w Want, l Limit
 	}
 	if !keep && !c.Audio["aac"] {
 		return refuse(p, append(why, "This browser reports no sound format the sound could be converted to."))
+	}
+	if unsmooth(v, c) && !troubled(l.Trouble, v) { // a lesson says the same, and more
+		why = append([]string{"Its picture is " + sizeWord(v.Width, v.Height) + ", which this device does not say it plays smoothly."}, why...)
 	}
 	r := ladder[rung-1]
 	width, height := fit(v.Width, v.Height, r.Height)
@@ -661,10 +710,17 @@ func lying(width, height int) (w, h int, upright bool) {
 
 // fits says a picture is no larger than the frame that is lines tall.
 // Films wider than 16:9 are measured by their width: 1920x800 is a 1080p
-// picture although it has 800 lines.
+// picture although it has 800 lines. And up to 1088 lines fit the 1080p
+// frame: H.264 stores its pictures in blocks of 16 lines, 1080 is no whole
+// number of them, and some files say 1088 where they mean 1080. Shaving
+// those lines off would cost the whole picture its sharpness for nothing.
 func fits(width, height, lines int) bool {
 	width, height, _ = lying(width, height)
-	return height <= lines && width <= wide(lines)
+	tall := lines
+	if lines == 1080 {
+		tall = 1088
+	}
+	return height <= tall && width <= wide(lines)
 }
 
 // fit is the size a picture has once it is made to fit the frame that is
@@ -692,15 +748,12 @@ func fit(width, height, lines int) (int, int) {
 }
 
 // sizeOf sorts a picture by the smallest frame it fits; "" for unknown.
-// A few lines over 1080 (1088, as some files store 1080p) still count as
-// 1080p.
 func sizeOf(width, height int) Size {
 	if height <= 0 {
 		return ""
 	}
-	width, height, _ = lying(width, height)
 	switch {
-	case height > 1088 || width > 1920:
+	case !fits(width, height, 1080):
 		return Size4K
 	case !fits(width, height, 720):
 		return Size1080

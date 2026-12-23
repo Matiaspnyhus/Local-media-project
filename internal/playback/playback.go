@@ -36,8 +36,10 @@ type Caps struct {
 	// phones and browsers accept), natively or through the page's player.
 	HLS bool `json:"hls"`
 	// Tall says, under the same keys as Video, that the device plays that
-	// format smoothly when the picture is larger than 1080p (4K). A format
-	// that is not listed is played up to 1080p only.
+	// format smoothly when the picture is larger than 1080p (4K). A larger
+	// picture in a format that is not listed is made smaller for the device
+	// where this PC can do that, and sent as it is where it cannot (see
+	// advised).
 	Tall map[string]bool `json:"tall"`
 	// PageFullscreen says the page itself can fill the screen, so whatever
 	// the page draws over the film is still there in fullscreen. It is
@@ -147,8 +149,8 @@ type Plan struct {
 	// PCCannot says the answer is no because of this PC, not the device:
 	// the file would have to be repackaged or converted for the device,
 	// and this PC cannot do that. It has no converter, or its converter
-	// lacks what this film needs, or it is too slow (TooSlow is then set
-	// as well).
+	// lacks what this film needs or has not said yet what it can do, or it
+	// is too slow (TooSlow is then set as well).
 	PCCannot bool `json:"pcCannot"`
 	// Video says what the picture is converted to. It is empty unless the
 	// method is convert.
@@ -191,9 +193,11 @@ func Decide(m Media, c *Caps, audioTrack int) Plan {
 // The original is sent whenever it would play, and repackaged when that is
 // all it takes. The picture is converted when nothing less will do: the
 // device cannot show the film's own picture, or the subtitles have to be
-// put into it. Where this PC can, it is also converted when a lesson or the
-// viewer's wish for a lighter picture advises it (see advised); where it
-// cannot, advice is dropped and the film plays as it would have.
+// put into it. Where this PC can, it is also converted when that is advised
+// (see advised): by the device's own word that it does not play so large a
+// picture smoothly, by a lesson, or by the viewer's wish for a lighter
+// picture. Where this PC cannot, advice is dropped and the film plays as it
+// would have.
 func DecideFor(m Media, c *Caps, w Want, l Limits) Plan {
 	sub := wanted(m, w)
 	if !m.Probed {
@@ -249,13 +253,12 @@ func decide(m Media, c *Caps, w Want, l Limits, sub *Subtitle, mode SubtitleMode
 
 	// First, what keeps the film's own picture from being shown on this
 	// device at all. Each of these means the picture has to be converted.
+	// (A picture larger than the device says it plays smoothly is not one
+	// of them: it may stutter, which beats no film. See unsmooth.)
 	var picture []string
 	lacks := !c.Video[key]
-	switch {
-	case lacks:
+	if lacks {
 		picture = append(picture, "Its picture is "+VideoName(v)+", which this browser cannot play.")
-	case sizeOf(v.Width, v.Height) == Size4K && !c.Tall[key]:
-		picture = append(picture, "Its picture is "+sizeWord(v.Width, v.Height)+", which this device does not say it plays smoothly.")
 	}
 	if v.DoVi == 5 && !lacks && !c.Video["dovi5"] {
 		picture = append(picture, "Its picture is Dolby Vision of a kind (profile 5) that this device cannot show in the right colours.")
@@ -346,24 +349,30 @@ func decide(m Media, c *Caps, w Want, l Limits, sub *Subtitle, mode SubtitleMode
 			}
 			return advised(p, why(), m, a, c, w, l)
 		}
-		if !canConvert {
+		if !canConvert && l.Converter == "" {
+			// M3's answer in M3's words (see Limits.Converter).
 			return refuse(p, append(other, "Its picture ("+VideoName(v)+") cannot be repackaged without converting it, which arrives in a later version."))
 		}
-		return converted(p, why("Its picture ("+VideoName(v)+") cannot be repackaged without converting it."), m, a, c, w, l)
+		needs := "Its picture (" + VideoName(v) + ") cannot be repackaged without converting it."
+		if !canConvert {
+			return cannot(p, why(needs, l.Converter.words()))
+		}
+		return converted(p, why(needs), m, a, c, w, l)
 	}
 
 	// The picture has to be converted. Can this PC do that?
 	switch {
-	case canConvert:
+	case canConvert, !c.HLS && (l.NoConverter || l.Converter != ""):
+		// (A device that takes no chunks is told so, whatever this PC could
+		// have done for it: see converted.)
 		return converted(p, why(), m, a, c, w, l)
 	case l.NoConverter:
 		return cannot(p, why("This PC has no converter, so the picture cannot be converted for this device."))
-	case lacks:
-		// M3's answer and M3's words, kept while Decide stands in for
-		// a PC without picture conversion.
+	case lacks && l.Converter == "":
+		// M3's answer in M3's words (see Limits.Converter).
 		return refuse(p, []string{"Its picture is " + VideoName(v) + ", which this browser cannot play. Converting the picture arrives in a later version."})
 	}
-	return cannot(p, why("This PC cannot convert pictures."))
+	return cannot(p, why(l.Converter.words()))
 }
 
 // refuse is the answer "this cannot be played here", with the reasons.
@@ -530,5 +539,5 @@ func (p Plan) Explain() string {
 	if p.PCCannot {
 		return "This device cannot play this file as it is, and this PC cannot convert it for the device."
 	}
-	return "This browser cannot play this file yet."
+	return "This browser cannot play this file."
 }
