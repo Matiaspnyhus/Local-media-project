@@ -1,6 +1,6 @@
 # Plan: a local media server for every screen
 
-Status: plan only, nothing is built yet. Written 2026-11-11 and updated the same day with the owner's first answers.
+Status: M0 to M3 are built and published (v0.3.1), and M4 is being built. Written 2026-11-11, last updated 2026-12-23. What is finished and what is being built is under "Where the work stands" below.
 
 ## The short version
 
@@ -77,7 +77,7 @@ Nothing here blocks M0.
 **Questions about your setup.** I assume the default until you tell me otherwise.
 
 1. **What does the server PC run, and is there a TV box or smart TV you want to use?** Answered: a Windows laptop, and no TV for now (both above). If you get a TV, tell me the make; if it is an LG or a Samsung, TV mode (M8) moves ahead of M6.
-2. **What do you have: movies, shows, music, home videos?** Default: movies, shows and music. Home videos show up as plain folders. With no music, M7 is dropped.
+2. **What do you have: movies, shows, music, home videos?** Answered in part (2026-12-23): you want music, so M7 stays. Home videos show up as plain folders. Useful to know before M7 starts: roughly how much music it is, and whether the files are MP3, FLAC or something else.
 3. **Where are the files?** Default: on a disk in or plugged into the server PC. Tell me if they are on a NAS (a network storage box) or another computer; that works but needs different handling.
 4. **Who else will watch, and are any of them children?** Default: a few people in one household. If it is just you, M6 skips profiles and limits for children.
 5. **Is the PC on when you want to watch?** Assumed yes. The server only runs while the PC is awake and you are signed in to Windows.
