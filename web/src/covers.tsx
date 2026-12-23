@@ -1,6 +1,6 @@
 // Covers. A film with a poster shows it. A film without one gets a cover
 // of its own, drawn from its title: always the same one for the same
-// title, so a home video becomes as easy to recognise as any other.
+// title and year, so a home video becomes as easy to recognise as any other.
 import { memo, useState } from 'react'
 
 interface Tone {
@@ -161,13 +161,13 @@ const DRAWINGS: { title: 'above' | 'below'; draw: (t: Tone, r: number) => React.
 ]
 
 const Drawn = memo(function Drawn({ title, year }: { title: string; year?: number }) {
-  const h = hash(title)
+  const h = hash(title + (year || ''))
   const t = TONES[h % TONES.length]
   const { title: where, draw } = DRAWINGS[(h >>> 8) % DRAWINGS.length]
-  const { size, lines } = fit(title, 172, where === 'above' ? (year ? 118 : 138) : year ? 88 : 104)
+  const { size, lines } = fit(title, 172, where === 'above' ? (year ? 118 : 138) : year ? 82 : 96)
   // Above the drawing the title hangs from the top; below, it stands on
   // the foot of the cover.
-  const first = where === 'above' ? 18 + size * 0.86 : 286 - (year ? 20 : 0) - (lines.length - 1) * size * 1.08 - size * 0.12
+  const first = where === 'above' ? 18 + size * 0.86 : 274 - (year ? 20 : 0) - (lines.length - 1) * size * 1.08 - size * 0.12
   const last = first + (lines.length - 1) * size * 1.08
   return (
     <svg className="drawn" viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
@@ -182,7 +182,7 @@ const Drawn = memo(function Drawn({ title, year }: { title: string; year?: numbe
           ))}
         </text>
         {year ? (
-          <text className="drawn-year" x="15.5" y={where === 'above' ? last + 24 : 286} fontSize="15">
+          <text className="drawn-year" x="15.5" y={where === 'above' ? last + 24 : 274} fontSize="15">
             {year}
           </text>
         ) : null}

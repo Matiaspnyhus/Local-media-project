@@ -165,37 +165,40 @@ export function Library({
     )
   const scanNote = note && <p className="say" role="status">{note}</p>
 
+  const searchField = !empty && (
+    <div className="search" role="search">
+      <label htmlFor="search" className="visually-hidden">
+        Search
+      </label>
+      <input
+        id="search"
+        ref={searchBox}
+        type="text"
+        placeholder="Search films and shows"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="search"
+      />
+    </div>
+  )
+
   return (
     <main className="library">
       <header className="top">
         <h1 ref={top} tabIndex={-1}>
           <Name />
         </h1>
-        {!empty && (
-          <div className="search" role="search">
-            <label htmlFor="search" className="visually-hidden">
-              Search
-            </label>
-            <input
-              id="search"
-              ref={searchBox}
-              type="text"
-              placeholder="Search films and shows"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="search"
-            />
-          </div>
-        )}
+        {!narrow && searchField}
         <nav className="tools" aria-label="Tools">
           {!narrow && connectButton}
           {opener('settings', 'Settings')}
           {!narrow && signOutButton}
         </nav>
+        {narrow && searchField}
       </header>
 
       {panel === 'settings' && (
@@ -267,7 +270,7 @@ export function Library({
               )}
               {found.items.length > 0 && (
                 <>
-                  <h3>{count(found.items.length, 'film or episode', 'films and episodes')}</h3>
+                  <h3>{foundWords(found.items)}</h3>
                   <ul className="slips">
                     {found.items.map((it) => (
                       <li key={it.id}>
@@ -392,6 +395,12 @@ const itemFacts = (it: Item) =>
     it.kind !== 'episode' && it.year,
     it.durationMs > 0 && formatLength(it.durationMs),
   )
+
+const foundWords = (items: Item[]) => {
+  const episodes = items.filter((it) => it.kind === 'episode').length
+  const films = items.length - episodes
+  return [films && count(films, 'film', 'films'), episodes && count(episodes, 'episode', 'episodes')].filter(Boolean).join(' and ')
+}
 
 // Below a shelf there is room for one thing: how far it was watched, or
 // else when it was made and how long it takes.
