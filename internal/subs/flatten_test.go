@@ -370,6 +370,21 @@ func TestFlattenCopesWithWhatFilesHold(t *testing.T) {
 	if want := []Cue{cue(1000, 2000, "café", Speech), cue(3000, 4000, "Ærlig talt", Speech), cue(5000, 6000, "naïve – ok", Speech)}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the old encoding: %+v", got)
 	}
+	// Both in one script, which is what putting two together can give. Each
+	// line is read in its own, also where one has a good letter for every
+	// stray byte: there the rest of the script decides.
+	got = Flatten(lines(
+		"Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Bl\xE5b\xE6r og fl\xF8te",
+		"Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Blåbær ♪",
+		"Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,på fl\xF8te",
+		"Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,Grøt på bålet",
+	))
+	if want := []Cue{cue(1000, 2000, "Blåbær og fløte", Speech), cue(3000, 4000, "Blåbær ♪", Speech), cue(5000, 6000, "på fløte", Speech), cue(7000, 8000, "Grøt på bålet", Speech)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("two encodings in one script: %+v", got)
+	}
+	if got := string(decodeText([]byte("p\xE5 blå fl\xF8te\np\xE5\nå \xE5"))); got != "på blÃ¥ fløte\npå\nÃ¥ å" {
+		t.Errorf("a script that is mostly in the old encoding: %q", got)
+	}
 	// And the one used today is left alone.
 	if got := Flatten(lines(said("Blåbærsyltetøy, 日本語"))); len(got) != 1 || got[0].Text != "Blåbærsyltetøy, 日本語" {
 		t.Errorf("today's encoding: %+v", got)
