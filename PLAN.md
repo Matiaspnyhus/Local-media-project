@@ -23,31 +23,42 @@ One honest caveat: Jellyfin already exists, is free, and does most of this (see 
 
 I cannot promise dates. Each milestone is several working sessions with me plus a short check by you.
 
-**What to do now.** You have said "go", so M0 is under way. Two things remain, in any order: make the repository public (the repository is the project's page on GitHub, where the code is kept; the steps are in the next section), and tell me what the server PC runs and whether there is a TV (question 1 there).
+**What to do now.** Nothing is waiting for you. When the next version is ready I will ask before publishing it, and send a short checklist with it.
 
-## Where the work stands (26 November 2026), for whoever carries on
+## Where the work stands (23 December 2026), for whoever carries on
 
-This section is for a new chat that picks the project up, for example one running on the owner's own PC. Everything it needs is in this repository, on the branch `claude/nice-ramanujan-2oa59h`. Read `CLAUDE.md` first (status, the owner's answers, the working rules), then the last three entries of `docs/decisions.md`.
+This section is for a new chat that picks the project up. Everything it needs is in this repository, on the branch `claude/nice-ramanujan-2oa59h`. Read `CLAUDE.md` first (status, the owner's answers, the working rules), then the entries of `docs/decisions.md` from 12 November 2026 on.
 
 **Done**
 
-- M0 to M3 are built. Two versions are published: v0.3.0 and v0.3.1 (the first plus repairs, and keeping the PC awake while someone is watching). The newest is always at https://github.com/Matiaspnyhus/Local-media-project/releases/latest.
-- The owner has checked M0 only. The PC still runs a test build from 11 November, which never updates itself: **v0.3.1 has to be installed by hand once** (download `LocalMedia-Setup.exe` from the link above and run it; the library and sign-in are kept). After that the checklists `docs/checklists/M1.md`, `M2.md` and `M3.md` are the owner's to run, with a few real films in the library folder.
+- M0 to M3 are built. Two versions are published: v0.3.0 and v0.3.1. The newest is always at https://github.com/Matiaspnyhus/Local-media-project/releases/latest. The owner has checked M0 only; whether v0.3.1 is installed on the PC is not known (a test build from November never updates itself, so v0.3.1 has to be installed by hand once).
+- The jump that sometimes took 15 seconds is repaired (23 December).
 
-**M4 (plays anything) is about a third built, and unfinished**
+**Being built since 23 December: a round over the whole program**
 
-- Built and on the branch: a film in a format no browser plays is converted when Play is pressed; the subtitle groundwork (`internal/subs`, nothing uses it yet); the security repair of "Open in another player"; the converter repair that makes sound wait for a converted picture.
-- At GitHub the last push (13 November, commit `b5fe8bf`) passed on Linux, Windows and ARM. **The Mac job failed in the browser test in Safari's engine; the log has not been read to the failing step.** Start there.
-- Saved in the branch's history but **not applied**, to be applied by hand one at a time: the per-device lessons and stepping down (commit `6835888`, starting point `b4b67f2`; server half never independently checked, page half only begun) and a partial repair of the Play code (commit `c8cb842`, same starting point; its last commit is unfinished). How to apply a saved commit is in the commit "Keep the helpers' unfinished work safe" and in `docs/decisions.md`.
-- Every problem found and not yet repaired is in `docs/design/M4-open-findings.md`.
-- Not started: HDR shown as normal colour, measured conversion speeds, subtitles put into the picture, the hardware test.
-- For the owner's graphics card (an NVIDIA RTX 3060 in a laptop, with an Intel Core i7): the research is in `docs/design/M4-hardware-research.md`, and `docs/design/M4-hardware.md` is a design draft that has **not** been revised. Nothing of it is built. A chat on the owner's PC is the first that can actually run the graphics card, which no machine used so far could.
+The owner asked for a better design, chose the look called "film shelf" (look B in `docs/design/look-round-1.md`), and then asked to keep improving the whole program. Helpers build the pieces side by side, and each piece is checked by a helper who did not write it:
+
+| Piece | Branch | What it is |
+|---|---|---|
+| The look | `look/shelf-2` | every screen in the film shelf look |
+| How Play decides, lessons per device, measured speeds | `prog/play` | the rest of M4's decisions |
+| Colours | `prog/picture` | HDR in normal colour, interlaced films, upright clips |
+| Subtitles | `prog/subs` | the package that takes subtitles out of a film; putting them into the picture comes after it |
+| The converter | `prog/converter` | broken files, hanging helpers, sound that ends early |
+| The library | `prog/library` | never losing what was watched, films that hide each other, putting a wrong match right |
+| The household | `prog/household` | forgotten passwords, devices, more than one person, a first day on Windows |
+| The graphics card | `prog/hw` | the test that only reports |
+| Phone to TV | `prog/casting` | a design first (`docs/design/casting.md`) |
+
+After those come the page's half of the repairs and what an ordinary evening needs (the next episode by itself, a page for a film, marks, what is new). The next version is planned as v0.4.0. **The owner was promised that no new version is published without being asked first.**
+
+**If the helpers' work has to be rescued:** those branches exist only on the machine the work is done on, but every 40 minutes everything is saved in this branch's history without being applied, by commits called "Keep the helpers' unfinished work safe". Each has one extra parent for every piece. Bring a piece in with `git cherry-pick <where it began>..<that parent>`, never with `git merge`: git believes the contents are in already and would leave them out without a word. The parent called "notes" holds the helpers' reports, what the reviewers found, and the list of what the page still has to do, in `docs/design/round-december/`.
 
 **Things that live outside the repository**
 
-- The line the published versions are made from (v0.3.1 is commit `c8f50fa` plus the documents) existed as a local branch on the machine the work was done on. Its commits are in this branch's history; make the branch again from that commit when the next version is put together. Versions are published by commit message, as `CLAUDE.md` describes under "Releases".
+- The line the published versions were made from (v0.3.1 is commit `c8f50fa` plus the documents) existed as a local branch on the machine the work was done on; its commits are in this branch's history. Versions are published by commit message, as `CLAUDE.md` describes under "Releases".
 - The tests need `ffmpeg` and `ffprobe`. The exact build that ships is named, with its checksum, in `packaging/ffmpeg.env`; the installed app has it in its own folder.
-- A separate pull request (branch `docs/relay-media-handoff`) was opened on 26 November from elsewhere. It is not part of the work described here.
+- A pull request (branch `docs/relay-media-handoff`) was opened on 26 November by another chat of the owner's. It adds a note about their program Relay to `CLAUDE.md`. The owner has been asked whether to take it in and has not answered; do not merge it without a yes. What it says matters all the same: Relay reads this program's database and asks for a scan, so the tables and routes it names may be added to but not changed.
 
 **M5 to M9 are not started.**
 
@@ -61,10 +72,11 @@ Nothing here blocks M0.
 - **The repository goes public.** Only you can flip that switch; the steps are in item 8. The licence file is in place (the licence is the GPL, a standard open-source licence: anyone may use and change the code, and must share their changes on the same terms). I checked every saved version of the project: the only personal detail in it is your GitHub user name, which is part of the repository's address anyway.
 - **No Jellyfin on your PC.** The checkpoint after M5 judges this project on its own, and M5 starts without recordings from a Jellyfin of yours (see M5).
 - **The server PC is a Windows laptop with an NVIDIA graphics card (an RTX 3060) and an Intel Core i7 processor** (answered 2026-11-12). Two things follow. First, the graphics card has a chip made for converting video, so once M4's "Test hardware acceleration" has passed on your PC, converting should be easy for it, including 4K and HDR films, which are hard work for a processor alone. Until that test has passed, the processor does the converting, which always works. Second, a laptop goes to sleep by itself: when nobody touches it for a while, and usually when its lid is closed. A sleeping PC serves no films. From the next version the app keeps the PC awake while someone is watching; what closing the lid does is a Windows setting that only you can change, and the checklist for that version shows where. Keep the laptop plugged in when it is serving films.
+- **No TV for now, but sending a film from the phone to a TV would be nice** (answered 2026-12-23). So nothing is ordered around a TV, and casting is being designed now instead of waiting for M9. On an iPhone, AirPlay (Apple's way of sending video to a TV) should already work with the sign in Safari's player, but nobody has tried it, and subtitles stay behind on the phone. Until there is a TV to try on, I can only test against stand-ins.
 
 **Questions about your setup.** I assume the default until you tell me otherwise.
 
-1. **What does the server PC run, and is there a TV box or smart TV you want to use?** Default: Windows 11, and no TV yet. Please answer this one, because it changes the order of the work. Until you name a TV, M5 covers only the iPhone. If your main TV is an LG or a Samsung, TV mode (M8) moves ahead of M6 and the checkpoint waits for it.
+1. **What does the server PC run, and is there a TV box or smart TV you want to use?** Answered: a Windows laptop, and no TV for now (both above). If you get a TV, tell me the make; if it is an LG or a Samsung, TV mode (M8) moves ahead of M6.
 2. **What do you have: movies, shows, music, home videos?** Default: movies, shows and music. Home videos show up as plain folders. With no music, M7 is dropped.
 3. **Where are the files?** Default: on a disk in or plugged into the server PC. Tell me if they are on a NAS (a network storage box) or another computer; that works but needs different handling.
 4. **Who else will watch, and are any of them children?** Default: a few people in one household. If it is just you, M6 skips profiles and limits for children.
@@ -176,7 +188,7 @@ Apps are listed first choice first. Every app here is unproven with our server u
 - **Apple TV:** Infuse or Streamyfin (M5), or AirPlay from an iPhone (M3).
 - **LG TV:** the TV's browser with TV mode, and the store-app experiment (M8).
 - **Samsung TV:** the TV's browser with TV mode (M8). Samsung's Jellyfin app needs far more of the protocol and is only attempted if you own one.
-- **Chromecast:** Google TV models use the Android TV apps (M5). Casting from the web app is the M9 experiment.
+- **Chromecast:** Google TV models use the Android TV apps (M5). Sending a film to one from the phone is being designed (see "Phone to TV" above): Safari on an iPhone cannot do it by itself, so the PC would start the film and the phone be the remote control.
 - **Roku, Xbox, Kodi:** their Jellyfin apps, best effort, after M5. Xbox can also use its browser.
 - **New Fire TV sticks (4K Select, 2026 Stick HD):** an experiment only if you own one, through a third-party Jellyfin app in Amazon's store or the stick's browser. They do not run Android apps.
 - **PlayStation, Switch:** not planned.

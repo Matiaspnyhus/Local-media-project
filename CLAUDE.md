@@ -14,7 +14,8 @@ Owner's answers so far (2026-11-11):
 - No Jellyfin on the owner's PC. Do not plan around recordings from, or comparisons with, a Jellyfin of theirs.
 - The server PC is a Windows laptop with an NVIDIA RTX 3060 (laptop) graphics card and an Intel Core i7 (2026-11-12). So NVIDIA's encoder (NVENC) is the first graphics-card path to build and test and Intel's (Quick Sync) the second; none of it can be run in the cloud or at GitHub, only on the owner's PC through the app's own hardware test and the support bundle. Being a laptop, it sleeps when idle or closed: keeping the PC awake while someone watches is wanted in the next version.
 - The owner's support bundle of 2026-11-12 came from a test build of 11 November (database schema 4, version shown as the branch name), not from v0.3.0. Test builds never update themselves, so the owner still has to install v0.3.0 by hand once. That bundle showed the older build starting cleanly on the data of the first build (one sign-in, one folder, one video file, no errors).
-- Not yet answered: everything else under "Questions about your setup" in PLAN.md (defaults apply), plus the TMDB key (item 9) and the app's name (item 10). Of question 1, the PC is answered (Windows, see above); whether there is a TV to support is not (none assumed).
+- Not yet answered: everything else under "Questions about your setup" in PLAN.md (defaults apply), plus the TMDB key (item 9) and the app's name (item 10). Of question 1, the PC is answered (Windows, see above).
+- No TV for now (2026-12-23), so nothing is ordered around one; but sending a film from the phone to a TV is wanted ("would be nice"). Design: `docs/design/casting.md`. No part of it can be proven on a real TV until the owner has one at hand.
 
 Working rules:
 - The owner is not a developer. Anything written for them (checklists, release notes, the top half of the plan) uses plain words and explains any term it needs.
