@@ -18,6 +18,9 @@ const (
 	anyone = "anyone"
 	// newPC: the PC itself, until somebody has set the program up.
 	newPC = "the PC, before setup"
+	// atThePC: whoever sits at the PC and was sent there by the program
+	// itself, for setting a new password when the old one is forgotten.
+	atThePC = "whoever sits at the PC, with a code"
 	// films: what there is to watch, the same for everybody who is signed
 	// in, with the asker's own places and marks in it and nobody else's.
 	films = "everybody: the films"
@@ -42,6 +45,10 @@ var whose = map[string]string{
 
 	"GET /api/setup/folders": newPC,
 	"POST /api/setup":        newPC,
+
+	"POST /api/new-password/code":  atThePC, // for another copy of the program
+	"POST /api/new-password/check": atThePC,
+	"POST /api/new-password":       atThePC,
 
 	"GET /api/home":                           films, // also how many files the PC has yet to look at
 	"GET /api/movies":                         films,
@@ -106,7 +113,7 @@ func TestEveryRouteIsSomebodys(t *testing.T) {
 	owner := e.setup()
 	e.add(owner, "kid", "the kid's password")
 	kid := e.signInAs("kid", "the kid's password", tv)
-	policies := map[string]Policy{anyone: Public, newPC: SetupLocal, films: Session, own: Session, aboutPC: Session, owners: Owner, handedOut: SignedLink}
+	policies := map[string]Policy{anyone: Public, newPC: SetupLocal, atThePC: ThisPC, films: Session, own: Session, aboutPC: Session, owners: Owner, handedOut: SignedLink}
 	fill := strings.NewReplacer("{id}", ids.New(), "{fileID}", ids.New(), "{signIn}", ids.New(), "{key}", "x", "{token}", ids.New(), "{n}", "0")
 	seen := map[string]bool{}
 	for _, rt := range e.s.Routes() {

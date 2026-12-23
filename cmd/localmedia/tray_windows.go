@@ -41,6 +41,7 @@ func runTray(a *app, done <-chan error) {
 		systray.AddSeparator()
 		auto := systray.AddMenuItemCheckbox("Start with Windows", "Start Local Media when you sign in", autostartEnabled())
 		check := systray.AddMenuItem("Check for updates", "Look for a newer version now")
+		password := systray.AddMenuItem("Set a new password", "For when you have forgotten the old one")
 		systray.AddSeparator()
 		quit := systray.AddMenuItem("Quit Local Media", "Stop serving your library")
 		go func() {
@@ -65,6 +66,8 @@ func runTray(a *app, done <-chan error) {
 							}
 						}()
 					}
+				case <-password.ClickedCh:
+					go func() { openBrowser(a.newPasswordURL()) }()
 				case <-quit.ClickedCh:
 					a.stop()
 					return

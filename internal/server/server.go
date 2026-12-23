@@ -53,10 +53,15 @@ const (
 	// SignedLink needs a valid, unexpired signature in the address. It is
 	// for players that fetch media without the browser's sign-in.
 	SignedLink
+	// ThisPC is allowed only from the PC the server runs on, once setup is
+	// finished, and needs no sign-in: it is for setting a new password when
+	// the old one is forgotten. Each of its handlers asks for a proof of
+	// its own besides (see newpassword.go).
+	ThisPC
 )
 
 func (p Policy) String() string {
-	return [...]string{"unset", "public", "setup-local", "session", "owner", "signed-link"}[p]
+	return [...]string{"unset", "public", "setup-local", "session", "owner", "signed-link", "this-pc"}[p]
 }
 
 // Route is one entry in the route table.
@@ -121,6 +126,7 @@ type Server struct {
 	names      map[string]bool // what the PC is called on the network, see answersTo
 	opens      *openLimiter    // how often the PC's video player may be started, see routes_handoff.go
 	uses       *useNotes       // when each sign-in was last used, see signins.go
+	reset      *passwordCode   // the way back in when the password is forgotten, see newpassword.go
 	ctx        context.Context
 	stop       context.CancelFunc
 	handler    http.Handler
@@ -153,7 +159,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		db: cfg.DB, dataDir: cfg.DataDir, version: cfg.Version, port: cfg.Port, assets: cfg.Assets,
 		limiter: newLoginLimiter(), events: &eventLog{}, update: cfg.Update, ffprobe: cfg.FFprobe, caps: map[string]*playback.Caps{},
-		helpers: newHelpers(), watch: newWatchers(), opens: newOpenLimiter(), uses: newUseNotes(),
+		helpers: newHelpers(), watch: newWatchers(), opens: newOpenLimiter(), uses: newUseNotes(), reset: newPasswordCode(),
 	}
 	if name, err := pcName(); err == nil {
 		s.names = namesOf(name)
@@ -209,7 +215,7 @@ func New(cfg Config) (*Server, error) {
 // checkRoutes refuses a table in which any route lacks a policy.
 func checkRoutes(routes []Route) error {
 	for _, rt := range routes {
-		if rt.Policy <= PolicyUnset || rt.Policy > SignedLink || rt.Handler == nil {
+		if rt.Policy <= PolicyUnset || rt.Policy > ThisPC || rt.Handler == nil {
 			return fmt.Errorf("route %s %s has no access policy; refusing to start", rt.Method, rt.Pattern)
 		}
 	}
@@ -424,6 +430,15 @@ func (s *Server) guard(rt Route) http.HandlerFunc {
 				s.renewCookie(w, r, u)
 			}
 			r = r.WithContext(context.WithValue(r.Context(), userKey, u))
+		case ThisPC:
+			if !s.setupDone.Load() {
+				writeErr(w, http.StatusConflict, "Local Media has not been set up yet.")
+				return
+			}
+			if !local {
+				writeErr(w, http.StatusForbidden, fmt.Sprintf("This can only be done on the PC that runs Local Media, at http://localhost:%d there.", s.port))
+				return
+			}
 		case SignedLink:
 			// The handler verifies the signature; it needs the route's
 			// own parameters to do so.

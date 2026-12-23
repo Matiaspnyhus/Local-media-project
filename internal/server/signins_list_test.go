@@ -317,7 +317,7 @@ func TestSignInsOfEarlierVersionsCarryOn(t *testing.T) {
 				}
 				return &http.Cookie{Name: cookieName, Value: secret}
 			}
-			phone, telly, gone := sign(iPhone, 100*day), sign(tv, 170*day), sign(laptop, 181*day)
+			phone, telly, gone := sign(iPhone, 100*aDay), sign(tv, 170*aDay), sign(laptop, 181*aDay)
 			s, err := New(Config{DB: d, DataDir: data, Version: "test", Port: 8177, Assets: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 			if err != nil {
 				t.Fatal(err)

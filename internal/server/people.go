@@ -53,25 +53,32 @@ func (s *Server) people() ([]person, error) {
 // make no difference. The database by itself knows that only of the letters
 // A to Z, and a phone that begins every word with a capital would leave
 // somebody called "åsa" wondering what is wrong with their password.
-func (s *Server) personNamed(name string) (id, hash string) {
-	people, _ := s.people()
+func (s *Server) personNamed(name string) (id, hash string, err error) {
+	people, err := s.people()
+	if err != nil {
+		return "", "", err
+	}
 	for _, p := range people {
 		if strings.EqualFold(p.name, strings.TrimSpace(name)) {
-			s.db.QueryRow(`SELECT id, password_hash FROM users WHERE id=?`, p.id).Scan(&id, &hash)
+			err = s.db.QueryRow(`SELECT id, password_hash FROM users WHERE id=?`, p.id).Scan(&id, &hash)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = nil // taken out in this very moment
+			}
+			return id, hash, err
 		}
 	}
-	return id, hash
+	return "", "", nil
 }
 
 // errPasswordMoved says that a password was changed by somebody else while
 // it was being checked.
 var errPasswordMoved = errors.New("the password was changed in the meantime")
 
-// setPassword stores a new password for a person and signs them out
-// everywhere apart from the sign-in keep, all in one step. It returns how
-// many sign-ins that ended. was, if given, is the password that is to be
+// setPassword stores a new password for a person and ends the sign-ins that
+// meet a condition (as endSignIns takes it), all in one step. It returns
+// how many that were. was, if given, is the password that is to be
 // replaced: should it not be the one stored any more, nothing happens.
-func (s *Server) setPassword(user, hash, was, keep string) (int, error) {
+func (s *Server) setPassword(user, hash, was, end string, args ...any) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -84,7 +91,7 @@ func (s *Server) setPassword(user, hash, was, keep string) (int, error) {
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return 0, errPasswordMoved
 	}
-	done, err := endSignIns(tx, `user_id=? AND id<>?`, user, keep)
+	done, err := endSignIns(tx, end, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -130,7 +137,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	n, err := s.setPassword(u.ID, hash, was, u.SessionID)
+	n, err := s.setPassword(u.ID, hash, was, `user_id=? AND id<>?`, u.ID, u.SessionID)
 	if err != nil {
 		if errors.Is(err, errPasswordMoved) {
 			writeErr(w, http.StatusConflict, "Your password was changed somewhere else a moment ago. Sign in with the new one.")
@@ -198,7 +205,7 @@ func (s *Server) handleAddPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	taken := func() bool {
-		id, _ := s.personNamed(in.Name)
+		id, _, _ := s.personNamed(in.Name)
 		if id != "" {
 			writeErr(w, http.StatusConflict, "There is somebody with that user name already. Choose another.")
 		}
@@ -262,7 +269,7 @@ func (s *Server) handleSetPersonPassword(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	n, err := s.setPassword(id, hash, "", "")
+	n, err := s.setPassword(id, hash, "", `user_id=?`, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Could not set the password. Try again.")
 		return

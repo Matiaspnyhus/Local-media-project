@@ -31,6 +31,10 @@ func (s *Server) routeTable() []Route {
 		{"GET", "/api/setup/folders", SetupLocal, s.handleFolders},
 		{"POST", "/api/setup", SetupLocal, s.handleSetup},
 
+		{"POST", "/api/new-password/code", ThisPC, s.handleNewPasswordCode},
+		{"POST", "/api/new-password/check", ThisPC, s.handleNewPasswordCheck},
+		{"POST", "/api/new-password", ThisPC, s.handleNewPassword},
+
 		{"POST", "/api/logout", Session, s.handleLogout},
 		{"PUT", "/api/account/password", Session, s.handleChangePassword},
 		{"GET", "/api/sign-ins", Session, s.handleSignIns},
@@ -184,7 +188,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	id, hash := s.personNamed(in.Name)
+	id, hash, err := s.personNamed(in.Name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Could not sign in. Try again.")
+		return
+	}
 	right, answered := s.tryPassword(w, r, triesFrom(r), id, hash, in.Password)
 	if answered {
 		return

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -411,9 +412,13 @@ func (u *updater) Undo() error {
 func (u *updater) childArgs() []string {
 	var args []string
 	for _, a := range os.Args[1:] {
-		if a != "--after-update" && a != "-after-update" {
-			args = append(args, a)
+		// Not --new-password: it was asked for once, and an earlier version
+		// that is gone back to may not know it, and then would not start.
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "after-update" || name == "new-password") {
+			continue
 		}
+		args = append(args, a)
 	}
 	return append(args, "--after-update")
 }
