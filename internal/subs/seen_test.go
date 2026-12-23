@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Ways to hide the words of a line, for some of its time or all of it, and
@@ -37,13 +38,63 @@ var hiding = map[string][]span{
 	`{\alpha&HFF&\t(500,500,\alpha&H00&)\t(1500,1500,\alpha&HFF&)\t(3000,3000,\alpha&H00&)}`: {{500, 1500}, {3000, 4000}},
 
 	// The three things a letter is drawn with, one by one.
-	`{\1a&HFF&\3a&HFF&\4a&HFF&}`:                        nil,
-	`{\1a&HFF&\3a&HFF&}`:                                {{0, 4000}}, // the shadow is there
-	`{\1a&HFF&\3a&HFF&\shad0}`:                          nil,         // and now it is not
-	`{\1a&HFF&\bord0\shad0}`:                            nil,
-	`{\bord0\shad0\1a&HFF&\t(1000,1000,\1a&H00&)}`:      {{1000, 4000}},
-	`{\1a&HFF&\bord0\shad0\t(1000,1000,\bord4)}`:        {{0, 4000}}, // (a second too early: this is not followed)
-	`{\alpha&HFF&\t(1000,1000,\1c&HFF&\1a&H00&\fscx9)}`: {{1000, 4000}},
+	`{\1a&HFF&\3a&HFF&\4a&HFF&}`:                                   nil,
+	`{\1a&HFF&\3a&HFF&}`:                                           {{0, 4000}}, // the shadow is there
+	`{\1a&HFF&\3a&HFF&\shad0}`:                                     nil,         // and now it is not
+	`{\1a&HFF&\bord0\shad0}`:                                       nil,
+	`{\bord0\shad0\1a&HFF&\t(1000,1000,\1a&H00&)}`:                 {{1000, 4000}},
+	`{\1a&HFF&\bord0\shad0\t(1000,1000,\bord4)}`:                   {{1000, 4000}},
+	`{\t(1000,1000,\bord0\shad0)\1a&HFF&}`:                         {{0, 1000}},
+	`{\alpha&HFF&\t(1000,1000,\1c&HFF&\1a&H00&\fscx9)}`:            {{1000, 4000}},
+	`{\1a&HFF&\xbord0\ybord0\xshad0\yshad0}`:                       nil,
+	`{\1a&HFF&\bord0\shad0\ybord4}`:                                {{0, 4000}},
+	`{\1a&HFF&\3a&HFF&\xshad0\yshad0}`:                             nil,
+	`{\1a&HFF&\bord0.5\shad0}`:                                     {{0, 4000}},
+	`{\1a&HFF&\3a&HFF&\xshad0\yshad3}`:                             {{0, 4000}},
+	`{\1a&HFF&\3a&HFF&\shad0\xshad-3}`:                             {{0, 4000}}, // to the other side
+	`{\1a&HFF&\3a&HFF&\shad-2}`:                                    nil,
+	`{\1a&HFF&\bord0}`:                                             nil,         // nothing is left that could throw a shadow
+	`{\1a&HFE&\bord0}`:                                             {{0, 4000}}, // next to nothing is
+	`{\1a&HFF&\bord0\t(1000,1000,\1a&H00&)\t(3000,3000,\1a&HFF&)}`: {{1000, 3000}},
+
+	// Letters of no size.
+	`{\fscx0}`:                             nil,
+	`{\fscy-5}`:                            nil,
+	`{\fscx3}`:                             {{0, 4000}},
+	`{\fscx0\fscx50}`:                      {{0, 4000}},
+	`{\fscx0\fscx}`:                        {{0, 4000}}, // as wide as the style has it
+	`{\fscx0\fscy0\fsc}`:                   {{0, 4000}},
+	`{\fscy0\r}`:                           {{0, 4000}},
+	`{\fscx0\t(1000,1000,\fscx100)}`:       {{1000, 4000}},
+	`{\t(1000,1000,\fscx0)}`:               {{0, 1000}},
+	`{\fscx0\fscy0\t(1000,1000,\fscx100)}`: nil, // wide, but not high
+	`{\fscx0\fscy0\t(500,500,\fscx100\fscy100)}`: {{500, 4000}},
+
+	// Timed to music: until its syllable is sung, a letter has its second
+	// colour. These have the box in the second syllable, or later.
+	`{\bord0\shad0\2a&HFF&\k100}{\k50}`:                         {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&\kf100}{\K100}`:                       {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&}{\k100}`:                             {{0, 4000}}, // the first is sung at once
+	`{\bord0\shad0\2a&HFF&\k500}{\k50}`:                         nil,         // its turn never comes
+	`{\bord0\shad0\2a&HFF&\k100\k50}`:                           {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&\k}{\k50}`:                            {{1000, 4000}}, // a second, if it does not say
+	`{\bord0\shad0\2a&HFF&\k100}{\k(50)}{\k50}`:                 {{1500, 4000}},
+	`{\bord0\shad0\2a&HFF&\k200}{\kt50}{\k50}`:                  {{500, 4000}}, // from half a second on, whatever was before
+	`{\bord0\shad0\2a&HFF&\k100}{\k50}{\r}`:                     {{0, 4000}},
+	`{\bord0\shad0\2a&HFF&\k100}{\k50}{\r\2a&HFF&\bord0\shad0}`: {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&\k100}{\k50\t(500,500,\2a&H00&)}`:     {{500, 4000}},
+	`{\bord0\shad0\alpha&HFF&\1a&H00&\k100}{\k50}`:              {{1000, 4000}},
+	`{\bord0\shad0\k100}{\k50\1a&HFF&}`:                         {{0, 1000}}, // it goes when it is sung
+	`{\shad0\2a&HFF&\k100}{\k50}`:                               {{0, 4000}}, // the outline is there
+	`{\shad0\2a&HFF&\k100}{\ko50}`:                              {{1000, 4000}},
+	`{\2a&HFF&\k100}{\ko50}`:                                    {{0, 4000}}, // and the shadow
+	`{\bord0\shad0\2a&HFF&\kt100}`:                              {{0, 4000}}, // a time, and nothing that is sung then
+	`{\bord0\shad0\1a&HFF&\K100}{\K100}`:                        {{0, 2000}},
+	`{\bord0\shad0\1a&HFF&\kf100}{\kf100}`:                      {{0, 2000}}, // while it is gone over, it is still there
+	`{\bord0\1a&HFF&\k100}{\k50}`:                               {{0, 1000}},
+	`{\bord0\1a&HFF&\k100}{\ko50}`:                              {{0, 4000}}, // the shadow stays
+	`{\bord0\1a&HFF&\k100}{\kf50}`:                              {{0, 4000}},
+	`{\bord0\2a&HFF&\k100}{\k50}`:                               {{0, 4000}},
 
 	// Fading, in its long form. The words are there while they fade.
 	`{\fade(255,0,0,2000,2200,4000,4000)}`:                     {{2000, 4000}},
@@ -51,19 +102,32 @@ var hiding = map[string][]span{
 	`{\fad(255,0,255,1000,1500,3000,3500)}`:                    {{1000, 3500}},
 	`{\fade(0,255,0,1000,1000,3000,3000)}`:                     {{0, 1000}, {3000, 4000}},
 	`{\fad(100,100)}`:                                          {{0, 4000}},
+	`{\fade(255,0,0,1000,1000,4000,4000)\r}`:                   {{1000, 4000}}, // the style has no say in it
+	`{\fade(300,0,0,1000,1000,4000,4000)}`:                     {{0, 4000}},    // which is 44: there is room for 255
 	`{\fade(255,0,0,2000,2200)}`:                               {{0, 4000}},    // too few numbers
 	`{\fade(255,0,0,1000,1000,4000,4000)\fade(0,0,0,0,0,0,0)}`: {{1000, 4000}}, // only the first counts
 
 	// Spelt oddly.
-	`{\alphaFF}`:     nil,
-	`{\alpha&HFF}`:   nil,
-	`{\alpha&HFF&x}`: nil,
-	`{\alpha&HFFF&}`: nil,         // the last two digits are what is read
-	`{\alpha&H100&}`: {{0, 4000}}, // so this is none at all
-	`{\ alpha&HFF&}`: nil,
-	`{\alpha &HFF&}`: {{0, 4000}},
-	`{\alpha&hff&}`:  {{0, 4000}},
-	`{\alpha-1}`:     {{0, 4000}},
+	`{\alphaFF}`:                                nil,
+	`{\alpha&HFF}`:                              nil,
+	`{\alpha&HFF&x}`:                            nil,
+	`{\alpha&HFFF&}`:                            nil,         // the last two digits are what is read
+	`{\alpha&H100&}`:                            {{0, 4000}}, // so this is none at all
+	`{\ alpha&HFF&}`:                            nil,
+	`{\alpha &HFF&}`:                            {{0, 4000}},
+	`{\alpha&hff&}`:                             {{0, 4000}},
+	`{\alpha-1}`:                                {{0, 4000}},
+	`{\alpha(&HFF&)}`:                           nil,
+	`{\alpha( &HFF& , 1)}`:                      nil,
+	`{\1a(&HFF&)\bord(0)\shad(0)}`:              nil,
+	`{\1a&HFF&\bord0)\shad0x}`:                  nil,
+	`{\1a&HFF&\bordx\shad.}`:                    nil, // no number, but not nothing either: it is taken for 0
+	`{\1a&HFF&\bord\shad0}`:                     {{0, 4000}},
+	`{\alpha&HFF&\t (1000x,1e3,\alpha(&H00&))}`: {{1000, 4000}},
+	`{\alpha&HFF&\t(1e3,1e3,\alpha&H00&)}`:      {{1000, 4000}},
+	`{\alpha&HFF&\t(2000000000,2000000000,\alpha&H00&)}`: nil,
+	`{\t(1000,1000,\fscx(0))}`:                           {{0, 1000}},
+	`{\fade (255x,0,0,1000 , 1000,4000,4000}`:            {{1000, 4000}},
 }
 
 // A caption has its words when they can be seen, and not before: words that
@@ -71,9 +135,13 @@ var hiding = map[string][]span{
 // away.
 func TestFlattenHasWordsWhenTheyAreSeen(t *testing.T) {
 	for how, seen := range hiding {
+		role := Speech
+		if strings.Contains(strings.ToLower(how), `\k`) {
+			role = Song // it is timed to music
+		}
 		var want []Cue
 		for _, s := range seen {
-			want = append(want, cue(1000+s.from, 1000+s.to, "Bob", Speech))
+			want = append(want, cue(1000+s.from, 1000+s.to, "Bob", role))
 		}
 		got := Flatten(lines(`Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,` + how + `Bob`))
 		if len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
@@ -130,10 +198,6 @@ func TestFlattenHasWordsWhenTheyAreDrawn(t *testing.T) {
 		t.Fatalf("drawing: %v, %d bytes", err, len(out))
 	}
 	for i, how := range hows {
-		// (The one that is known not to be followed.)
-		if strings.Contains(how, `\t(1000,1000,\bord4)`) {
-			continue
-		}
 		for k := 0; k < 60; k++ {
 			ms := int64(k)*100 + 50 - 1000 // from when the line comes up
 			seen, near := false, false
@@ -159,6 +223,44 @@ func TestFlattenHasWordsWhenTheyAreDrawn(t *testing.T) {
 }
 
 func abs(n int64) int64 { return max(n, -n) }
+
+// A line can hold more instructions than anybody ever wrote into one: a
+// damaged script does, or one that is made to be a nuisance. Its words come
+// out all the same, and it does not take for ever. (Without the limits that
+// these run into, each of them takes many minutes.)
+func TestFlattenGetsThroughALineThatNeverStaysTheSame(t *testing.T) {
+	for name, c := range map[string]struct {
+		letters int
+		each    func(i int) string
+	}{
+		"one thing after another happens to the same letters": {1, func(int) string {
+			var b strings.Builder
+			for i := range 3000 {
+				fmt.Fprintf(&b, `{\t(%d,%d,\alpha&HFF&)\t(%d,%d,\alpha&H00&)}`, i, i, i+1, i+1)
+			}
+			return b.String() + "x"
+		}},
+		"a word of which each letter comes up by itself": {100000, func(i int) string {
+			return fmt.Sprintf(`{\alpha&HFF&\t(%d,%d,\alpha&H00&)}x`, i%3000, i%3000)
+		}},
+	} {
+		var b strings.Builder
+		b.WriteString("Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,")
+		for i := range c.letters {
+			b.WriteString(c.each(i))
+		}
+		done := make(chan []Cue, 1)
+		go func() { done <- Flatten([]byte(b.String())) }()
+		select {
+		case got := <-done:
+			if n := len(got); n == 0 || got[n-1].Text != strings.Repeat("x", c.letters) || got[n-1].EndMs != 5000 {
+				t.Errorf("%s: %d captions, and not all the words in the last", name, n)
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("%s: still at it after a minute", name)
+		}
+	}
+}
 
 // A sign can look as if somebody were typing it: a letter more is seen in
 // every picture of the film. As captions that would be a flicker of

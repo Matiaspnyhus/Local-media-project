@@ -466,8 +466,49 @@ func TestFlattenOfAnExtractedTrack(t *testing.T) {
 
 // The programs that draw styled tracks read the number after "\p" as far
 // as it is one and pay no heed to what follows it, so a drawing can begin
-// in more ways than "{\p1}". None of them may come out as a caption.
+// in more ways than "{\p1}". These are such ways, and some that look like
+// one and are not.
+var drawings = map[string]bool{
+	`{\p1}`:          true,
+	`{\p2}`:          true,
+	`{\p1.5}`:        true,
+	`{\p 1}`:         true,
+	"{\\p\t1}":       true,
+	`{\ p1}`:         true,
+	`{\p01}`:         true,
+	`{\p1 mask}`:     true,
+	`{\p1x}`:         true,
+	`{\p1)}`:         true,
+	`{\p(1)}`:        true,
+	`{\p( 1 )}`:      true,
+	`{\t(\p1)}`:      true,
+	`{\p+2}`:         true,
+	`{\p0\p1}`:       true,
+	`{\p1\pos(0,0)}`: true,
+	`{\p1\pbo0}`:     true,
+	`{}`:             false,
+	`{\p}`:           false,
+	`{\p0}`:          false,
+	`{\p1\p0}`:       false,
+	`{\p1\p}`:        false,
+	`{\p-1}`:         false,
+	`{\p.9}`:         false,
+	`{\p0.9}`:        false,
+	`{\p0x1}`:        false,
+	`{\P1}`:          false,
+	`{\pause}`:       false,
+	`{\pbo5}`:        false,
+	`{\pos(0,0)}`:    false,
+	`{p1}`:           false,
+}
+
+// None of them comes out as a caption, and nothing else is lost.
 func TestFlattenKnowsADrawingHoweverItBegins(t *testing.T) {
+	for how, is := range drawings {
+		if got := Flatten(lines(said(how + `m 0 0 l 100 0 100 100 0 100`))); is && len(got) != 0 || !is && len(got) != 1 {
+			t.Errorf("%s: %+v; a drawing: %v", how, got, is)
+		}
+	}
 	for text, want := range map[string]string{
 		`{\p1.5}m 0 0 l 10 10 20 20{\p0}`:      "",
 		`{\p 1}m 0 0 l 10 10`:                  "",
@@ -502,6 +543,53 @@ func TestFlattenKnowsADrawingHoweverItBegins(t *testing.T) {
 	} {
 		if got := Flatten(lines(said(text))); want == "" && len(got) != 0 || want != "" && (len(got) != 1 || got[0].Text != want) {
 			t.Errorf("%s became %+v, want %q", text, got, want)
+		}
+	}
+}
+
+// The converter takes the same for a drawing.
+func TestADrawingIsWhatTheConverterDrawsAsOne(t *testing.T) {
+	tl := tools(t)
+	canDraw(t, tl)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "fonts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Each has a second of its own. The pen goes round a box in the corner.
+	var hows, script []string
+	for how := range drawings {
+		script = append(script, fmt.Sprintf(`Dialogue: 0,0:00:%02d.00,0:00:%02d.00,Plain,,0,0,0,,{\an7\pos(0,0)}%sm 0 0 l 100 0 100 100 0 100`, len(hows), len(hows)+1, how))
+		hows = append(hows, how)
+	}
+	plain := heading + "Style: Plain,Sans,20,&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n"
+	if err := os.WriteFile(filepath.Join(dir, "s0.ass"), Script(append([]byte(plain+linesBegin), lines(script...)...)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const w, h = 384, 288
+	cmd := exec.Command(tl.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", fmt.Sprintf("color=black:size=%dx%d:rate=1:duration=%d", w, h, len(hows)),
+		"-vf", "setpts=PTS+0.5/TB,subtitles=f=s0.ass:fontsdir=fonts", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil || len(out) != len(hows)*w*h {
+		t.Fatalf("drawing: %v, %d bytes", err, len(out))
+	}
+	for i, how := range hows {
+		picture := out[i*w*h : (i+1)*w*h]
+		// The box is white all over, from the corner on, and nothing else is.
+		white, across, down := 0, 0, 0
+		for at, b := range picture {
+			if b > 200 {
+				white++
+				if at < w {
+					across++
+				}
+				if at%w == 0 {
+					down++
+				}
+			}
+		}
+		if box := white > 0 && white == across*down; box != drawings[how] {
+			t.Errorf("%s: a box is drawn: %v (%d white, %d across, %d down)", how, box, white, across, down)
 		}
 	}
 }
@@ -587,6 +675,14 @@ func TestFlattenJoinsASignSetLetterByLetter(t *testing.T) {
 		if got := Flatten(lines(script...)); !reflect.DeepEqual(got, []Cue{cue(10000, 12000, "HELLO", Sign)}) {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+	// A letter that is told to be in two places is in the first.
+	var twice []string
+	for _, l := range one {
+		twice = append(twice, strings.Replace(l, `\c&H`, `\pos(5,5)\c&H`, 1))
+	}
+	if got := Flatten(lines(twice...)); !reflect.DeepEqual(got, []Cue{cue(10000, 12000, "HELLO", Sign)}) {
+		t.Errorf("letters with a second place: %+v", got)
 	}
 	// The letters can come and go one shortly after the other. The sign is
 	// there when all of it is, and until all of it has gone.
