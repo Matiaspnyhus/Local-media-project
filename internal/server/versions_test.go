@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Matiaspnyhus/Local-media-project/internal/hls"
 	"github.com/Matiaspnyhus/Local-media-project/internal/playback"
 )
 
@@ -218,6 +219,9 @@ func TestTheVersionADevicePlaysMostCheaplyIsChosen(t *testing.T) {
 // The order itself, apart from any library.
 func TestTheOrderOfVersions(t *testing.T) {
 	plan := func(a playback.Answer, m playback.Method) playback.Plan { return playback.Plan{Playable: a, Method: m} }
+	doubtful := func(m playback.Method) playback.Plan {
+		return playback.Plan{Playable: playback.Yes, Method: m, Doubtful: true}
+	}
 	// A copy whose picture is converted, as judge would describe it.
 	converted := func(rel string, width, height, rung, lines int) *version {
 		v := &version{rel: rel, plan: plan(playback.Yes, playback.Convert), pixels: width * height, size: 90}
@@ -246,8 +250,20 @@ func TestTheOrderOfVersions(t *testing.T) {
 		converted("a wide 720p, converted whole", 1280, 532, 1, 532),
 		converted("a wide 1440p, shown as 720p", 2560, 1068, 3, 534),
 		converted("a wide 4K, shown as 720p", 3840, 1602, 3, 534),
+		// So it is with a European DVD, which has more lines than 480 and
+		// fewer than 720, however its pixels are stored.
+		converted("a European DVD made wide", 1024, 576, 1, 576),
+		converted("a European DVD", 720, 576, 1, 576),
 		converted("an old small one", 640, 480, 1, 480),
+		converted("4K, on a PC where 480p is as much as it can do", 3840, 2160, 5, 480),
+		converted("a Video CD", 352, 288, 1, 288),
 		{rel: "converted, of a size nobody knows", plan: plan(playback.Yes, playback.Convert), size: 90},
+		// A copy that something speaks against on this device comes after
+		// everything that plays without a doubt, however little work it is.
+		// Of several, the smaller picture is the likelier to play.
+		{rel: "direct, 1440p, doubtful", plan: doubtful(playback.Direct), pixels: 2560 * 1440, size: 90},
+		{rel: "direct, 4K, doubtful", plan: doubtful(playback.Direct), pixels: 3840 * 2160, size: 90},
+		{rel: "repackaged, 4K, doubtful", plan: doubtful(playback.Remux), pixels: 3840 * 2160, size: 90},
 		{rel: "unknown", plan: plan(playback.Unknown, playback.Direct), pixels: 3840 * 2160, size: 90},
 		{rel: "not at all", plan: plan(playback.No, playback.None), pixels: 3840 * 2160, size: 90},
 	}
@@ -481,26 +497,45 @@ func TestOfTwoCopiesToConvertTheBetterResultIsChosen(t *testing.T) {
 		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": true}, "pageFullscreen": true}
 	phone := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true},
 		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": false, "hevc": false}, "pageFullscreen": true}
+	tv := map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true}, "video": map[string]bool{"h264": true, "hevc": true, "hevc10": true},
+		"audio": map[string]bool{"aac": true}, "hls": true, "tall": map[string]bool{"h264": false, "hevc": false, "hevc10": false}, "pageFullscreen": true}
 	stereo := sound("aac", "eng", "", true, false)
 	for _, tc := range []struct {
 		name         string
 		caps         map[string]any
 		small, large []string // what the 1080p copy and the 2160p copy hold
 		want, method string
+		lacks        bool // this PC's converter converts no pictures
 	}{
-		{"neither picture plays on the device", noHEVC, []string{picture("hevc", 8, 1920, 1080), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "1080p", "convert"},
-		{"a phone that does not play 4K smoothly, and a 1080p copy in an old format", phone, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "convert"},
-		{"the smaller copy is a small one, and the 4K copy comes out larger", noHEVC, []string{picture("mpeg4", 8, 640, 480), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "2160p", "convert"},
+		{"neither picture plays on the device", noHEVC, []string{picture("hevc", 8, 1920, 1080), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "1080p", "convert", false},
+		{"a phone that does not play 4K smoothly, and a 1080p copy in an old format", phone, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "convert", false},
+		{"the smaller copy is a small one, and the 4K copy comes out larger", noHEVC, []string{picture("mpeg4", 8, 640, 480), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "2160p", "convert", false},
+		// A European DVD has 576 lines, which is no 720p picture.
+		{"the smaller copy is a European DVD, and the 4K copy comes out larger", noHEVC, []string{picture("mpeg2video", 8, 720, 576), stereo}, []string{picture("hevc", 8, 3840, 2160), stereo}, "2160p", "convert", false},
 		// Cheapest first still holds.
-		{"the 1080p copy plays as it is", phone, []string{picture("h264", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "direct"},
-		{"the 4K copy needs only its sound converted", noHEVC, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), sound("dts", "eng", "", true, false)}, "2160p", "audio"},
+		{"the 1080p copy plays as it is", phone, []string{picture("h264", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "direct", false},
+		{"the 4K copy needs only its sound converted", noHEVC, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), sound("dts", "eng", "", true, false)}, "2160p", "audio", false},
 		// Nothing tells these two apart but the size of the file.
-		{"two copies alike", noHEVC, []string{picture("mpeg4", 8, 1280, 720), stereo}, []string{picture("mpeg4", 8, 1280, 720), stereo}, "2160p", "convert"},
+		{"two copies alike", noHEVC, []string{picture("mpeg4", 8, 1280, 720), stereo}, []string{picture("mpeg4", 8, 1280, 720), stereo}, "2160p", "convert", false},
+		// The 4K copy is HDR, which is not converted yet. So it would be
+		// sent as it is, to a TV that said it does not play 4K smoothly.
+		{"an HDR copy the TV warned about, and a 1080p copy that plays as it is", tv, []string{picture("h264", 8, 1920, 1080), stereo}, []string{picture("hevc", 10, 3840, 2160), stereo}, "1080p", "direct", false},
+		{"the same, and the 1080p copy needs its sound converted", tv, []string{picture("h264", 8, 1920, 1080), sound("dts", "eng", "", true, false)}, []string{picture("hevc", 10, 3840, 2160), stereo}, "1080p", "audio", false},
+		{"the same, and the 1080p copy needs its picture converted", tv, []string{picture("mpeg4", 8, 1920, 1080), stereo}, []string{picture("hevc", 10, 3840, 2160), stereo}, "1080p", "convert", false},
+		{"the same, and the 1080p copy is HDR too, in a format the TV does not play", tv, []string{picture("vp9", 10, 1920, 1080), stereo}, []string{picture("hevc", 10, 3840, 2160), stereo}, "2160p", "direct", false},
+		{"a 4K copy the phone warned about, on a PC that converts no pictures", phone, []string{picture("h264", 8, 1920, 1080), stereo}, []string{picture("h264", 8, 3840, 2160), stereo}, "1080p", "direct", true},
 	} {
 		v := twoVersions(t)
 		pretendPictures(t, v.env)
+		if tc.lacks {
+			v.s.helpers.convert.can = hls.Abilities{}
+		}
 		v.inspected(t, "1080p", "matroska", tc.small...)
 		v.inspected(t, "2160p", "matroska", tc.large...)
+		// Every picture here in more than 8 bits is an HDR one.
+		if _, err := v.s.db.Exec(`UPDATE streams SET color_transfer='smpte2084' WHERE bit_depth > 8`); err != nil {
+			t.Fatal(err)
+		}
 		v.do("POST", "/api/capabilities", remote, v.c, tc.caps)
 		list, play := v.answers(t, v.c)
 		if which(list.DurationMs) != tc.want || list.Playable != "yes" || list.Method != tc.method {

@@ -354,7 +354,8 @@ func blind(p Plan, sub *Subtitle, w Want) Plan {
 // this kind of picture, the connection is too slow for the original, the
 // device shows HDR wrongly) or the viewer's wish for a lighter picture.
 // Advice is not law. Where this PC cannot follow it, the film plays as it
-// would have without it, which beats not playing.
+// would have without it, which beats not playing. The plan then says that
+// this is doubtful, unless it was only a wish.
 func advised(p Plan, other []string, m Media, a *Track, c *Caps, w Want, l Limits) Plan {
 	v := m.Video[0]
 	large := unsmooth(v, c) // converted gives that reason itself
@@ -368,18 +369,19 @@ func advised(p Plan, other []string, m Media, a *Track, c *Caps, w Want, l Limit
 	if l.NoHDR && isHDR(v) {
 		why = append(why, "HDR colours were reported to look wrong on this device, so the picture is converted to normal colour.")
 	}
-	if w.Lower > 0 && len(why) == 0 && !large {
+	doubtful := large || len(why) > 0
+	if w.Lower > 0 && !doubtful {
 		// Said only where nothing else is: beside another reason the wish
 		// only picks the rung, and what the viewer sees of that is the
 		// smaller picture named among what is lost.
 		why = append(why, "You asked for a lighter picture.")
 	}
-	if len(why) == 0 && !large || !l.Convert || l.NoConverter {
-		return p
+	if (large || len(why) > 0) && l.Convert && !l.NoConverter {
+		if q := converted(p, append(why, other...), m, a, c, w, l); q.Playable != No {
+			return q
+		}
 	}
-	if q := converted(p, append(why, other...), m, a, c, w, l); q.Playable != No {
-		return q
-	}
+	p.Doubtful = doubtful
 	return p
 }
 

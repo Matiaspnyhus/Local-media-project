@@ -214,9 +214,20 @@ type version struct {
 // better than a 4K copy shown at 720p. Of two shown at the same size, it is
 // the one converted at the better setting, and at the same setting the one
 // with more picture in it; the smaller file picture is then less work.
+//
+// Of two that are doubtful (see effort), the one with the smaller picture is
+// the likelier to play.
 func (v *version) before(o *version) bool {
-	if a, b := effort(v.plan), effort(o.plan); a != b {
+	if a, b := v.effort(), o.effort(); a != b {
 		return a < b
+	}
+	if v.plan.Doubtful { // and so is o's
+		if v.pixels != o.pixels {
+			return v.pixels < o.pixels
+		}
+		if a, b := work(v.plan.Method), work(o.plan.Method); a != b {
+			return a < b
+		}
 	}
 	if v.plan.Method == playback.Convert { // and so is o's
 		if v.frame != o.frame {
@@ -241,19 +252,33 @@ func (v *version) before(o *version) bool {
 	return v.rel < o.rel
 }
 
-// effort ranks the ways a copy can reach a device, cheapest first: as it
-// is, repackaged, with its sound converted, with its picture converted. A
-// copy that may or may not play (it has not been inspected, or the device
-// has not said what it plays) comes after every copy known to play and
-// before one known not to.
-func effort(p playback.Plan) int {
-	switch p.Playable {
-	case playback.No:
+// effort ranks what a copy costs a device and this PC, cheapest first. A
+// copy that plays with nothing against it is ranked by the work it takes to
+// send.
+//
+// A doubtful one (see playback.Plan.Doubtful: its picture is larger than the
+// device says it plays smoothly, say, and this PC cannot make it smaller)
+// comes after all of those, however little work it is. It may stutter or not
+// play at all, and nothing on the screen would say that a better copy lies
+// beside it. A copy that may or may not play (it has not been inspected, or
+// the device has not said what it plays) comes after every copy known to
+// play and before one known not to.
+func (v *version) effort() int {
+	switch {
+	case v.plan.Playable == playback.No:
+		return 6
+	case v.plan.Playable == playback.Unknown:
 		return 5
-	case playback.Unknown:
+	case v.plan.Doubtful:
 		return 4
 	}
-	switch p.Method {
+	return work(v.plan.Method)
+}
+
+// work ranks the ways a copy can be sent by the work each is: as it is,
+// repackaged, with its sound converted, with its picture converted.
+func work(m playback.Method) int {
+	switch m {
 	case playback.Direct:
 		return 0
 	case playback.Remux:

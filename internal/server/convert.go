@@ -351,14 +351,18 @@ func sizeFor(f hls.PictureFacts, lines int) (w, h int) {
 
 // shownAs is how large the picture is that a device gets when this one is
 // converted as v says: the lines of the smallest frame that holds it, which
-// is what people call its size (480, 720 or 1080), and its pixels. Both are
+// is what people call its size (480p, 720p, 1080p), and its pixels. Both are
 // 0 where the library does not know how large the film's own picture is.
+//
+// The frames are those pictures are converted to, and those the old small
+// copies come in. A European DVD has 576 lines: called a 720p picture, it
+// was taken for as good as a 4K copy that arrives at 1280x720.
 func shownAs(t playback.Track, v playback.Video) (frame, pixels int) {
 	if t.Width <= 0 || t.Height <= 0 {
 		return 0, 0
 	}
 	w, h := t.Width*v.Height/t.Height, v.Height
-	for _, frame = range []int{480, 720, 1080} {
+	for _, frame = range []int{240, 288, 360, 480, 576, 720, 1080} {
 		if playback.Fits(w, h, frame) {
 			break
 		}

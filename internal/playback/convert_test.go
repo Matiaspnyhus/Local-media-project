@@ -281,7 +281,8 @@ func broken(m Media, dev *Caps, w Want, l Limits, p, m3 Plan) string {
 		lines := map[Size]int{Size480: 0, Size720: 481, Size1080: 721, Size4K: 1089}[k.Size]
 		troubled = troubled || k.Codec == v.Codec && (k.BitDepth > 8) == (v.BitDepth > 8) && v.Height >= lines
 	}
-	advice := tooLarge || l.MaxRate > 0 && heavy || l.NoHDR && hdr || w.Lower > 0 || troubled
+	against := tooLarge || l.MaxRate > 0 && heavy || l.NoHDR && hdr || troubled
+	advice := against || w.Lower > 0
 
 	// Whether this PC and this device can do a conversion at all.
 	var a *Track
@@ -326,6 +327,11 @@ func broken(m Media, dev *Caps, w Want, l Limits, p, m3 Plan) string {
 	}
 	if p.TooSlow != tooSlow || tooSlow != (p.Explain() == "This PC cannot convert this film fast enough to watch.") {
 		return "the answer is unsure whether this PC is too slow"
+	}
+	// A film sent with its own picture against the device's word or a lesson
+	// is doubtful. One sent against a mere wish is not, nor is one converted.
+	if p.Doubtful != (against && p.Playable == Yes && p.Method != Convert) {
+		return "the answer is unsure whether anything speaks against the film's own picture on this device"
 	}
 	// A refusal blames this PC exactly when its last reason does, and then
 	// its one-sentence summary does not blame the browser.
@@ -882,7 +888,7 @@ func TestASmallerPictureIsSaidToBeSmaller(t *testing.T) {
 // converter, one that converts no pictures or no HDR, or it is too slow),
 // the film is played as it is, as it was before pictures could be
 // converted: it may stutter, or play perfectly well, and either beats no
-// film.
+// film. It is marked as doubtful, for whoever has another copy to send.
 func TestNotPlayingSoLargeAPictureSmoothlyIsAdvice(t *testing.T) {
 	want := Want{Audio: -1, Subtitle: -1}
 	phone := *newDevices["safari"] // plays HEVC and H.264, but says of neither that 4K is smooth
@@ -923,6 +929,9 @@ func TestNotPlayingSoLargeAPictureSmoothlyIsAdvice(t *testing.T) {
 		p := DecideFor(c.m, &phone, c.w, c.l)
 		if p.Playable != Yes || p.Method != c.method || !sameStrings(p.Reasons, c.reasons) {
 			t.Errorf("%s: %s/%s %q; want %s %q", c.name, p.Playable, p.Method, p.Reasons, c.method, c.reasons)
+		}
+		if p.Doubtful != (c.method != Convert) {
+			t.Errorf("%s: marked as doubtful: %v", c.name, p.Doubtful)
 		}
 	}
 
