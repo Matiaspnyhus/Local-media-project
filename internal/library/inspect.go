@@ -65,10 +65,11 @@ const openTries = 4
 const shut = `((f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime) AND f.missing=0 AND f.away=0 AND f.tries>=4)`
 
 // Pending counts the files that are still to be inspected, and those that
-// could not be read or opened.
+// could not be read or opened. (The first screen asks this each time. Without
+// being told to use the index, SQLite goes through all files for it.)
 func Pending(q queryer) (pending, failed int, err error) {
-	err = q.QueryRow(`SELECT (SELECT count(*) FROM files f JOIN libraries l ON l.id=f.library_id WHERE `+notInspected+`),
-		(SELECT count(*) FROM files f WHERE `+unreadable+`)+(SELECT count(*) FROM files f WHERE `+shut+`)`).Scan(&pending, &failed)
+	err = q.QueryRow(`SELECT (SELECT count(*) FROM files f INDEXED BY files_pending JOIN libraries l ON l.id=f.library_id WHERE `+notInspected+`),
+		(SELECT count(*) FROM files f WHERE `+unreadable+`)+(SELECT count(*) FROM files f INDEXED BY files_pending WHERE `+shut+`)`).Scan(&pending, &failed)
 	return
 }
 
@@ -76,7 +77,7 @@ func Pending(q queryer) (pending, failed int, err error) {
 // and 0 if there is none.
 func NextTry(q queryer) (time.Duration, error) {
 	var at sql.NullInt64
-	err := q.QueryRow(`SELECT min(f.retry_at) FROM files f WHERE (f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime) AND f.missing=0 AND f.away=0 AND f.retry_at>unixepoch()`).Scan(&at)
+	err := q.QueryRow(`SELECT min(f.retry_at) FROM files f INDEXED BY files_pending WHERE (f.probed=0 OR f.probed_size<>f.size OR f.probed_mtime<>f.mtime) AND f.missing=0 AND f.away=0 AND f.retry_at>unixepoch()`).Scan(&at)
 	if err != nil || !at.Valid {
 		return 0, err
 	}
