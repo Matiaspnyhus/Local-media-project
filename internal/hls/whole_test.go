@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -100,6 +101,53 @@ func TestHalfPicturesBecomeWholeOnes(t *testing.T) {
 				t.Errorf("%s: frame %d comes out of the step as it went in: %v; half-pictures begin at frame %d", c.name, n, same, c.from)
 				break
 			}
+		}
+	}
+}
+
+// A cinema film on an American DVD, and a series that is part film and part
+// video, kept in Matroska files: every picture they have is shown, and those
+// of the film stay equally long.
+func TestNoPictureOfAnAmericanDVDIsLost(t *testing.T) {
+	ffmpeg, ffprobe := tools(t)
+	films := map[string]string{"dvdfilm": convertFilm(t, ffmpeg, "dvdfilm"), "dvdseries": convertFilm(t, ffmpeg, "dvdseries")}
+	t.Parallel() // from here on: the films that several tests use are made one after the other
+	for name, src := range films {
+		spec, facts := convertSpec(t, ffprobe, src)
+		spec.AudioTrack = -1
+		out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", src).Output()
+		stored, _ := strconv.Atoi(strings.Trim(strings.TrimSpace(string(out)), ","))
+		if err != nil || stored < 100 {
+			t.Fatalf("%s: %q pictures (%v)", name, out, err)
+		}
+		// The rate it says it has, and every picture where that puts it.
+		frames := func(spec Spec) (all, different int) {
+			const size = 320 * 180 * 3 / 2
+			b := toEncoder(t, ffmpeg, spec)
+			for n := range len(b) / size {
+				if n == 0 || !bytes.Equal(b[n*size:][:size], b[(n-1)*size:][:size]) {
+					different++
+				}
+			}
+			return len(b) / size, different
+		}
+		all, different := frames(spec)
+		t.Logf("%s: of %d pictures %d are shown, in %d frames at %d/%d a second", name, stored, different, all, facts.RateNum, facts.RateDen)
+		if different != stored {
+			t.Errorf("%s: of %d pictures only %d are shown", name, stored, different)
+		}
+		if name == "dvdfilm" && all != stored {
+			t.Errorf("%s: %d pictures are shown in %d frames, so they do not stay equally long", name, stored, all)
+		}
+		// Taken for what the file says it is, it does lose some.
+		facts.RateNum, facts.RateDen, facts.HalfTicks = 30000, 1001, false
+		g, conv, err := Prepare(facts, abilitiesHere(t), at1080)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec.Grid, spec.Convert = g, &conv
+		if _, different := frames(spec); different >= stored {
+			t.Errorf("%s: no picture is lost either way, so this proves nothing", name)
 		}
 	}
 }
