@@ -10,36 +10,127 @@
 //     broadcasts, which can only be laid over the film's picture.
 //
 // Getting at any of them means reading the whole film once, so it is done
-// once: Extract has ffmpeg read the film through and write every track and
-// every font into a folder, under names this package chooses, and notes
-// what it found in an index there. Load reads that index back. (Only a
-// film with a damaged track is read more than once, to find which it is.)
+// once, for all of them: Extract has ffmpeg read the film through and copy
+// every track and every font out of it, writes each track's file from its
+// copy, and notes what it found in an index. Load reads that index back,
+// and is asked first. (Only a film with a damaged track is read more than
+// once, to find which it is.)
 //
-// A folder that Extract has finished holds, for a film whose subtitle
-// tracks are numbered 0, 1, 2 ... in the film's order and whose attachments
-// are numbered the same way:
+// # The folder
+//
+// All of it goes into one folder, which the caller chooses. For a film
+// whose subtitle tracks are numbered 0, 1, 2 ... in the film's order, and
+// whose attachments are numbered the same way, that folder holds
 //
 //	index.json   what the folder holds (see Result); written last
-//	s<N>.ass     styled track N, as the film has it
-//	t<N>.vtt     text track N, as WebVTT
+//	s<N>.ass     styled track N
+//	t<N>.vtt     text track N, as WebVTT, ready to be sent to a browser
 //	p<N>.sup     picture track N from a Blu-ray disc (PGS)
 //	p<N>.mks     picture track N from a DVD (VobSub) or a broadcast (DVB)
 //	fonts/f<K>   attachment K, if it is a font
 //
-// While a run is going, its files are in a folder "making" inside that
-// one, and count for nothing.
+// and, while a run is going, a folder "making", whose files count for
+// nothing. Nothing in there says which film it is from. So every film needs
+// a folder of its own, and another one when its file has changed: the name
+// is best made from the file's size and the time of its last change.
+//
+// Track N is the one that ffmpeg calls "0:s:N" and the rest of the program
+// "e<N>". Result.Track(N) has what is known of it: its kind, its file, and
+// how it fared.
 //
 // Every time in those files is on the film's own clock, the one the
 // converter in internal/hls cuts by, so that a track laid over the picture
-// lines up with it. Result.StartMs says where that clock starts.
+// lines up with it. That clock need not begin at zero: Result.StartMs says
+// where it does.
 //
-// Besides that the package has what later steps need to work with what was
-// taken out:
+// # How far it is, and how it went
 //
-//   - Flatten turns a styled track into plain captions for a device that
-//     cannot be given the styled form;
-//   - ReadPicture says what size of picture a picture track was made for,
-//     and when its first caption comes.
+// Extract tells its caller how much of the film has been read, in whole per
+// cent. All tracks come out of that one reading, so that is how far each of
+// them is. 100 is said when everything is in place, and never before.
+//
+// If it returns an error there is no result, nothing was kept, and the next
+// call starts from the beginning. What the error is says what to do:
+//
+//   - ErrNotReadThrough: the film's file is not all there, or its drive does
+//     not answer. Worth another try, but later: it can take just as long to
+//     fail again.
+//   - ErrBusy: another call is at work on this folder.
+//   - The error of the caller's own context: it was stopped.
+//   - Any other: something is wrong on this PC (a full disk, a converter
+//     that is not there), or ffmpeg gives up on this film. The words of it
+//     are fit for a log. They have the name of the film's file in them, but
+//     no folder's.
+//
+// Without an error the result is as good as this film gives, and is kept.
+// Each track says how it fared: Done, its file is there, with every caption
+// but those counted as Lost; Damaged, nothing could be made of it, nor will
+// be while the film stays as it is; neither of the two, it is of a kind
+// that nothing can be done with (Other), or one track too many. One bad
+// track costs the others nothing. If the film itself has a hole in it,
+// Result.MissingMs says so.
+//
+// Nothing here waits for ever. When the converter hangs, or the drive the
+// film is on, Extract gives up by itself after a few minutes in which
+// nothing has moved.
+//
+// # Putting a track into the picture
+//
+// This is how the converter is told to, and burn_test.go does it just so.
+// ffmpeg is started in the film's folder (exec.Cmd.Dir), so that the files
+// in it go by their bare names: a path would not be safe in the text of a
+// filter, where many characters mean something else. The film's own file is
+// given in full. Times are left as they are ("-copyts"). PICTURE stands for
+// the filters the film's picture goes through in any case, and W and H for
+// the size it leaves them in.
+//
+// A styled track is drawn by one more filter, with the film's own fonts:
+//
+//	-vf "PICTURE,subtitles=f=s<N>.ass:fontsdir=fonts,format=yuv420p"
+//
+// A picture track is a second file to read, and is laid over the picture:
+//
+//	-canvas_size <Width>x<Height> -ss <BEGIN> -i <File>
+//	-filter_complex "[0:v:0]PICTURE[v];[1:s:0]scale=<SIZE>[s];
+//	    [v][s]overlay=(W-w)/2:(H-h)/2:eof_action=pass,format=yuv420p[o]"
+//	-map "[o]"
+//
+// File, Width and Height are the track's. The size has to be given because
+// some files do not say it, and ffmpeg then takes a guess that puts the
+// captions in the wrong place.
+//
+// BEGIN is where to begin reading the track for a conversion that begins at
+// a moment in the middle of the film. That is 120 seconds before the moment,
+// so that a caption which is up already is there (one that has been up for
+// longer is missed), and no more than that, since each caption that is read
+// takes time to draw: all those of two hours took over a minute. And ffmpeg
+// does not count it from the zero of the film's clock in each kind of file.
+// What it does count from is Track.JumpBaseMs, so, in thousandths of a
+// second,
+//
+//	BEGIN = moment on the film's clock - 120000 - JumpBaseMs()
+//
+// and where that is not above zero, "-ss" is left out.
+//
+// SIZE depends on the kind of file. The captions of a Blu-ray disc (".sup")
+// keep their shape: "W:H:force_original_aspect_ratio=decrease". Those of a
+// DVD or a broadcast (".mks") lie on the picture as it is stored, which can
+// be narrower than it is shown, and are stretched as it is: "W:H".
+//
+// (Laid over the picture this way, a caption comes and goes a picture later
+// than its time says. No viewer sees that, but a test that looks at the very
+// moment does.)
+//
+// # Plain words instead
+//
+// Plain makes a WebVTT file of a styled track, for a device that cannot be
+// given the styled form and is not to have it in the picture. Flatten gives
+// the same as a list, which says of each caption whether it is speech, a
+// sign or a song. There is no such thing for a picture track.
+//
+// A script that lies in a file beside the film is not Extract's business.
+// Plain and Flatten take it as it is; Script puts it into the form that the
+// converter can draw.
 //
 // Like internal/hls, this package builds its ffmpeg command line from typed
 // values only. What a film says about itself (titles, languages, the names
