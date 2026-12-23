@@ -63,7 +63,8 @@ func (l *look) store() error {
 		return err
 	}
 	defer tx.Rollback()
-	s := &storing{look: l, forest: newForest(tx), files: map[string][]*entry{}, prints: l.byPrint(), unread: map[stamp][]*entry{}, shrunk: map[string]bool{}}
+	s := &storing{look: l, forest: newForest(tx), files: map[string][]*entry{}, prints: l.byPrint(), unread: map[stamp][]*entry{}, shrunk: map[string]bool{},
+		had: map[string]*had{}, first: map[*entry]string{}, more: map[*entry]map[string]Mark{}}
 	l.each(func(e *entry) {
 		if !e.fresh {
 			s.files[e.item] = append(s.files[e.item], e)
@@ -83,6 +84,7 @@ func (l *look) store() error {
 		s.keepReplaced,
 		s.storePaths,
 		s.placeAll,
+		func() error { return s.placeReturned(plain) },
 		s.crossOff,
 		func() error { return s.placeOld(old) },
 		s.afterLosses,
@@ -131,6 +133,7 @@ func (l *look) settlePaths() {
 				l.res.taken = append(l.res.taken, e.id)
 				if e.replaced || l.wasHere(s) {
 					s.left, s.at0 = l.folders[e.lib].Path, e.rel
+					s.swap = e.replaced && s.over != nil && s.over.at == e.now && e.now.size >= smallest
 				}
 			}
 			e.lib, e.rel = l.folder.ID, s.rel
@@ -191,6 +194,10 @@ type storing struct {
 	unread   map[stamp][]*entry
 	shrunk   map[string]bool // the items that have lost a file
 	returned []int64         // the kept marks that have been given back
+
+	had   map[string]*had            // by item, see before
+	first map[*entry]string          // the item a file belonged to before this look gave it to another
+	more  map[*entry]map[string]Mark // what this look has found out about a file itself, by viewer
 }
 
 // folderIsHere notes that the folder could be read.
@@ -248,12 +255,25 @@ func (s *storing) storePlain(list []*entry) error {
 // watched as well. But the old file may have been moved to another library
 // folder, where it is only found by the next look. Or that other folder was
 // looked through first: then the better copy is yet to be found, in the
-// place of a file that is in this folder now.
+// place of a file that is in this folder now. (It is done before anything
+// is changed, so that what is put aside is what was watched of that file.)
 func (s *storing) keepReplaced() error {
 	for _, sp := range s.spots {
 		var err error
+		if o := sp.over; o != nil {
+			// The film that was here may be back one day, whatever takes
+			// its place now.
+			if err := keepMarks(s.tx, s.folder.Path, nil, `f.id=?`, o.id); err != nil {
+				return err
+			}
+		}
 		if sp.other {
 			err = keepMarks(s.tx, s.folder.Path, nil, `f.fingerprint<>'' AND f.id=?`, sp.entry.id)
+		} else if sp.swap {
+			// Two films in two library folders have changed places. The one
+			// that was here is found by the look at the other folder, and
+			// if it has no fingerprint yet, it is known by where it is.
+			err = keepMarks(s.tx, sp.left, sp.at0, `f.id=?`, sp.over.id)
 		} else if sp.left != "" {
 			err = keepMarks(s.tx, sp.left, sp.at0, `f.id=?`, sp.entry.id)
 		}
@@ -313,10 +333,110 @@ func (s *storing) others(item string, except *entry) []*entry {
 	return out
 }
 
+// What was watched is stored with the item, but while a look puts files to
+// other items it goes with the file. A file takes along what its item had
+// when the look began, and what the look has found out about the file
+// itself. It does not take along what other files have brought to that item
+// in the meantime. (A season is there in two qualities, and only the better
+// copies get the next number. Each of them comes to an item that the one
+// before it has just come to as well. If it took along everything it found
+// there, whoever has watched the first episode would have watched them all.)
+
+// had is what was known of an item before this look changed it.
+type had struct {
+	marks map[string]Mark // by viewer
+	picks []string        // the viewers who had picked sound or subtitles for it
+}
+
+// before reads that when it is first asked for. Nothing is added to an item
+// without asking for it first (see addMark).
+func (s *storing) before(item string) (*had, error) {
+	if h := s.had[item]; h != nil {
+		return h, nil
+	}
+	h := &had{}
+	var err error
+	if h.marks, err = marksOf(s.tx, item); err != nil {
+		return nil, err
+	}
+	picks, err := idPairs(s.tx, `SELECT user_id, '' FROM track_memory WHERE scope_id=?`, item)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range picks {
+		h.picks = append(h.picks, p[0])
+	}
+	s.had[item] = h
+	return h, nil
+}
+
+func (s *storing) firstItem(e *entry) string {
+	if item, ok := s.first[e]; ok {
+		return item
+	}
+	return e.item
+}
+
+func (s *storing) addMark(user, item string, m Mark) error {
+	if _, err := s.before(item); err != nil {
+		return err
+	}
+	return s.forest.addMark(user, item, m)
+}
+
+// learn is addMark for a mark that is known to be this file's own.
+func (s *storing) learn(e *entry, user string, m Mark) error {
+	if s.more[e] == nil {
+		s.more[e] = map[string]Mark{}
+	}
+	if known, ok := s.more[e][user]; ok {
+		m = known.With(m)
+	}
+	s.more[e][user] = m
+	return s.addMark(user, e.item, m)
+}
+
+// carry gives an item what everybody has watched of a file, with the sound
+// and subtitles they picked for it.
+func (s *storing) carry(e *entry, item string) error {
+	return s.pass(s.firstItem(e), s.more[e], item, func(user string, m Mark) error { return s.addMark(user, item, m) })
+}
+
+// carryTo does the same for another file that is the same film.
+func (s *storing) carryTo(o, e *entry) error {
+	return s.pass(s.firstItem(o), s.more[o], e.item, func(user string, m Mark) error { return s.learn(e, user, m) })
+}
+
+func (s *storing) pass(from string, more map[string]Mark, item string, add func(user string, m Mark) error) error {
+	h, err := s.before(from)
+	if err != nil {
+		return err
+	}
+	if _, err := s.before(item); err != nil {
+		return err
+	}
+	for _, marks := range []map[string]Mark{h.marks, more} {
+		for user, m := range marks {
+			if err := add(user, m); err != nil {
+				return err
+			}
+		}
+	}
+	for _, user := range h.picks {
+		if err := s.remember(from, item, user); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // give puts a file to another item.
 func (s *storing) give(e *entry, item string) error {
 	if _, err := s.tx.Exec(`UPDATE versions SET item_id=? WHERE id=?`, item, e.version); err != nil {
 		return err
+	}
+	if _, ok := s.first[e]; !ok {
+		s.first[e] = e.item
 	}
 	s.files[e.item] = slices.DeleteFunc(s.files[e.item], func(o *entry) bool { return o == e })
 	s.files[item] = append(s.files[item], e)
@@ -337,8 +457,26 @@ func (s *storing) merge(e *entry, item string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.carry(from, item); err != nil {
+	if err := s.carry(e, item); err != nil {
 		return err
+	}
+	if err := s.give(e, item); err != nil {
+		return err
+	}
+	return s.dropEmpty(from, was)
+}
+
+// giveAs puts a file to another item because it is not the film it was with,
+// so that what was watched of that says nothing about it. It is the same as
+// twin, or something not known before (nil).
+func (s *storing) giveAs(e, twin *entry, item string) error {
+	from := e.item
+	was, err := s.item(from)
+	if err != nil {
+		return err
+	}
+	if s.first[e], s.more[e] = "", nil; twin != nil {
+		s.first[e], s.more[e] = s.firstItem(twin), maps.Clone(s.more[twin])
 	}
 	if err := s.give(e, item); err != nil {
 		return err
@@ -427,20 +565,23 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 	e := sp.from
 	s.touched[e.item] = true
 	if o := sp.over; o != nil {
-		// The film that was here may be back one day, whatever takes its
-		// place now.
-		if err := keepMarks(s.tx, s.folder.Path, o.rel, `f.id=?`, o.id); err != nil {
+		was := printed{print: o.print, at: o.at}
+		elsewhere := sp.swap || s.twin(o) != nil || slices.ContainsFunc(s.others(o.item, o), func(e *entry) bool { return e.is(was) })
+		renamed, err := s.goesByAnotherName(o)
+		if err != nil {
 			return err
 		}
-		was := printed{print: o.print, at: o.at}
-		elsewhere := s.twin(o) != nil || slices.ContainsFunc(s.others(o.item, o), func(e *entry) bool { return e.is(was) })
 		switch {
 		case o.item == e.item:
 			// It was another copy of the same film.
+		case renumbered(e) && len(s.others(o.item, o)) == 0:
+			// Episodes have been renumbered after one of them was deleted.
+			// This one is known for what it is. What was watched of the one
+			// that had its number before says nothing about it.
 		case len(s.files[e.item]) == 1 && len(s.files[o.item]) == 1 && s.older(e.item, o.item):
 			// It was the beginnings of this one: the last look came while
 			// the film was being copied.
-			if err := s.carry(o.item, e.item); err != nil {
+			if err := s.carryTo(o, e); err != nil {
 				return err
 			}
 		case elsewhere:
@@ -456,10 +597,11 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 				}
 			}
 			return s.placeBack(t, sp)
-		case renumbered(e) && len(s.others(o.item, o)) == 0:
-			// Episodes have been renumbered after one of them was deleted.
-			// This one is known for what it is. What was watched of the one
-			// that had its number before says nothing about it.
+		case renamed:
+			// It had been deleted long ago, and the better copy that its
+			// film had besides turned out to be another film and was given
+			// its right name. So the film this one is a copy of is not that
+			// one: it goes by its own name.
 		default:
 			// A better copy has taken the place of the old one.
 			if err := s.merge(e, o.item); err != nil {
@@ -472,6 +614,38 @@ func (s *storing) placeMoved(t *tree, sp *spot) error {
 		}
 	}
 	return s.placeBack(t, sp)
+}
+
+// goesByAnotherName reports whether the film that a file belongs to is not
+// called what the name of the file says. Then the name of the file is the
+// one to go by when there is something else under it now.
+func (s *storing) goesByAnotherName(e *entry) (bool, error) {
+	was, err := s.item(e.item)
+	return was.label != "" && tellsEnough(e.name()) && was.label != label(e.name()), err
+}
+
+// placeReturned looks at files that had been gone and are there again. While
+// one of them was away, the film it belonged to may have been given another
+// name (see goesByAnotherName).
+func (s *storing) placeReturned(plain []*entry) error {
+	for _, e := range plain {
+		if !e.seen || !e.missing {
+			continue
+		}
+		if other, err := s.goesByAnotherName(e); err != nil {
+			return err
+		} else if !other {
+			continue
+		}
+		t, err := s.in(s.folder.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.call(t, e, e.name()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // placeBack is the rest of it, once the place is free.
@@ -513,21 +687,34 @@ func (s *storing) call(t *tree, e *entry, name info) error {
 	if err != nil {
 		return err
 	}
-	if was.label == label(name) {
-		// Only its folder is another, or the title is written differently.
-		if was.lib != t.lib && !slices.ContainsFunc(s.others(e.item, e), func(o *entry) bool { return o.lib == was.lib }) {
-			if err := t.become(e.item, name); err != nil {
-				return err
-			}
-		}
-		return t.respell(e.item, name)
+	if was.label == label(name) && was.lib == t.lib {
+		return t.respell(e.item, name) // the title may be written differently
 	}
 	there, err := t.find(name)
 	if err != nil {
 		return err
 	}
 	if there != "" && there != e.item {
+		if renumbered(e) {
+			// If all there is of the episode of that number are files that
+			// are gone, what was watched of it says nothing about this one.
+			if gone, err := s.retire(there); err != nil {
+				return err
+			} else if gone {
+				return s.call(t, e, name)
+			}
+		}
+		// (Also if only the library folder is another. The films of two
+		// drives are put together, and each is there in two qualities.)
 		return s.merge(e, there)
+	}
+	if was.label == label(name) {
+		if !slices.ContainsFunc(s.others(e.item, e), func(o *entry) bool { return o.lib == was.lib }) {
+			if err := t.become(e.item, name); err != nil {
+				return err
+			}
+		}
+		return t.respell(e.item, name)
 	}
 	others := s.others(e.item, e)
 	if slices.ContainsFunc(others, func(o *entry) bool { return e.same(o) }) {
@@ -544,6 +731,25 @@ func (s *storing) call(t *tree, e *entry, name info) error {
 		return s.merge(e, own)
 	}
 	return t.become(e.item, name)
+}
+
+// retire makes the name of an item free, if all its files are gone. What was
+// watched of them is put aside, should one of them come back. For that it
+// has to be known by its fingerprint; without one they stay what they are.
+func (s *storing) retire(item string) (bool, error) {
+	files := slices.Clone(s.files[item])
+	if slices.ContainsFunc(files, func(o *entry) bool { return o.there() || o.print == "" }) {
+		return false, nil
+	}
+	for _, o := range files {
+		if err := keepMarks(s.tx, s.folders[o.lib].Path, o.rel, `f.id=?`, o.id); err != nil {
+			return false, err
+		}
+		if err := s.forgetFile(o); err != nil {
+			return false, err
+		}
+	}
+	return len(files) > 0, nil
 }
 
 // same reports whether two files are known to have the same content.
@@ -694,7 +900,16 @@ func (s *storing) placeChanged(t *tree, sp *spot) error {
 		if err := s.joinName(twin.item, sp.name); err != nil {
 			return err
 		}
-		return s.give(e, twin.item)
+		return s.giveAs(e, twin, twin.item)
+	}
+	if e.back {
+		renamed, err := s.goesByAnotherName(e)
+		if err != nil {
+			return err
+		}
+		if renamed {
+			return s.placeAfresh(t, sp, twin)
+		}
 	}
 	if twin != nil && len(s.files[e.item]) == 1 {
 		// It turns out to be a copy of a film that is there: the last look
@@ -733,6 +948,31 @@ func (s *storing) placeChanged(t *tree, sp *spot) error {
 	return nil
 }
 
+// placeAfresh is for a path whose file had been gone for a while, when its
+// film got another name in the meantime. If it is that file again, it goes
+// by its own name now. If it is something else, it has nothing to do with
+// that film, nor with what was watched of it.
+func (s *storing) placeAfresh(t *tree, sp *spot, twin *entry) error {
+	e := sp.entry
+	if !sp.other {
+		return s.call(t, e, sp.name)
+	}
+	if twin != nil {
+		if err := s.joinName(twin.item, sp.name); err != nil {
+			return err
+		}
+		return s.giveAs(e, twin, twin.item)
+	}
+	own, err := t.find(sp.name)
+	if own == "" && err == nil {
+		own, err = t.create(sp.name)
+	}
+	if err != nil {
+		return err
+	}
+	return s.giveAs(e, nil, own)
+}
+
 // fromElsewhere gives a file what was watched of the same film under other
 // items, if their files are not there any more. Or if nobody can see now
 // whether they are: a file that turns up while a drive with the same file
@@ -748,7 +988,7 @@ func (s *storing) fromElsewhere(e *entry) error {
 	}
 	for _, o := range list {
 		if o.item != e.item && (o.away || o.unknown || !o.there()) {
-			if err := s.carry(o.item, e.item); err != nil {
+			if err := s.carryTo(o, e); err != nil {
 				return err
 			}
 		}
@@ -797,7 +1037,7 @@ func (s *storing) restore(e *entry) error {
 		}
 	}
 	for _, k := range list {
-		if err := s.addMark(k.user, e.item, k.mark); err != nil {
+		if err := s.learn(e, k.user, k.mark); err != nil {
 			return err
 		}
 		if k.folder == s.folder.Path && k.rel == e.rel && (k.print == e.print || k.print == "") {
@@ -862,7 +1102,7 @@ func (s *storing) afterLosses() error {
 			// another item, what was watched counts for that one now.
 			for _, e := range s.files[item] {
 				if twin := s.twin(e); e.gone && !e.missing && twin != nil && twin.item != item {
-					if err := s.carry(item, twin.item); err != nil {
+					if err := s.carryTo(e, twin); err != nil {
 						return err
 					}
 				}
