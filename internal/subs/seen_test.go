@@ -103,6 +103,10 @@ var hiding = map[string][]span{
 	`{\bord0\shad0\1a&HFF&\k100\p1}m 0 0{\p0}`:                    {{0, 1000}},
 	`{\bord0\shad0\2a&HFF&\k100\p1}m 0 0{\p0\k50}`:                {{1000, 4000}},
 	`{\bord0\shad0\2a&HFF&\k100\p1}m 0 0{\p0}{\k50\p1}m 0 0{\p0}`: {{1500, 4000}},
+	// When the next syllable begins can be said. Letters that are in no
+	// syllable use that up.
+	`{\bord0\shad0\2a&HFF&\kt100\k50}`:              {{1000, 4000}},
+	`{\bord0\shad0\2a&HFF&\kt100\p1}m 0 0{\p0\k50}`: {{0, 4000}},
 
 	// Fading, in its long form. The words are there while they fade.
 	`{\fade(255,0,0,2000,2200,4000,4000)}`:                     {{2000, 4000}},
