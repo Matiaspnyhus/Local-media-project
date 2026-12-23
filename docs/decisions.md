@@ -354,3 +354,13 @@ About 19:00 UTC on 2026-11-12 every helper stopped in the middle of its work (th
 - *The converter repair*: sound waits for a converted picture when the sound lasts to the picture's end. The test that failed with the shipped converter passes five times out of five, and the whole converter package passes with both converters, which the helper had not got to verify.
 
 **Still saved and not applied:** `m4/lessons` (schema 7; never independently checked; its kept picture facts must take a new stamp now that the facts hold which sound tracks last) and `m4/play-2` (unfinished). Both touch the Play code that has since been changed by two merges, so they are applied by hand, one at a time.
+
+## 2026-12-23: A jump could wait 15 seconds: ffmpeg's reading limit
+
+**The fault.** In the Mac's browser test a jump to one minute waited 3 to 6 seconds in some runs and 15 in others. ffmpeg was told to read the first 60 seconds of a film at once and the rest at 8 times playing speed. The chunk at one minute is the first one past the fast part, and the server rightly waited for it rather than starting ffmpeg afresh. But the limit in the shipped 8.1.3 breaks down when the computer wakes ffmpeg late from its many short sleeps: up to 20 ms late does no harm, 40 ms late (0.3 seconds of film at 8 times its speed) drops it below playing speed. The older ffmpeg (6.1.1) does not do this. The limit also sleeps through any stretch without frames in full.
+
+**What was measured and what is inferred.** With every sleep of the shipped ffmpeg made 60 ms late on Linux, the same step of the browser test waited 15.8 seconds before the repair and 0.6 after. That the Mac at GitHub does wake it that late is inferred, not measured: its next run has to confirm the repair. The converter repair of 13 November (sound waits for a converted picture) is not the cause: it changed only what ffmpeg is told for a converted picture, and this film is repackaged. Runs with 3 to 6 and with 15 seconds used the same Mac image.
+
+**The repair.** For an untouched picture ffmpeg is no longer told `-readrate`. `internal/hls` keeps the same pace itself, by when it takes ffmpeg's output (`Manager.hold`, `tooSoon`), and never holds back the chunk a viewer asked for or the one after it.
+
+**Not changed: a converted picture** still uses ffmpeg's own limit, and has the same weakness: with sleeps 60 ms late, a 90-second film took 61 seconds with the limit and 1.4 without. A PC that wakes ffmpeg late would fall behind the viewer after the first minute. The same repair would do, but tests of rough treatment use that limit to slow a conversion down and need another way to do it first.
