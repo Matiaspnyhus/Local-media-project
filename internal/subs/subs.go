@@ -52,9 +52,9 @@
 // If it returns an error there is no result, nothing was kept, and the next
 // call starts from the beginning. What the error is says what to do:
 //
-//   - ErrNotReadThrough: the film's file is not all there, or its drive does
-//     not answer. Worth another try, but later: it can take just as long to
-//     fail again.
+//   - ErrNotReadThrough: the film's drive failed or does not answer, or its
+//     file is only just arriving. Worth another try, but later: it can take
+//     just as long to fail again.
 //   - ErrBusy: another call is at work on this folder.
 //   - The error of the caller's own context: it was stopped.
 //   - Any other: something is wrong on this PC (a full disk, a converter
@@ -67,8 +67,18 @@
 // but those counted as Lost; Damaged, nothing could be made of it, nor will
 // be while the film stays as it is; neither of the two, it is of a kind
 // that nothing can be done with (Other), or one track too many. One bad
-// track costs the others nothing. If the film itself has a hole in it,
-// Result.MissingMs says so.
+// track costs the others nothing.
+//
+// Something can be wrong with the film's file itself, and then every track
+// may lack captions that nobody can count. The result says that of the film
+// as a whole. EndMissing: the file ends before the film does, and so do all
+// its tracks. FileDamaged: something in it could not be made out, and was
+// passed over; MissingMs is how much, if that is known. All three are kept
+// like any other result, since the film can be watched, as far as it goes,
+// and there is no more to be had from it. A copy or a download that is still
+// arriving looks the same. It needs no care: when the rest is there the file
+// has another size, or was changed at another time, and with that another
+// folder.
 //
 // Nothing here waits for ever. When the converter hangs, or the drive the
 // film is on, Extract gives up by itself after a few minutes in which
@@ -147,6 +157,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -374,20 +385,37 @@ type Font struct {
 
 // Result is what one film's folder holds.
 type Result struct {
-	// DurationMs is how long the film is, and StartMs where its own clock
-	// starts. Every time in the files is on that clock; a player that
+	// DurationMs is how long the film says it is, and StartMs where its own
+	// clock starts. Every time in the files is on that clock; a player that
 	// counts from the film's start has to take StartMs off.
 	DurationMs int64 `json:"durationMs"`
 	StartMs    int64 `json:"startMs"`
+	// EndMissing says that the film's file ends before the film does, as
+	// after a download or a copy that was broken off: it says of itself that
+	// it is longer, or its last part has never been filled. (It is the end
+	// that is missing nearly always. A file that is too short because bytes
+	// are missing from its middle cannot be told from that.) Every track is
+	// there as far as the file goes, and one caption may be there in part.
+	//
+	// It cannot be known of every film. A TV recording (".ts", ".m2ts") or a
+	// DVD's file (".vob") that is cut short looks like a shorter one.
+	EndMissing bool `json:"endMissing,omitempty"`
+	// FileDamaged says that something in the film's file could not be made
+	// out when it was read. ffmpeg says so and reads on behind it, and
+	// captions that were there may be missing from any of the tracks, or
+	// may not: nobody can say. (ffmpeg does not mention everything. Of an MP4
+	// it says next to nothing, but there a caption that is not whole is
+	// counted as Lost. In a TV recording that lacks some of what was sent it
+	// finds nothing odd.)
+	FileDamaged bool `json:"fileDamaged,omitempty"`
 	// MissingMs is how much of the film is not in its file, or not in a form
 	// that can be made out: all the stretches together in which the track
-	// that the reading was followed by has nothing. It is 0 for a film in
-	// good order. A file with a hole in it has it (from a download that
-	// never came to its end, or a disk that failed), and ffmpeg reads on
-	// behind the hole: the captions that were in it are missing from every
-	// track, and nobody can say how many there were. (An MP4 has the times
-	// of what is in a hole in another place, so there this stays 0, and the
-	// captions are counted as lost.)
+	// that the reading was followed by has nothing, in a film that is
+	// FileDamaged. A file with a hole in it has that, from a download that
+	// never got one of its pieces, or a disk that failed. It is 0 for a film
+	// in good order, whatever pauses its sound or its picture make, and for
+	// every MP4, which has the times of what is in a hole in another place.
+	// (What is missing behind the end of the file is not in this.)
 	MissingMs int64 `json:"missingMs,omitempty"`
 	// Tracks has every subtitle track of the film, in the film's order,
 	// taken out or not.
@@ -503,6 +531,12 @@ func (c clock) gapMs() int64 {
 	return 15000
 }
 
+// maxHoleMs is the longest stretch that is taken for film that is missing.
+// What is longer than an hour is a clock that was set anew: where two TV
+// recordings were put one behind the other in one file, the clock jumps from
+// the one evening to the other, and nothing is missing.
+const maxHoleMs = 3600 * 1000
+
 // clocksOf puts the tracks that a film can be followed by in order, the
 // best first.
 //
@@ -523,12 +557,12 @@ func (c clock) gapMs() int64 {
 //
 // And it has to last as long as the film, as near as the film says: a
 // second sound track can be a few minutes of something else. Of several the
-// longest is taken.
+// longest is taken. lengthMs is how long the film is (see lengthOfFilm).
 //
 // A track that ffprobe could find out nothing about is no use at all:
 // ffmpeg refuses to copy it. A recording can announce a sound track that is
 // then never sent.
-func clocksOf(streams []stream, durationMs int64) (list []clock) {
+func clocksOf(streams []stream, lengthMs int64) (list []clock) {
 	var sound, steady, picture []clock
 	sounds, pictures := 0, 0
 	for _, s := range streams {
@@ -540,7 +574,7 @@ func clocksOf(streams []stream, durationMs int64) (list []clock) {
 			if s.SampleRate == "0" || s.CodecName == "" {
 				continue
 			}
-			if steadySound[s.CodecName] && (c.lengthMs <= 0 || c.lengthMs >= durationMs/10*9) {
+			if steadySound[s.CodecName] && (c.lengthMs <= 0 || c.lengthMs >= lengthMs/10*9) {
 				steady = append(steady, c)
 			} else {
 				sound = append(sound, c)
@@ -569,14 +603,50 @@ func clocksOf(streams []stream, durationMs int64) (list []clock) {
 var steadySound = map[string]bool{"ac3": true, "eac3": true, "aac": true, "mp3": true, "mp2": true, "opus": true,
 	"vorbis": true, "flac": true, "dts": true, "alac": true}
 
+// lengthOfFilm is how long there is something to see or to hear in a film
+// that says it is saidMs long.
+//
+// What a film says is the length of its longest track of whatever kind. One
+// stray caption far past the end makes that hours too long, and one that
+// does not say when it goes makes it weeks. So the longest of its pictures
+// and its sounds is gone by, if each of them says how long it is. (That is
+// never taken to be more than what the film says. Such notes can be left
+// over from a longer film that this one was cut out of.)
+func lengthOfFilm(streams []stream, saidMs int64) int64 {
+	var longest int64
+	for _, s := range streams {
+		if s.CodecType != "audio" && s.CodecType != "video" || s.Disposition["attached_pic"] == 1 {
+			continue
+		}
+		ms := s.lengthMs()
+		if ms <= 0 {
+			return saidMs
+		}
+		longest = max(longest, ms)
+	}
+	if longest == 0 || saidMs > 0 && saidMs < longest {
+		return saidMs
+	}
+	return longest
+}
+
 // inventory is what is known about a file before it is read through.
 type inventory struct {
-	durationMs, startMs int64
-	width, height       int     // of its picture, as it is stored; 0 if it has none
-	clocks              []clock // what the reading can be followed by, the best first
-	tracks              []Track
-	attachments         []attachment
+	// format is what kind of file it is, as ffmpeg names it. One name can
+	// stand for several kinds ("mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm").
+	format string
+	// durationMs is how long the film says it is, and lengthMs how long it is
+	// taken to be, for everything that goes by that (see lengthOfFilm).
+	durationMs, lengthMs int64
+	startMs              int64
+	width, height        int     // of its picture, as it is stored; 0 if it has none
+	clocks               []clock // what the reading can be followed by, the best first
+	tracks               []Track
+	attachments          []attachment
 }
+
+// isMP4 says whether the file is of the MP4 and QuickTime kind.
+func (f inventory) isMP4() bool { return slices.Contains(strings.Split(f.format, ","), "mp4") }
 
 // inspect asks ffprobe what subtitle tracks and attachments a file has.
 // The path is one argument, after fixed options.
@@ -586,7 +656,7 @@ func inspect(ctx context.Context, wait patience, ffprobe, file string) (inventor
 	}
 	out, err := inTime(ctx, wait.look, func(ctx context.Context) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, ffprobe, append([]string{"-v", "error", "-print_format", "json",
-			"-show_entries", "format=start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition"}, onefile.Film(file)...)...)
+			"-show_entries", "format=format_name,start_time,duration:stream=codec_type,codec_name,sample_rate,width,height,duration,extradata_size:stream_tags:stream_disposition"}, onefile.Film(file)...)...)
 		hideWindow(cmd)
 		cmd.WaitDelay = wait.stop
 		out, err := cmd.Output()
@@ -648,6 +718,7 @@ func (s stream) lengthMs() int64 {
 func parseInspection(out []byte) (inventory, error) {
 	var raw struct {
 		Format struct {
+			Name      string `json:"format_name"`
 			StartTime string `json:"start_time"`
 			Duration  string `json:"duration"`
 		} `json:"format"`
@@ -656,8 +727,9 @@ func parseInspection(out []byte) (inventory, error) {
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return inventory{}, fmt.Errorf("the film could not be inspected: %w", err)
 	}
-	f := inventory{durationMs: seconds(raw.Format.Duration), startMs: seconds(raw.Format.StartTime)}
-	f.clocks = clocksOf(raw.Streams, f.durationMs)
+	f := inventory{format: raw.Format.Name, durationMs: seconds(raw.Format.Duration), startMs: seconds(raw.Format.StartTime)}
+	f.lengthMs = lengthOfFilm(raw.Streams, f.durationMs)
+	f.clocks = clocksOf(raw.Streams, f.lengthMs)
 	for _, s := range raw.Streams {
 		switch s.CodecType {
 		case "video":

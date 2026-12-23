@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,10 +49,14 @@ var ErrNotExtracted = errors.New("the subtitles of this film have not been taken
 // ErrBusy means a run for the same folder is still going.
 var ErrBusy = errors.New("the subtitles of this film are being taken out right now")
 
-// ErrNotReadThrough means the film could not be read to its end: its file
-// stops before the film does (a copy that was broken off), or the drive it
-// is on stopped answering. Nothing is kept of such a run. It is worth
-// trying again later, when the file is whole or the drive is back.
+// ErrNotReadThrough means the film's file could not be read to its end: the
+// drive it is on failed or stopped answering, the file changed while it was
+// being read (it is still being copied to its place), or it ends before
+// there is anything of the film in it. Nothing is kept of such a run. It is
+// worth trying again later, when the drive is back or the file has arrived.
+//
+// (A file that ends before the film does is not a case of this. What there
+// is of such a film is taken out, and Result.EndMissing is set.)
 var ErrNotReadThrough = errors.New("the film could not be read to its end")
 
 // Each folder has one run at a time: two would write the same files.
@@ -81,8 +86,8 @@ var (
 // When ctx ends, ffmpeg is stopped and nothing is kept. In every case
 // where an error is returned the folder has no index, not even that of an
 // earlier run, and Load says ErrNotExtracted: a run counts only when ffmpeg
-// read the film to its end (ErrNotReadThrough if it could not), ended well,
-// and every file it was to write is there and complete. (There are two
+// read the film's file to its end (ErrNotReadThrough if it could not), ended
+// well, and every file it was to write is there and complete. (There are two
 // exceptions. With ErrBusy the folder is another run's, and what becomes of
 // it is that one's matter. And if this PC refuses to remove the earlier
 // index, that is the error, and the index is still there.)
@@ -100,9 +105,10 @@ type extraction struct {
 	// reported is the last percentage that was passed on, so that the next
 	// is always higher, also when the film has to be read more than once.
 	reported int
-	// missingMs is how much of the film there was nothing of when it was
-	// read (see Result.MissingMs).
-	missingMs int64
+	// What was found out about the film's file, in any of the readings of it
+	// (see Result, where they are explained).
+	endMissing, fileDamaged bool
+	missingMs               int64
 	// wait is how long is waited for a program or a drive that hangs. Tests
 	// set it, so as not to have to wait for minutes.
 	wait patience
@@ -326,6 +332,7 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 	if err != nil {
 		return Result{}, err
 	}
+	e.endMissing = before.lacks != ""
 	seen, err := inspect(ctx, e.wait, e.tools.FFprobe, film)
 	if err != nil {
 		return Result{}, err
@@ -363,14 +370,15 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 		// before whatever went wrong in the reading, which it explains.)
 		if after, lerr := e.lookAt(ctx, film, false); lerr != nil {
 			return Result{}, lerr
-		} else if after != before {
+		} else if after.size != before.size || after.changed != before.changed {
 			return Result{}, fmt.Errorf("%w: its file changed while it was being read", ErrNotReadThrough)
 		}
 		if err != nil {
 			return Result{}, err
 		}
-		res.MissingMs = e.missingMs
+		res.MissingMs, res.FileDamaged = e.missingMs, e.fileDamaged
 	}
+	res.EndMissing = e.endMissing
 	var ready []string
 	for _, t := range res.Tracks {
 		if t.Done {
@@ -422,13 +430,15 @@ func (e *extraction) run(ctx context.Context) (res Result, err error) {
 // fileIs is what a film's file was like when it was looked at.
 type fileIs struct {
 	size    int64
-	changed int64 // when it was last changed, in billionths of a second
+	changed int64  // when it was last changed, in billionths of a second
+	lacks   string // why it cannot be all of the film, if that was asked and is so
 }
 
 // lookAt looks at the film's file, before and after it is read. With judge
 // set it is also asked whether the file can be all of the film (see
-// unfinished). A file that is not there, or is no ordinary file, is not
-// judged: ffprobe says better what is wrong with it.
+// stopsEarly), and it is an error if the end of it cannot be read. A file
+// that is not there, or is no ordinary file, is not judged: ffprobe says
+// better what is wrong with it.
 func (e *extraction) lookAt(ctx context.Context, film string, judge bool) (fileIs, error) {
 	is, err := inTime(ctx, e.wait.look, func(context.Context) (fileIs, error) {
 		st, err := os.Stat(film)
@@ -437,8 +447,8 @@ func (e *extraction) lookAt(ctx context.Context, film string, judge bool) (fileI
 		}
 		is := fileIs{size: st.Size(), changed: st.ModTime().UnixNano()}
 		if judge {
-			if why := stopsEarly(film); why != "" {
-				return is, fmt.Errorf("%w: %s", ErrNotReadThrough, why)
+			if is.lacks = stopsEarly(film); is.lacks == noEnd {
+				return is, fmt.Errorf("%w: %s", ErrNotReadThrough, noEnd)
 			}
 		}
 		return is, nil
@@ -716,7 +726,7 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 	// Should anything keep ffmpeg's output open after it has ended, it is
 	// not waited for for ever.
 	cmd.WaitDelay = e.wait.stop
-	said := &heard{}
+	said := &heard{reader: seen.format}
 	cmd.Stderr = said
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -726,7 +736,7 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 	var timed bool
 	var passed tally
 	files, reported := j.files(), e.reported
-	err = e.wait.attend(ctx, cmd, e.wait.most(seen.durationMs),
+	err = e.wait.attend(ctx, cmd, e.wait.most(seen.lengthMs),
 		func(say func(int)) {
 			reachedMs, missingMs, timed = follow(io.TeeReader(out, &passed), seen, j, reported, say)
 		},
@@ -759,28 +769,49 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 	// says what stopped it and makes do with what it has, and every file
 	// it wrote is in good form as far as it goes. So what it said is
 	// looked at.
-	if failure := said.readFailure(); failure != "" {
-		return fmt.Errorf("%w: %s", ErrNotReadThrough, pathless(failure, film))
+	found := said.remarks()
+	if found.failed != "" {
+		return fmt.Errorf("%w: %s", ErrNotReadThrough, pathless(found.failed, film))
 	}
-	// Its wording for that has changed before and will again. So a
-	// complaint of any kind counts as that one if the reading also stopped
-	// well short of the length the film says it has, or the track that is
-	// followed, if the film says how long that is.
-	//
-	// The clock alone is not gone by. A film can be shorter than it says
-	// without anything being wrong with it: its length is that of its
-	// longest track, a single stray caption far past the end among them,
-	// and the clock is only one of its tracks.
-	lengthMs := j.clock.lengthMs
-	if lengthMs <= 0 {
-		lengthMs = seen.durationMs
+	if !j.reads() {
+		return nil
 	}
-	if j.reads() && timed && lengthMs > 0 && said.String() != "" {
-		if short := lengthMs - (reachedMs - seen.startMs); short > max(10000, lengthMs/50) {
+	e.endMissing = e.endMissing || found.ended
+	if e.endMissing {
+		// It was read as far as it goes, and that is a result, if that is
+		// anywhere at all.
+		if j.clock.kind != clockNone && !timed {
+			return fmt.Errorf("%w: there is nothing of the film in its file yet", ErrNotReadThrough)
+		}
+	} else if length := j.clock.lengthMs; timed && length > 0 && said.String() != "" {
+		// ffmpeg's wording for a drive that fails has changed before and will
+		// again. So a complaint of any kind counts as that one if the reading
+		// also stopped well short of the length of the track it is followed
+		// by. (The film's own word for that track is taken, and no more than
+		// the film says of itself. Where it says nothing of the track nothing
+		// is made of this: a film's length alone can be that of a single
+		// stray caption far past its end.)
+		//
+		// The clock alone is not gone by. A track can be shorter than it says
+		// without anything being wrong with the film.
+		if seen.durationMs > 0 {
+			length = min(length, seen.durationMs)
+		}
+		if short := length - (reachedMs - seen.startMs); short > max(10000, length/50) {
 			return fmt.Errorf("%w: reading stopped %d seconds before the end: %s", ErrNotReadThrough, short/1000, pathless(said.String(), film))
 		}
 	}
-	e.missingMs = max(e.missingMs, missingMs)
+	if found.odd || found.overlong && !e.endMissing {
+		e.fileDamaged = true
+		// Only now does a stretch that there was nothing of count as missing.
+		// Any track can pause in a film that is in good order: sound where
+		// two clips were put together of which one has none, a picture while
+		// nothing moves. And never in an MP4: that has its times in a place
+		// of their own, so that they are all there whatever else is not.
+		if !seen.isMP4() {
+			e.missingMs = max(e.missingMs, missingMs)
+		}
+	}
 	return nil
 }
 
@@ -789,7 +820,8 @@ func (e *extraction) convert(ctx context.Context, j job, seen inventory, film, w
 // what was reported before. The numbers are the times of the film's own
 // clock in thousandths of a second. It returns the latest of them, if there
 // was one, and how much of the film the clock went past in jumps, because
-// there was nothing of the track that is followed.
+// there was nothing of the track that is followed. (A jump that is too long
+// for that is another matter: see maxHoleMs.)
 func follow(out io.Reader, seen inventory, j job, reported int, say func(percent int)) (reachedMs, missingMs int64, timed bool) {
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
@@ -798,16 +830,16 @@ func follow(out io.Reader, seen inventory, j job, reported int, say func(percent
 			continue // the heading
 		}
 		if !timed || ms > reachedMs {
-			if timed && ms-reachedMs > j.clock.gapMs() {
-				missingMs += ms - reachedMs
+			if gap := ms - reachedMs; timed && gap > j.clock.gapMs() && gap <= maxHoleMs {
+				missingMs += gap
 			}
 			reachedMs, timed = ms, true
 		}
-		if !j.reads() || seen.durationMs <= 0 {
+		if !j.reads() || seen.lengthMs <= 0 {
 			continue // still read, so that ffmpeg is never kept waiting
 		}
 		// 100 is kept for "finished and in place".
-		if percent := int(min(max((ms-seen.startMs)*100/seen.durationMs, 0), 99)); percent > reported {
+		if percent := int(min(max((ms-seen.startMs)*100/seen.lengthMs, 0), 99)); percent > reported {
 			reported = percent
 			say(percent)
 		}
@@ -941,23 +973,40 @@ func sized(dir, name string, size int64) bool {
 }
 
 // heard is what ffmpeg wrote to its error output: the last part of it, for
-// saying what went wrong, and whether any of it said that the film could
-// not be read.
+// saying what went wrong, and what any of it said about reading the film.
 type heard struct {
+	reader string // the kind of file that is read, as ffmpeg names it
 	mu     sync.Mutex
 	n      int64 // how much it was in all
 	b      []byte
 	cut    bool   // the beginning has been dropped
 	line   []byte // the line that is being written
-	failed string // the first line that says reading failed
+	about  remarks
 }
 
-// What ffmpeg says, at one place or another, when reading a film fails or
-// the file ends before it should. The first is said by ffmpeg itself
-// whatever the kind of file, with the reason after it ("Input/output
-// error", "Connection timed out"); the others by its readers of MKV and
-// MP4 files.
-var readFailures = []string{"error during demuxing", "error retrieving a packet from demuxer", "read error", "file ended prematurely", "partial file", "input/output error"}
+// remarks is what ffmpeg said about the reading of the film.
+type remarks struct {
+	failed   string // the first line that says it could not be read, or ""
+	ended    bool   // the file ends before the film does
+	overlong bool   // something in it is longer than what is left of the file
+	odd      bool   // something else is wrong with the file
+}
+
+// What ffmpeg says, at one place or another, when reading a film fails. The
+// first is said by ffmpeg itself whatever the kind of file, with the reason
+// after it ("Input/output error", "Connection timed out"); the others by its
+// readers of the kinds of file there are.
+var readFailures = []string{"error during demuxing", "error retrieving a packet from demuxer", "read error", "input/output error"}
+
+// What its readers of MKV and MP4 files say when the file ends before the
+// film does. (Both converters were given such films cut at a hundred places.
+// None of the words above came up.)
+var earlyEnds = []string{"file ended prematurely", "partial file"}
+
+// What it says, without saying who, when something in a film is longer than
+// all that is left of its file: the last thing there is of a film that
+// lacks its end, or one whose length is damaged.
+const tooLong = "truncating packet of size"
 
 func (h *heard) Write(p []byte) (int, error) {
 	h.mu.Lock()
@@ -982,26 +1031,38 @@ func (h *heard) Write(p []byte) (int, error) {
 }
 
 // look takes in the line that has just been written.
+//
+// Most of what ffmpeg remarks on says nothing about what it copies: to find
+// out what a film holds it tries to decode the beginning of each track, and
+// of a recording that begins in the middle of a picture it says a good deal
+// then. What counts is what it says as the reader of the film. Such a line
+// begins with the name of the kind of file ("[matroska,webm @ "), and with
+// the converter that ships with the number of the file too ("[in#0/").
 func (h *heard) look() {
-	if h.failed == "" {
-		low := strings.ToLower(string(h.line))
-		for _, words := range readFailures {
-			if strings.Contains(low, words) {
-				h.failed = strings.TrimSpace(string(h.line))
-				break
-			}
-		}
-	}
+	line := strings.TrimSpace(string(h.line))
 	h.line = h.line[:0]
+	low := strings.ToLower(line)
+	says := func(words string) bool { return strings.Contains(low, words) }
+	switch {
+	case slices.ContainsFunc(readFailures, says):
+		if h.about.failed == "" {
+			h.about.failed = line
+		}
+	case slices.ContainsFunc(earlyEnds, says):
+		h.about.ended = true
+	case says(tooLong):
+		h.about.overlong = true
+	case strings.HasPrefix(line, "[in#0"), h.reader != "" && strings.HasPrefix(line, "["+h.reader+" @ "):
+		h.about.odd = true
+	}
 }
 
-// readFailure returns the line in which ffmpeg said it could not read the
-// film, or "".
-func (h *heard) readFailure() string {
+// remarks returns what ffmpeg said about the reading of the film.
+func (h *heard) remarks() remarks {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.look() // a last line that was not ended
-	return h.failed
+	return h.about
 }
 
 func (h *heard) total() int64 {

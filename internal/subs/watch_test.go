@@ -152,7 +152,10 @@ func TestAReadingThatNeverComesToAnEndIsEnded(t *testing.T) {
 		t.Errorf("30 looks, one every %v, took %v", wait.tick, took)
 	}
 
-	for lengthMs, want := range map[int64]time.Duration{0: 6 * time.Hour, 60000: time.Hour, 30 * 60000: time.Hour, 31 * 60000: 62 * time.Minute, 180 * 60000: 6 * time.Hour, -5: 6 * time.Hour} {
+	for lengthMs, want := range map[int64]time.Duration{0: 6 * time.Hour, 60000: time.Hour, 30 * 60000: time.Hour, 31 * 60000: 62 * time.Minute, 180 * 60000: 6 * time.Hour, -5: 6 * time.Hour,
+		// A film that says it is seven weeks long, and one that says more than
+		// can be reckoned with.
+		4295079395: 48 * time.Hour, 1e15: 48 * time.Hour} {
 		if got := time.Duration(usualPatience.most(lengthMs)) * usualPatience.tick; got != want {
 			t.Errorf("a film of %d minutes may take %v, want %v", lengthMs/60000, got, want)
 		}
