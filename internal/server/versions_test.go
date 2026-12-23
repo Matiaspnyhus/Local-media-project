@@ -69,7 +69,7 @@ func b2i(v bool) int {
 // inspected records what the inspector found in one of the two copies.
 func (v versionsEnv) inspected(t *testing.T, size, container string, rows ...string) {
 	t.Helper()
-	v.s.db.Exec(`UPDATE files SET probed=1, container=?, duration_ms=? WHERE id=?`, container, versionLength[size], v.file[size])
+	v.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container=?, duration_ms=? WHERE id=?`, container, versionLength[size], v.file[size])
 	for i, row := range rows {
 		if _, err := v.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,bit_depth,width,height,is_default,is_forced,is_commentary,language,title) VALUES(?,?,`+row+`)`, v.file[size], i); err != nil {
 			t.Fatal(err)

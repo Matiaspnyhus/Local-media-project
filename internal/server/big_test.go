@@ -64,7 +64,7 @@ func TestBigLibrary(t *testing.T) {
 		t.Fatalf("rescan: %+v %v (made %d)", res, err, made)
 	}
 	// As if every file had been inspected: an MKV with H.264 and AAC.
-	e.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=2700000`)
+	e.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=2700000`)
 	e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,bit_depth,is_default) SELECT id,0,'video','h264',8,1 FROM files`)
 	e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,is_default) SELECT id,1,'audio','aac',1 FROM files`)
 	e.do("POST", "/api/capabilities", remote, c, map[string]any{

@@ -205,7 +205,7 @@ func TestWithoutAConverterNothingPretendsToConvert(t *testing.T) {
 	film := e.firstItem(c, "Some Movie")
 	var fileID string
 	e.s.db.QueryRow(`SELECT f.id FROM files f JOIN versions v ON v.id=f.version_id WHERE v.item_id=?`, film).Scan(&fileID)
-	e.s.db.Exec(`UPDATE files SET probed=1, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
+	e.s.db.Exec(`UPDATE files SET probed=1, probed_size=size, probed_mtime=mtime, container='matroska', duration_ms=5400000 WHERE id=?`, fileID)
 	e.s.db.Exec(`INSERT INTO streams(file_id,idx,kind,codec,bit_depth,is_default,language) VALUES(?,0,'video','h264',8,1,''),(?,1,'audio','aac',0,1,'eng'),(?,2,'audio','aac',0,0,'nor')`, fileID, fileID, fileID)
 	e.do("POST", "/api/capabilities", remote, c, map[string]any{"containers": map[string]bool{"mp4": true, "matroska": true},
 		"video": map[string]bool{"h264": true}, "audio": map[string]bool{"aac": true}, "hls": true})

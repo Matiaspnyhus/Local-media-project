@@ -93,6 +93,22 @@ func streamOf(t *testing.T, e *env, listURL string, chunks ...string) string {
 	return joined
 }
 
+// chunksOf is how many seconds each chunk of a film's list is said to last.
+func chunksOf(t *testing.T, e *env, listURL string) (chunks []float64) {
+	t.Helper()
+	list := e.do("GET", listURL, remote, nil, nil).Body.String()
+	for _, m := range regexp.MustCompile(`#EXTINF:([0-9.]+)`).FindAllStringSubmatch(list, -1) {
+		long, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Error(err)
+		}
+		chunks = append(chunks, long)
+	}
+	return chunks
+}
+
+func chunkName(n int) string { return fmt.Sprintf("seg-%d.m4s", n) }
+
 // until waits for something to become true, for as long as a slow machine
 // may need.
 func until(t *testing.T, what string, ok func() bool) {
@@ -395,7 +411,8 @@ func TestAFilmWhosePictureCannotBeReadIsNotConverted(t *testing.T) {
 		t.Errorf("pressing Play again ran ffprobe %d more times", n-one)
 	}
 	// It is remembered for the file as it was. One that has changed since is
-	// looked at afresh, and so is any file once the while is over.
+	// looked at afresh, and so is any file once the while is over. (A changed
+	// file is inspected as well, which is one more run, and fails here too.)
 	path := filepath.Join(e.media, "Old Film (1999).mkv")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -404,19 +421,20 @@ func TestAFilmWhosePictureCannotBeReadIsNotConverted(t *testing.T) {
 	f.Write([]byte{0})
 	f.Close()
 	refused("after the file changed")
-	if n := ffprobe.runs(); n != 2*one {
-		t.Errorf("after the file changed ffprobe had run %d times in all, want %d", n, 2*one)
+	const inspected = 1
+	if n := ffprobe.runs(); n != 2*one+inspected {
+		t.Errorf("after the file changed ffprobe had run %d times in all, want %d", n, 2*one+inspected)
 	}
-	cv := e.s.helpers.convert
-	cv.factMu.Lock()
-	for id, fail := range cv.lookFails {
+	pictures := e.s.helpers.pictures
+	pictures.mu.Lock()
+	for id, fail := range pictures.fails {
 		fail.at = fail.at.Add(-5 * time.Minute) // the test moves the mark, not the clock
-		cv.lookFails[id] = fail
+		pictures.fails[id] = fail
 	}
-	cv.factMu.Unlock()
+	pictures.mu.Unlock()
 	refused("five minutes later")
-	if n := ffprobe.runs(); n != 3*one {
-		t.Errorf("five minutes later ffprobe had run %d times in all, want %d", n, 3*one)
+	if n := ffprobe.runs(); n != 3*one+inspected {
+		t.Errorf("five minutes later ffprobe had run %d times in all, want %d", n, 3*one+inspected)
 	}
 }
 
@@ -988,7 +1006,7 @@ func TestAFilmThatPlaysDoesNotWaitForTheConvertersAnswer(t *testing.T) {
 // finds what it found.
 func TestPlayDoesNotWaitWithoutEndForALookAtTheFilm(t *testing.T) {
 	takes(t, &playWait, time.Minute)
-	takes(t, &factLookLimit, 200*time.Millisecond)
+	takes(t, &filmLookLimit, 200*time.Millisecond)
 	e := newConvertEnv(t)
 	oldFilm(t, e, "Old Film (1999).mkv", "25")
 	c := e.setup()
@@ -1013,7 +1031,7 @@ func TestPlayDoesNotWaitWithoutEndForALookAtTheFilm(t *testing.T) {
 	// about the film, so that is not remembered as a film that cannot be
 	// read: the next Play looks again.
 	tooSlow("with a look that is given up")
-	factLookLimit, playWait = time.Minute, 50*time.Millisecond
+	filmLookLimit, playWait = time.Minute, 50*time.Millisecond
 	before := asleep.starts()
 	tooSlow("while the disk sleeps")
 	tooSlow("again") // which joins the same look
@@ -1027,6 +1045,62 @@ func TestPlayDoesNotWaitWithoutEndForALookAtTheFilm(t *testing.T) {
 	decode(t, w, &p)
 	if p.Plan.Method != "convert" || p.HLS == "" {
 		t.Errorf("play once the disk is awake: %s", w.Body)
+	}
+}
+
+// Two films on a disk that does not answer (a USB drive that has died, a
+// network folder whose PC is off) hold up only the films beside them. The
+// fault: they held both of the places there were for looking at films, so a
+// film on a healthy disk was refused as well, with a sentence that blamed the
+// disk it was on.
+func TestADiskThatDoesNotAnswerHoldsUpOnlyItsOwnFilms(t *testing.T) {
+	takes(t, &playWait, 200*time.Millisecond)
+	takes(t, &filmLookLimit, 10*time.Minute) // the looks at the first two go on for the whole test
+	e := newConvertEnv(t)
+	for _, title := range []string{"Stuck One", "Stuck Two", "Film Beside Them"} {
+		oldFilm(t, e, title+" (1999).mkv", "25")
+	}
+	c := e.setup()
+	elsewhere := t.TempDir()
+	makeFilm(t, filepath.Join(elsewhere, "Healthy Film (1999).mkv"), "320x180", "25", 14, "ac3")
+	if w := e.do("POST", "/api/libraries", remote, c, map[string]string{"folder": elsewhere}); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	settled(t, e)
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	notes := t.TempDir()
+	e.s.ffprobe = script(t, `case "$*" in *Stuck*)
+	echo stuck >> '`+notes+`/stuck'
+	while [ ! -e '`+notes+`/over' ]; do sleep 0.05; done ;;
+esac
+exec '`+e.s.ffprobe+`' "$@"`)
+	play := func(title string) *httptest.ResponseRecorder {
+		return e.do("POST", "/api/items/"+e.firstItem(c, title)+"/play", remote, c, nil)
+	}
+	for i, title := range []string{"Stuck One", "Stuck Two"} {
+		if w := play(title); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("play of a film on a disk that does not answer: %d %s", w.Code, w.Body)
+		}
+		until(t, title+" to be looked at", func() bool {
+			b, _ := os.ReadFile(filepath.Join(notes, "stuck"))
+			return bytes.Count(b, []byte("\n")) == i+1
+		})
+	}
+	// This one has not been looked at at all, so nothing is said about it.
+	w := play("Film Beside Them")
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), "still busy with other films") || strings.Contains(w.Body.String(), "disk") {
+		t.Errorf("play of a film whose turn has not come: %d %s", w.Code, w.Body)
+	}
+	playWait = time.Minute
+	for _, title := range []string{"Healthy Film", "Film Beside Them"} {
+		var p convertedAnswer
+		w = play(title)
+		decode(t, w, &p)
+		if w.Code != 200 || p.Plan.Method != "convert" || p.HLS == "" {
+			t.Errorf("play of %s: %d %s", title, w.Code, w.Body)
+		}
+		// The disk is back before the second of them is started.
+		os.WriteFile(filepath.Join(notes, "over"), nil, 0o600)
 	}
 }
 
@@ -1102,7 +1176,10 @@ func TestAMissingFilmIsNotLookedAt(t *testing.T) {
 // last noted it. The fault: a file replaced by another of the same name, and
 // played before the library had been looked over again, was converted by what
 // had been found out about the old one (its length, its size, its rate). The
-// list of cuts of a film that is only repackaged was kept the same way.
+// list of cuts of a film that is only repackaged was kept the same way, and
+// afterwards still had the old film's length: the end of a longer one came
+// in one huge chunk, and a shorter one had chunks at its end that do not
+// exist.
 func TestAReplacedFileIsPlayedAsItIsNow(t *testing.T) {
 	e := newConvertEnv(t)
 	converted, repackaged := filepath.Join(e.media, "Changing Film (2003).mkv"), filepath.Join(e.media, "Another Film (2004).mkv")
@@ -1113,32 +1190,53 @@ func TestAReplacedFileIsPlayedAsItIsNow(t *testing.T) {
 	makeFilm(t, converted, "320x180", "25", 14, "ac3")
 	inH264(repackaged, "320x180", "20")
 	c := e.setup()
-	e.s.InspectNow()
+	settled(t, e)
 	e.do("POST", "/api/capabilities", remote, c, chromeLike)
-	play := func(title, method string) (p convertedAnswer, chunks int) {
+	// play presses Play and reads the list of chunks it is given.
+	play := func(title, method string, seconds float64) (p convertedAnswer, chunks int) {
 		t.Helper()
+		var length struct{ DurationMs int64 }
 		w := e.do("POST", "/api/items/"+e.firstItem(c, title)+"/play", remote, c, nil)
 		decode(t, w, &p)
+		decode(t, w, &length)
 		if p.Plan.Method != method || p.HLS == "" {
 			t.Fatalf("play: %s", w.Body)
 		}
-		return p, strings.Count(e.do("GET", p.URL, remote, nil, nil).Body.String(), "#EXTINF")
+		listed, longest := 0.0, 0.0
+		for _, long := range chunksOf(t, e, p.URL) {
+			chunks, listed, longest = chunks+1, listed+long, max(longest, long)
+		}
+		if near := func(got float64) bool { return got > seconds-0.2 && got < seconds+0.2 }; !near(listed) || !near(float64(length.DurationMs)/1000) {
+			t.Errorf("%s is %g seconds long now; its chunks last %g seconds together, and the answer says %d ms", title, seconds, listed, length.DurationMs)
+		}
+		if longest > 9 {
+			t.Errorf("%s is %g seconds long now, and has a chunk of %g seconds", title, seconds, longest)
+		}
+		return p, chunks
 	}
-	p, chunks := play("Changing Film", "convert")
+	// Every chunk of a list is there, the last one too.
+	complete := func(p convertedAnswer, chunks int) {
+		t.Helper()
+		if w := e.do("GET", strings.TrimSuffix(p.URL, "index.m3u8")+chunkName(chunks-1), remote, nil, nil); w.Code != 200 || w.Body.Len() == 0 {
+			t.Errorf("the last of %d chunks: %d %s", chunks, w.Code, w.Body)
+		}
+		e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+	}
+	p, chunks := play("Changing Film", "convert", 14)
 	if chunks != 5 {
 		t.Fatalf("14 seconds cut every 3 should be 5 chunks, got %d", chunks)
 	}
 	e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
-	p, chunks = play("Another Film", "audio")
+	p, chunks = play("Another Film", "audio", 20)
 	if chunks != 4 {
 		t.Fatalf("20 seconds cut at about every 6 should be 4 chunks, got %d", chunks)
 	}
-	e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+	complete(p, chunks)
 
 	// The new files are half as large and shorter.
 	makeFilm(t, converted, "160x90", "25", 8, "ac3")
 	inH264(repackaged, "160x90", "8")
-	p, chunks = play("Changing Film", "convert")
+	p, chunks = play("Changing Film", "convert", 8)
 	if chunks != 3 {
 		t.Errorf("the film is now 8 seconds long, which is 3 chunks, and its list has %d", chunks)
 	}
@@ -1146,11 +1244,99 @@ func TestAReplacedFileIsPlayedAsItIsNow(t *testing.T) {
 		t.Errorf("the stream holds %q, want the new file's picture, 160 by 90", got)
 	}
 	e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
-	p, chunks = play("Another Film", "audio")
+	p, chunks = play("Another Film", "audio", 8)
 	if chunks != 2 {
 		t.Errorf("the repackaged film is now 8 seconds long, which is 2 chunks, and its list has %d", chunks)
 	}
-	e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+	complete(p, chunks)
+
+	// And these are longer than the first ones were.
+	inH264(repackaged, "160x90", "50")
+	p, chunks = play("Another Film", "audio", 50)
+	if chunks < 8 {
+		t.Errorf("the repackaged film is now 50 seconds long, and its list has %d chunks", chunks)
+	}
+	complete(p, chunks)
+}
+
+// The new file need not be made like the old one. Its format, its tracks and
+// its subtitles are what is in it now, too: the decision is made for those,
+// and the subtitles it offers are the ones that are fetched.
+func TestWhatIsInAReplacedFileIsReadWhenItIsPlayed(t *testing.T) {
+	e := newConvertEnv(t)
+	path := filepath.Join(e.media, "Changing Film (2003).mkv")
+	c := e.setup() // the film is not there yet
+	film := func(picture, sound string, sounds int, captions ...string) {
+		t.Helper()
+		args := []string{"-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=440:duration=12"}
+		if len(captions) > 0 {
+			srt := filepath.Join(t.TempDir(), "in.srt")
+			if err := os.WriteFile(srt, []byte(numbered(captions)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = append(args, "-i", srt, "-map", "2:s", "-c:s", "srt")
+		}
+		args = append(args, "-map", "0:v", "-c:v", picture, "-g", "50", "-pix_fmt", "yuv420p", "-c:a", sound)
+		for i := 0; i < sounds; i++ {
+			args = append(args, "-map", "1:a")
+		}
+		made(t, "make the film", append(args, path)...)
+	}
+	play := func() (p playAnswer) {
+		t.Helper()
+		decode(t, e.do("POST", "/api/items/"+e.firstItem(c, "Changing Film")+"/play", remote, c, nil), &p)
+		if p.HLS != "" {
+			e.do("POST", "/api/hls/"+p.HLS+"/stop", remote, c, nil)
+		}
+		return p
+	}
+	subtitle := func(p playAnswer) string {
+		t.Helper()
+		if len(p.Subtitles) != 1 {
+			t.Fatalf("the film has one subtitle, and Play offers %+v", p.Subtitles)
+		}
+		w := e.do("GET", p.Subtitles[0].URL, remote, c, nil)
+		if w.Code != 200 {
+			t.Errorf("the subtitle Play offers: %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+
+	film("libx264", "ac3", 1)
+	e.do("POST", "/api/libraries/scan", remote, c, nil)
+	settled(t, e)
+	e.do("POST", "/api/capabilities", remote, c, chromeLike)
+	if p := play(); p.Plan.Method != "audio" || len(p.Audio) != 1 || len(p.Subtitles) != 0 {
+		t.Fatalf("the first film: %+v", p)
+	}
+	// From here on the library is not looked over again.
+	film("libx264", "ac3", 2, "The words of the second film")
+	p := play()
+	if p.Plan.Method != "audio" || len(p.Audio) != 2 {
+		t.Errorf("a film with two sound tracks: %+v", p)
+	}
+	if text := subtitle(p); !strings.Contains(text, "The words of the second film") {
+		t.Errorf("the second film's subtitle: %q", text)
+	}
+	film("mpeg4", "ac3", 1, "Other words, in the third")
+	if p = play(); p.Plan.Method != "convert" || len(p.Audio) != 1 {
+		t.Errorf("a film in a format no browser plays: %+v", p)
+	}
+	if text := subtitle(p); !strings.Contains(text, "Other words, in the third") {
+		t.Errorf("the third film's subtitle: %q", text)
+	}
+	film("libx264", "aac", 1)
+	if p = play(); p.Plan.Method != "direct" || !strings.HasPrefix(p.URL, "/stream/") || p.HLS != "" {
+		t.Errorf("a film that plays as it is: %+v", p)
+	}
+	// One that cannot be read is played by what was known before, as every
+	// broken file is.
+	if err := os.WriteFile(path, []byte("no film at all"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p = play(); p.Plan.Method != "audio" || p.HLS == "" {
+		t.Errorf("a file that is no film: %+v", p)
+	}
 }
 
 // A picture that is no larger than the setting's frame arrives at its own
