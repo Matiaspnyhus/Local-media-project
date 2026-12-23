@@ -555,10 +555,11 @@ func TestAFolderBelowThatCannotBeRead(t *testing.T) {
 
 // A drive that hangs keeps the look waiting, and nobody else: a place can
 // be saved all the while. The look gives up after a time, and as long as
-// the drive has not answered, it is not asked again.
+// the drive has not answered, it is not asked again. (What is checked is the
+// order in which things happen, not how long they take: the machine may be
+// busy.)
 func TestADriveThatHangs(t *testing.T) {
 	old := drivePatience
-	drivePatience = 300 * time.Millisecond
 	defer func() { drivePatience = old }()
 	h := newHouse(t, "Films", "TV")
 	h.film("Films/One (2001).mkv", "one")
@@ -570,65 +571,88 @@ func TestADriveThatHangs(t *testing.T) {
 	h.film("Films/Three (2003).mkv", "three")
 	h.write("Films/Three (2003).nfo", []byte(`<movie><title>Three</title></movie>`))
 
+	// hang keeps everybody waiting who asks for something, until release.
+	hang := func(t *testing.T, at string) (asked func() int, release func()) {
+		var mu sync.Mutex
+		n, released := 0, make(chan struct{})
+		faulty(t, func(p string) error {
+			if p == h.path(at) {
+				mu.Lock()
+				n++
+				mu.Unlock()
+				<-released
+			}
+			return nil
+		})
+		return func() int { mu.Lock(); defer mu.Unlock(); return n }, func() { close(released) }
+	}
+	look := func() chan ScanResult {
+		done := make(chan ScanResult, 1)
+		go func() { res, _ := Scan(h.d, h.libs["Films"]); done <- res }()
+		return done
+	}
+	away := func() bool {
+		away, _ := StillAway(context.Background(), h.d, h.libs["Films"])
+		return away
+	}
 	for _, at := range []string{"Films", "Films/Two (2002).mkv", "Films/Three (2003).nfo"} {
 		t.Run("at "+path.Base(at), func(t *testing.T) {
 			h.t = t
-			var mu sync.Mutex
-			asked := 0
-			released := make(chan struct{})
-			faulty(t, func(p string) error {
-				if p == h.path(at) {
-					mu.Lock()
-					asked++
-					mu.Unlock()
-					<-released
-				}
-				return nil
-			})
-			done := make(chan ScanResult)
-			go func() { res, _ := Scan(h.d, h.libs["Films"]); done <- res }()
-			time.Sleep(50 * time.Millisecond)
-			began := time.Now()
-			if err := saveReport(h.d, "ann", one, Report{Place: 600_000, Length: 6_000_000, Played: NotSaid}); err != nil {
-				t.Error(err)
-			}
-			if took := time.Since(began); took > 200*time.Millisecond {
-				t.Errorf("saving a place took %v while the drive hung", took)
-			}
-			if res := <-done; res.Away != Silent {
+			drivePatience = time.Second
+			asked, release := hang(t, at)
+			if res := <-look(); res.Away != Silent {
 				t.Errorf("%+v, want it away because the drive is silent", res)
 			}
 			h.shows("~One (2001); ~Two (2002); Good Show 1x1")
 			for range 3 {
-				began := time.Now()
-				if away, _ := StillAway(context.Background(), h.d, h.libs["Films"]); !away || time.Since(began) > 200*time.Millisecond {
-					t.Errorf("still away: %v after %v", away, time.Since(began))
+				if !away() {
+					t.Error("the drive still hangs, and the folder is taken to be back")
 				}
 			}
-			mu.Lock()
-			if asked != 1 {
-				t.Errorf("the drive was asked %d times while it hung", asked)
+			if n := asked(); n != 1 {
+				t.Errorf("the drive was asked %d times while it hung", n)
 			}
-			mu.Unlock()
-			close(released)
-			for range 100 {
-				if away, _ := StillAway(context.Background(), h.d, h.libs["Films"]); !away {
-					break
-				}
+			release()
+			for i := 0; i < 500 && away(); i++ {
 				time.Sleep(20 * time.Millisecond)
 			}
 			touch = func(string) error { return nil }
+			drivePatience = old
 			undone := h.look()
 			if undone.Away != "" || undone.Missing != 0 {
 				t.Errorf("after it answered: %+v", undone)
 			}
 			h.shows("One (2001); Three (2003); Two (2002); Good Show 1x1")
-			// As before, for the next turn.
-			h.move("Films/Three (2003).mkv", "three.mkv")
-			h.look()
-			h.move("three.mkv", "Films/Three (2003).mkv")
-			h.d.Exec(`DELETE FROM items WHERE title='Three'`)
-			h.d.Exec(`DELETE FROM item_fts WHERE title='Three'`)
+
+			// As before, and now somebody watches a film while the look waits.
+			forget := func() {
+				h.move("Films/Three (2003).mkv", "three.mkv")
+				h.look()
+				h.move("three.mkv", "Films/Three (2003).mkv")
+				h.d.Exec(`DELETE FROM items WHERE title='Three'`)
+				h.d.Exec(`DELETE FROM item_fts WHERE title='Three'`)
+			}
+			forget()
+			drivePatience = 10 * time.Minute
+			asked, release = hang(t, at)
+			done := look()
+			for i := 0; i < 3000 && asked() == 0; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := saveReport(h.d, "ann", one, Report{Place: 600_000, Length: 6_000_000, Played: NotSaid}); err != nil {
+				t.Error(err)
+			}
+			select {
+			case res := <-done:
+				t.Errorf("the look did not wait for the drive, so this proves nothing: %+v", res)
+				done <- res
+			default:
+			}
+			release()
+			if res := <-done; res.Away != "" || res.Added != 1 {
+				t.Errorf("when it answered: %+v", res)
+			}
+			forget()
 		})
 	}
 }

@@ -216,6 +216,7 @@ func TestADriveThatHangsWhileFilesAreInspected(t *testing.T) {
 		t.Errorf("it took %v", took)
 	}
 	close(released)
+	inspectPatience = old // on a busy machine a file takes longer than that
 	for range 200 {
 		touch = func(string) error { return nil }
 		if h.inspect(ff, "v1"); h.pending() == "0 to do, 0 failed" {

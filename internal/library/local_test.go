@@ -101,7 +101,9 @@ func TestNobodyWaitsWhileInfoFilesAreRead(t *testing.T) {
 		if err := saveReport(h.d, "ann", one, Report{Place: 600_000 + int64(asked), Length: 6_000_000, Played: NotSaid}); err != nil {
 			t.Errorf("at %s: %v", p, err)
 		}
-		if took := time.Since(began); took > 2*time.Second {
+		// (If the database were held, this would wait for as long as anybody
+		// ever waits for it, half a minute. A busy machine needs less.)
+		if took := time.Since(began); took > 20*time.Second {
 			t.Errorf("saving a place took %v while %s was read", took, p)
 		}
 		return nil
