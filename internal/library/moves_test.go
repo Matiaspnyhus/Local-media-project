@@ -452,6 +452,36 @@ func TestWhatPeopleDoWithFiles(t *testing.T) {
 				h.marked(map[string]string{"ann Films/One (2001).mkv": "watched", "ann Films/Zebra (2003).mkv": "watched"})
 			}
 		}},
+		{"two films change names, and one is given another, while a folder cannot be read", films, func(h *house) {
+			h.film("Films/a/One (2001).mkv", "one")
+			h.film("Films/Two (2002).mkv", "two")
+			h.look()
+			h.watch("ann", "Films/Two (2002).mkv")
+			h.move("Films/a/One (2001).mkv", "Films/Three (2003).mkv")
+			h.move("Films/Two (2002).mkv", "Films/a/One (2001).mkv")
+			h.unread("Films/a")
+			h.look()
+			h.unread("")
+			h.look()
+			h.shows("One (2001); Three (2003)")
+			h.marked(map[string]string{"ann Films/a/One (2001).mkv": "watched"})
+		}},
+		{"the same, and there is a copy as well", films, func(h *house) {
+			h.film("Films/a/One (2001).mkv", "one")
+			h.film("Films/Two (2002).mkv", "two")
+			h.look()
+			h.watch("ann", "Films/Two (2002).mkv")
+			h.move("Films/a/One (2001).mkv", "Films/Three (2003).mkv")
+			h.move("Films/Two (2002).mkv", "Films/a/One (2001).mkv")
+			h.copy("Films/a/One (2001).mkv", "Films/Four (2004).mkv", true)
+			h.unread("Films/a")
+			h.look()
+			h.unread("")
+			h.look()
+			h.shows("Four (2004) [2]; Three (2003)")
+			h.finds("one", 1)
+			h.marked(map[string]string{"ann Films/a/One (2001).mkv": "watched", "ann Films/Four (2004).mkv": "watched"})
+		}},
 		{"another program has the file open", both, func(h *house) {
 			h.film("Films/One (2001).mkv", "one")
 			h.film("Films/Two (2002).mkv", "two")

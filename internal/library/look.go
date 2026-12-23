@@ -145,6 +145,7 @@ type spot struct {
 	over  *entry   // the entry that had this path until now, and has no other
 	entry *entry   // the one for this path after the look
 	other bool     // the entry stays, but its content is certainly not what it was
+	old   printed  // and this is what it was
 	left  string   // the library folder (its path) that it was moved from, if there may be more to find there: another file in its place, or the one that was there after all
 	at0   string   // where it was there
 }
