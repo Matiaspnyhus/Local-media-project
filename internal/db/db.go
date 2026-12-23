@@ -247,25 +247,36 @@ func SchemaVersion() int { return len(migrations) }
 
 // Open opens (creating if needed) the database in dataDir and brings its
 // schema up to date, backing the file up first when an upgrade is needed.
+// A database that is damaged, or empty while there are copies of it, is
+// put aside first and the newest good copy used (see copies.go).
 func Open(dataDir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, FileName)
+	note, err := mend(dataDir, path, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	// WAL lets readers carry on while one writer writes. Every transaction
 	// takes the write lock at its start (_txlock=immediate) and waits its
 	// turn (busy_timeout), so two writers queue instead of failing.
-	dsn := "file:" + filepath.ToSlash(path) +
-		"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(30000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
-	d, err := sql.Open("sqlite", dsn)
+	d, err := sql.Open("sqlite", address(path,
+		"_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(30000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"))
 	if err != nil {
 		return nil, err
 	}
 	// A few connections: a long scan no longer makes every page wait.
 	d.SetMaxOpenConns(4)
 	d.SetMaxIdleConns(4)
-	if err := migrate(d, dataDir); err != nil {
+	if err = migrate(d, dataDir); err == nil && note != nil {
+		err = note.keep(d)
+	}
+	if err != nil {
 		d.Close()
+		if Cause(err) == Damaged {
+			return nil, fmt.Errorf("the file that holds the list of your films and what has been watched is damaged, and there is no good copy of it.\n\nIt is %s\n\nIt has not been changed. If you move it somewhere else, Local Media starts as if it were new: your films are not touched, but the accounts and what has been watched have to start over. (%w)", path, err)
+		}
 		return nil, err
 	}
 	return d, nil
@@ -306,19 +317,4 @@ func migrate(d *sql.DB, dataDir string) error {
 		}
 	}
 	return nil
-}
-
-// Backup writes a consistent copy of the database into dataDir/backups and
-// returns its path.
-func Backup(d *sql.DB, dataDir string, schema int) (string, error) {
-	dir := filepath.Join(dataDir, "backups")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	name := fmt.Sprintf("localmedia-schema%d-%s.db", schema, time.Now().UTC().Format("20060102-150405"))
-	out := filepath.Join(dir, name)
-	if _, err := d.Exec(`VACUUM INTO ?`, filepath.ToSlash(out)); err != nil {
-		return "", err
-	}
-	return out, nil
 }
