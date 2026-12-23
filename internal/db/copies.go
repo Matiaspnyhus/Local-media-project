@@ -47,11 +47,19 @@ func Backup(d *sql.DB, dataDir string, schema int) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	out := filepath.Join(dir, fmt.Sprintf("localmedia-schema%d-%s.db", schema, time.Now().UTC().Format(stampStyle)))
-	if err := copyInto(d, out); err != nil {
-		return "", err
+	// A copy never takes the place of another. (The program can be started
+	// twice within a second, when an upgrade fails.)
+	for at := time.Now().UTC(); ; at = at.Add(time.Second) {
+		out := filepath.Join(dir, fmt.Sprintf("localmedia-schema%d-%s.db", schema, at.Format(stampStyle)))
+		if _, err := os.Lstat(out); err == nil {
+			continue
+		}
+		if err := copyInto(d, out); err != nil {
+			os.Remove(out) // what there is of it, when the disk is full
+			return "", err
+		}
+		return out, nil
 	}
-	return out, nil
 }
 
 // copyInto writes a copy of the database to a new file. By SQLite's own

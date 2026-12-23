@@ -240,6 +240,74 @@ UPDATE files SET probed_size = -1 WHERE probed = 1 AND (
     OR id IN (SELECT file_id FROM streams WHERE kind = 'video' AND codec IN ('vp8','vp9','av1'))))
   OR (container IN ('mp4','mov') AND id IN (SELECT file_id FROM streams WHERE kind = 'video' AND codec = 'hevc')));
 `,
+	// 7: the library never loses or forgets anything.
+	`
+-- A library folder whose drive is not there, does not answer or cannot be
+-- read is "away": its films stay in the lists, and what is known of them
+-- stays as it was. away_since is 0 while the folder can be read.
+ALTER TABLE libraries ADD COLUMN away_since INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE libraries ADD COLUMN away_why TEXT NOT NULL DEFAULT '';
+-- Windows: the serial number of the drive the folder is on, by which the
+-- drive is found again when it comes back under another letter.
+ALTER TABLE libraries ADD COLUMN drive_serial TEXT NOT NULL DEFAULT '';
+
+-- away: the folder this file is in could not be read when it was last
+-- looked for. That is not the same as missing, which says that its folder
+-- was read and the file was not in it.
+ALTER TABLE files ADD COLUMN away INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX files_away ON files(library_id) WHERE away = 1;
+-- The size and date the file had when its fingerprint was taken. If they
+-- are not those of the file now, it has to be taken again. (No row has them
+-- yet, so every fingerprint is taken again once: the first versions took
+-- none, and later ones kept the old one of a file that had changed.)
+ALTER TABLE files ADD COLUMN print_size INTEGER NOT NULL DEFAULT -1;
+ALTER TABLE files ADD COLUMN print_mtime INTEGER NOT NULL DEFAULT -1;
+-- A file that could not be inspected is tried again: how often it has been,
+-- when the next time is, and which version of the program tried last.
+-- (Those that earlier versions gave up on have 0 here: they are due.)
+ALTER TABLE files ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN tried_by TEXT NOT NULL DEFAULT '';
+
+-- Whether a film, an episode or a show can be played: 0 = none of its files
+-- is there any more, 1 = yes, 2 = not now, all its files are away.
+ALTER TABLE items ADD COLUMN presence INTEGER NOT NULL DEFAULT 0;
+UPDATE items SET presence = 1 WHERE EXISTS (
+  SELECT 1 FROM versions v JOIN files f ON f.version_id = v.id WHERE v.item_id = items.id AND f.missing = 0);
+UPDATE items SET presence = 1 WHERE kind = 'show' AND id IN (SELECT show_id FROM items WHERE kind = 'episode' AND presence = 1);
+
+-- What is known of one item is looked up when its files move to another.
+CREATE INDEX progress_item ON progress(item_id);
+CREATE INDEX track_memory_scope ON track_memory(scope_id);
+
+-- Info files that held nothing useful (many downloads come with one), so
+-- that they are not read again at every look.
+CREATE TABLE dull_infos (
+  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+  rel_path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mtime INTEGER NOT NULL,
+  PRIMARY KEY (library_id, rel_path)
+) WITHOUT ROWID;
+
+-- What was watched of films that have left the library: their folder was
+-- taken out of it, or another film was put in their place. Should such a
+-- file come back, it is known by its content, or by where it was.
+CREATE TABLE kept_marks (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  folder TEXT NOT NULL,        -- the library folder it was in
+  rel_path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL DEFAULT '',
+  position_ms INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  played INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  kept_at INTEGER NOT NULL
+);
+CREATE INDEX kept_marks_user ON kept_marks(user_id);
+`,
 }
 
 // SchemaVersion is the version this build expects.
