@@ -73,6 +73,19 @@ func (s *Server) saved(err error) string {
 	return "This could not be saved: " + cannotSave[cause] + "."
 }
 
+// cannotSignIn answers when the accounts or the sign-ins cannot be read or
+// written. It is nothing that the person who asks has got wrong, and the
+// owner cannot be told on the first screen: nobody gets that far.
+func (s *Server) cannotSignIn(w http.ResponseWriter, err error) {
+	s.cannot("look up who is signed in", err)
+	cause := db.Cause(err)
+	text := "Nobody can be signed in at the moment, because " + cannotSave[cause] + "."
+	if cause == db.Damaged {
+		text = "Nobody can be signed in at the moment, because the file in which Local Media keeps the accounts is damaged. Close Local Media on the PC and start it again: it then uses the newest good copy of that file."
+	}
+	writeErr(w, http.StatusInternalServerError, text)
+}
+
 // saveIfDue finds out whether saving works again. (Nobody may be watching
 // any more, and what the owner is told has to be true.)
 func (s *Server) saveIfDue() {
