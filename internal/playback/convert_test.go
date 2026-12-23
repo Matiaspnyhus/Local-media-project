@@ -154,6 +154,7 @@ var pcs = []struct {
 		return l
 	}(), false, -1},
 	{"a PC that has not been measured and is converting two films already", func() Limits { l := able; l.Busy = 2; return l }(), false, -1},
+	{"a PC whose converter cannot convert pictures", Limits{Converter: ConverterLacks}, false, -1},
 }
 
 // rungFor works out, the slow way, which rung the rules pick for a film
@@ -265,9 +266,10 @@ func broken(m Media, dev *Caps, w Want, l Limits, p, m3 Plan) string {
 
 	// must: nothing but a converted picture will do. may: the design of
 	// the subtitles is worth converting for, but not worth losing the film
-	// over. advice: a lesson or the viewer's wish for a lighter picture
-	// would rather have the picture converted.
-	must := !plays || tooLarge || wrongColours || mode == SubsBurn && kind == PictureSubs
+	// over. advice: the device's own word that it does not play a picture
+	// this large smoothly, a lesson or the viewer's wish for a lighter
+	// picture would rather have the picture converted.
+	must := !plays || wrongColours || mode == SubsBurn && kind == PictureSubs
 	may := mode == SubsBurn && kind == StyledSubs
 	// No film in the table says how many bits it spends, so each is taken
 	// to spend what the ladder allows a picture of its size: 2.5 Mbit/s at
@@ -279,7 +281,7 @@ func broken(m Media, dev *Caps, w Want, l Limits, p, m3 Plan) string {
 		lines := map[Size]int{Size480: 0, Size720: 481, Size1080: 721, Size4K: 1089}[k.Size]
 		troubled = troubled || k.Codec == v.Codec && (k.BitDepth > 8) == (v.BitDepth > 8) && v.Height >= lines
 	}
-	advice := l.MaxRate > 0 && heavy || l.NoHDR && hdr || w.Lower > 0 || troubled
+	advice := tooLarge || l.MaxRate > 0 && heavy || l.NoHDR && hdr || w.Lower > 0 || troubled
 
 	// Whether this PC and this device can do a conversion at all.
 	var a *Track
@@ -336,7 +338,17 @@ func broken(m Media, dev *Caps, w Want, l Limits, p, m3 Plan) string {
 			if !strings.HasSuffix(s, ".") {
 				return fmt.Sprintf("not a sentence: %q", s)
 			}
+			// M3's words about a later version are for Decide alone.
+			if strings.Contains(s, "later version") && (l.Convert || l.NoConverter || l.Converter != "") {
+				return fmt.Sprintf("a viewer is told to wait for a later version: %q", s)
+			}
 		}
+	}
+	// The size of the picture is named exactly where it is a reason: the
+	// film is converted, and no lesson about the device says more. It is
+	// never why a film is refused.
+	if named := has(p.Reasons, "which this device does not say it plays smoothly."); named != (p.Method == Convert && tooLarge && !troubled) {
+		return fmt.Sprintf("the picture's size is given as a reason: %v", named)
 	}
 
 	// Never convert when direct, remux or audio would play.
@@ -764,9 +776,13 @@ func TestPictureSizes(t *testing.T) {
 		{3840, 1600, 1080, 1920, 800}, // wider than 16:9: the width decides
 		{1920, 800, 1080, 1920, 800},
 		{1920, 800, 720, 1280, 532},
-		{1920, 700, 720, 1280, 466}, // few enough lines, still too wide
-		{1440, 1080, 720, 960, 720}, // narrower: the height decides
-		{1920, 1088, 1080, 1904, 1080},
+		{1920, 700, 720, 1280, 466},    // few enough lines, still too wide
+		{1440, 1080, 720, 960, 720},    // narrower: the height decides
+		{1920, 1088, 1080, 1920, 1088}, // 1080p, as some files store it: left alone
+		{1440, 1088, 1080, 1440, 1088},
+		{1920, 1088, 720, 1270, 720},
+		{1920, 1090, 1080, 1902, 1080},
+		{1922, 1088, 1080, 1906, 1080}, // wider than the frame: made smaller after all
 		{854, 480, 480, 854, 480},
 		{0, 2160, 1080, 0, 1080}, // width not read
 		{0, 480, 1080, 0, 480},
@@ -776,6 +792,7 @@ func TestPictureSizes(t *testing.T) {
 		{1080, 1920, 720, 720, 1280},
 		{2160, 3840, 1080, 1080, 1920},
 		{886, 1920, 480, 394, 854},
+		{1088, 1920, 1080, 1088, 1920},
 		// H.264 wants an even number of pixels each way, also from a
 		// picture that fits as it is.
 		{853, 479, 480, 852, 478},
@@ -811,6 +828,170 @@ func TestPictureSizes(t *testing.T) {
 		if got := sizeWord(c.width, c.height); got != c.word {
 			t.Errorf("%dx%d is called %q, want %q", c.width, c.height, got, c.word)
 		}
+	}
+}
+
+// Whatever size a picture has, what is said to be lost of it is true: the
+// sentence is there exactly when the picture is made smaller, and never
+// names the same size twice ("1080p picture shown as 1080p.").
+func TestASmallerPictureIsSaidToBeSmaller(t *testing.T) {
+	sentence := func(width, height int, l Limits) (p Plan, said string) {
+		m := media("avi", "mpeg4", 8, "mp3")
+		m.Video[0].Width, m.Video[0].Height = width, height
+		p = DecideFor(m, newDevices["chrome"], Want{Audio: -1, Subtitle: -1}, l)
+		for _, s := range p.Lost {
+			if strings.Contains(s, " picture shown as ") {
+				said = s
+			}
+		}
+		return p, said
+	}
+	for _, c := range []struct {
+		name          string
+		width, height int
+		lines         int
+		said          string
+	}{
+		{"1080p as some files store it", 1920, 1088, 1088, ""},
+		{"the same held upright", 1088, 1920, 1920, ""},
+		{"two lines more: too many for 1080p", 1920, 1090, 720, "1920x1090 picture shown as 720p."},
+		{"4K", 3840, 2160, 720, "4K picture shown as 720p."},
+	} {
+		if p, said := sentence(c.width, c.height, able); p.Method != Convert || p.Video.Height != c.lines || said != c.said {
+			t.Errorf("%s: %d lines, %q; want %d, %q", c.name, p.Video.Height, said, c.lines, c.said)
+		}
+	}
+	for width := 0; width <= 4096; width += 64 {
+		for height := 8; height <= 2400; height += 8 {
+			// Every rung in turn: the one a step after trouble asks for.
+			for lower := 1; lower <= NumRungs; lower++ {
+				l := fast
+				l.Lower = lower
+				p, said := sentence(width, height, l)
+				smaller := p.Video.Height < height
+				if from, to, _ := strings.Cut(strings.TrimSuffix(said, "."), " picture shown as "); smaller != (said != "") || said != "" && from == to {
+					t.Fatalf("%dx%d at rung %d: %d lines, %q", width, height, lower, p.Video.Height, said)
+				}
+			}
+		}
+	}
+}
+
+// A device that does not say it plays 4K smoothly is given a smaller
+// picture where this PC can make one. Where it cannot (it has no
+// converter, one that converts no pictures or no HDR, or it is too slow),
+// the film is played as it is, as it was before pictures could be
+// converted: it may stutter, or play perfectly well, and either beats no
+// film.
+func TestNotPlayingSoLargeAPictureSmoothlyIsAdvice(t *testing.T) {
+	want := Want{Audio: -1, Subtitle: -1}
+	phone := *newDevices["safari"] // plays HEVC and H.264, but says of neither that 4K is smooth
+	phone.Tall = map[string]bool{"h264": false, "hevc": false, "hevc10": false}
+	hdr := film("mp4", "hevc", 10, "aac", sizes[2], colours[1], "")
+	sdr := film("mp4", "h264", 8, "aac", sizes[2], colours[0], "")
+	mkv := film("matroska", "hevc", 10, "eac3", sizes[2], colours[1], "")
+	const size = "Its picture is 4K, which this device does not say it plays smoothly."
+	const pack = "It is packaged as MKV, which this browser cannot open."
+	slow := measured(able, every(0.9), every(0.9), every(0.9), every(0.9))
+	lesson := able
+	lesson.Trouble = []PictureKind{{Codec: "h264", BitDepth: 8, Size: Size4K}}
+
+	for _, c := range []struct {
+		name    string
+		m       Media
+		w       Want
+		l       Limits
+		method  Method
+		reasons []string
+	}{
+		{"HDR, a PC that can turn it into normal colour", hdr, want, able, Convert, []string{size}},
+		{"HDR, a PC that cannot do that", hdr, want, Limits{Convert: true}, Direct, []string{}},
+		{"HDR, a PC without a converter", hdr, want, Limits{NoConverter: true}, Direct, []string{}},
+		{"normal colour, a PC that converts", sdr, want, able, Convert, []string{size}},
+		{"normal colour, a PC without a converter", sdr, want, Limits{NoConverter: true}, Direct, []string{}},
+		{"normal colour, a PC whose converter converts no pictures", sdr, want, Limits{Converter: ConverterLacks}, Direct, []string{}},
+		{"normal colour, a PC whose converter has not answered yet", sdr, want, Limits{Converter: ConverterAsked}, Direct, []string{}},
+		{"normal colour, a PC that is too slow", sdr, want, slow, Direct, []string{}},
+		// Repackaged as it would have been, and the size is no part of why.
+		{"HDR in an MKV, a PC that cannot turn it into normal colour", mkv, want, Limits{Convert: true}, Remux, []string{pack}},
+		{"HDR in an MKV, a PC that can", mkv, want, able, Convert, []string{size, pack}},
+		// A lesson says the same and more, so it alone is given.
+		{"a device that has had trouble with it", sdr, want, lesson, Convert, []string{"Its picture is 4K H.264, which this device has had trouble showing."}},
+		// A wish for a lighter picture beside it only picks the rung.
+		{"a wish for a lighter picture as well", sdr, Want{Audio: -1, Subtitle: -1, Lower: 5}, able, Convert, []string{size}},
+	} {
+		p := DecideFor(c.m, &phone, c.w, c.l)
+		if p.Playable != Yes || p.Method != c.method || !sameStrings(p.Reasons, c.reasons) {
+			t.Errorf("%s: %s/%s %q; want %s %q", c.name, p.Playable, p.Method, p.Reasons, c.method, c.reasons)
+		}
+	}
+
+	// Where a film is refused for another reason, its size is not named: a
+	// PC that could do something about the other one would not mind it.
+	dovi := film("mp4", "hevc", 10, "aac", sizes[2], colours[3], "")
+	dev := *newDevices["chrome+hevc"]
+	dev.Tall = map[string]bool{}
+	if p := DecideFor(dovi, &dev, want, Limits{Convert: true, ToneMap: true}); p.Playable != No || has(p.Reasons, "smoothly") || !has(p.Reasons, "(profile 5)") {
+		t.Errorf("Dolby Vision 5 in 4K on a PC that cannot convert it: %q", p.Reasons)
+	}
+}
+
+// A PC whose converter cannot convert pictures, or has not said yet whether
+// it can, is named when a film needs converting. The browser is not
+// blamed, no later version is promised, and whatever plays without
+// converting the picture plays.
+func TestAPCWhoseConverterConvertsNoPicturesIsNamed(t *testing.T) {
+	want := Want{Audio: -1, Subtitle: -1}
+	pcCannot := "This device cannot play this file as it is, and this PC cannot convert it for the device."
+	words := map[string]bool{}
+	for _, state := range []ConverterState{ConverterLacks, ConverterAsked, ConverterSilent} {
+		l := Limits{Converter: state}
+		last := map[ConverterState]string{
+			ConverterLacks:  "This PC's converter cannot convert pictures, so it cannot convert this film.",
+			ConverterAsked:  "This PC is still finding out what its converter can do, so it cannot convert this film yet. Try again in a minute.",
+			ConverterSilent: "This PC's converter did not answer when the app asked what it can do, so this film cannot be converted at the moment. The app asks again in a minute.",
+		}[state]
+		words[last] = true
+		for _, c := range []struct {
+			name    string
+			m       Media
+			dev     *Caps
+			reasons []string
+		}{
+			{"DivX in Chrome", media("avi", "mpeg4", 8, "mp3"), newDevices["chrome"],
+				[]string{"Its picture is MPEG-4 (DivX/Xvid), which this browser cannot play.", "It is packaged as AVI, which this browser cannot open.", last}},
+			{"VP9 out of a package the browser cannot open", media("matroska", "vp9", 8, "opus"), newDevices["firefox"],
+				[]string{"It is packaged as MKV, which this browser cannot open.", "Its picture (VP9) cannot be repackaged without converting it.", last}},
+			{"Dolby Vision 5 on a device that cannot show it", film("mp4", "hevc", 10, "aac", sizes[1], colours[3], ""), newDevices["chrome+hevc"],
+				[]string{"Its picture is Dolby Vision of a kind (profile 5) that this device cannot show in the right colours.", last}},
+		} {
+			p := DecideFor(c.m, c.dev, want, l)
+			if p.Playable != No || p.Method != None || !p.PCCannot || p.TooSlow || !sameStrings(p.Reasons, c.reasons) || p.Explain() != pcCannot {
+				t.Errorf("%s, converter %q: %+v, explained as %q; want %q", c.name, state, p, p.Explain(), c.reasons)
+			}
+		}
+		// A device that takes no chunks could not be sent a converted film
+		// by any PC, and is told so itself.
+		if p := DecideFor(media("avi", "mpeg4", 8, "mp3"), newDevices["old-tv"], want, l); p.PCCannot || !has(p.Reasons, "This browser cannot play converted video.") || has(p.Reasons, "This PC") {
+			t.Errorf("a device that takes no chunks, converter %q: %+v", state, p)
+		}
+		for name, c := range map[string]struct {
+			m      Media
+			method Method
+		}{
+			"an MP4": {media("mp4", "h264", 8, "aac"), Direct}, "an MKV": {media("matroska", "h264", 8, "aac"), Remux}, "an MKV with DTS": {media("matroska", "h264", 8, "dts"), Audio},
+		} {
+			if p := DecideFor(c.m, newDevices["safari"], want, l); p.Playable != Yes || p.Method != c.method {
+				t.Errorf("%s on an iPhone, converter %q: %+v; want %s", name, state, p, c.method)
+			}
+		}
+	}
+	if len(words) != 3 {
+		t.Errorf("the three states are told apart in %d ways", len(words))
+	}
+	// The same rule where the PC has no converter at all.
+	if p := DecideFor(media("avi", "mpeg4", 8, "mp3"), newDevices["old-tv"], want, Limits{NoConverter: true}); p.PCCannot || !has(p.Reasons, "This browser cannot play converted video.") {
+		t.Errorf("a device that takes no chunks, a PC without a converter: %+v", p)
 	}
 }
 

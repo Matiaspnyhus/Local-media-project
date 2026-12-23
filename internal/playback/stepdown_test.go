@@ -393,8 +393,9 @@ func TestTwoStepsAndNoMore(t *testing.T) {
 //   - A film that played still plays.
 //   - The picture is not better than before. The one exception is a
 //     picture that did not have to be converted (it was, on a lesson's
-//     advice, for a wish, or to carry the design of styled subtitles) and
-//     goes back to the film's own when this PC proves too slow for it.
+//     advice or the device's own about large pictures, for a wish, or to
+//     carry the design of styled subtitles) and goes back to the film's own
+//     when this PC proves too slow for it.
 //   - The thing that failed is not tried again.
 //   - What the viewer is told agrees with what changed, and where nothing
 //     changed they are told so, or nothing.
@@ -425,7 +426,7 @@ func TestStepsOnlyGoDown(t *testing.T) {
 
 	// check holds one outcome to the rules and returns it. p is the plan
 	// the film has been playing with, and base how it plays when nothing is
-	// wished for and no subtitles are asked.
+	// wished for or advised and no subtitles are asked.
 	check := func(t *testing.T, n *tally, id func() string, m Media, base, p Plan, dev *Caps, w Want, l Limits, tr trouble, steps int) Outcome {
 		o := Replan(m, dev, w, l, tr.evidence, tr.pace, steps)
 		q := o.Plan
@@ -524,6 +525,9 @@ func TestStepsOnlyGoDown(t *testing.T) {
 		films := 0
 		for _, si := range []int{0, len(surfaces) - 1} {
 			first := surfaces[si].on(base)
+			// The same device with nothing against large pictures.
+			anySize := *first
+			anySize.Tall = first.Video
 			for _, cont := range []string{"mp4", "matroska", "avi"} {
 				for _, v := range oldVideos {
 					for _, a := range []string{"aac", "dts"} {
@@ -546,9 +550,10 @@ func TestStepsOnlyGoDown(t *testing.T) {
 										id := func() string {
 											return strings.Join([]string{cont, v.codec, a, sz.name, col.name, sub.name, "on", dname, surfaces[si].name, "PC", string(rune('0' + pi))}, " ")
 										}
-										// How the film plays when nothing is wished for and no
-										// subtitles are asked: converting it, or not.
-										plain := DecideFor(m, first, plainWish, pc)
+										// How the film plays when nothing is wished for or
+										// advised and no subtitles are asked: converting it,
+										// or not.
+										plain := DecideFor(m, &anySize, plainWish, pc)
 										start := DecideFor(m, first, wish, pc)
 										for i, tr := range troubles {
 											one := check(t, &n, id, m, plain, start, first, wish, pc, tr, 0)

@@ -413,7 +413,7 @@ func TestAPCWithoutAConverterIsNamed(t *testing.T) {
 	// with or without a converter on the PC.
 	for _, l := range []Limits{{}, none} {
 		p = DecideFor(mkv, devices["old-tv"], Want{Audio: -1, Subtitle: -1}, l)
-		if p.Playable != No || !has(p.Reasons, "This browser cannot play repackaged video either.") || p.PCCannot || p.Explain() != "This browser cannot play this file yet." {
+		if p.Playable != No || !has(p.Reasons, "This browser cannot play repackaged video either.") || p.PCCannot || p.Explain() != "This browser cannot play this file." {
 			t.Errorf("an MKV on a device that takes no repackaged video (%+v): %+v", l, p)
 		}
 	}
