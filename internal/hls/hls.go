@@ -37,6 +37,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -994,7 +995,11 @@ func (r *run) report(line string) bool {
 		r.stuck.Store(true)
 		return true
 	}
-	if _, why, ok := strings.Cut(line, "Error during demuxing: "); ok && !strings.HasPrefix(why, "Invalid data found") {
+	_, why, ok := strings.Cut(line, "Error during demuxing: ")
+	if !ok { // every jump opens the film anew
+		_, why, ok = strings.Cut(line, "Error opening input: ")
+	}
+	if ok && !strings.HasPrefix(why, "Invalid data found") {
 		// The disk could not be read. (Invalid data is something else: that
 		// was read, and will be the same when it is read again.)
 		r.unread.Store(true)
@@ -1113,7 +1118,7 @@ func (m *Manager) pump(s *session, r *run) {
 				how = state.String()
 			}
 		}
-		if err == nil && state != nil && (state.ExitCode() == 255 || state.ExitCode() < 0) {
+		if err == nil && state != nil && endedFromOutside(runtime.GOOS, state.ExitCode()) {
 			r.why = s.spec.ended(how) // asked to end, or killed
 		} else {
 			r.why = s.spec.trouble(err, how, s.spec.said(r.stderr))
@@ -1127,6 +1132,20 @@ func (m *Manager) pump(s *session, r *run) {
 		os.RemoveAll(r.dir)
 		os.Remove(s.dir) // if there is nothing else in it
 	}
+}
+
+// endedFromOutside reports whether a converter that ended with this status was
+// ended by something else on the PC. Asked to end, ffmpeg says 255. A program
+// that is killed has no status of its own on Linux and a Mac, which is a
+// negative number here. On Windows it has the one that its killer gave it: 1,
+// if that was this program, the Task Manager or most others. (The ffmpeg that
+// ships does not end with 1 by itself.) One that crashed has the number of
+// Windows' own for that, which begins with C0.
+func endedFromOutside(system string, status int) bool {
+	if system == "windows" {
+		return status == 255 || status == 1 || int64(status)>>24 == 0xC0
+	}
+	return status == 255 || status < 0
 }
 
 // settle takes a run off the list of those that are not over, if it is. The

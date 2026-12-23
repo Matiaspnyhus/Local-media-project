@@ -123,6 +123,10 @@ const unreadable = "[in#0/matroska,webm @ 0x55d0a1b2c3d4] Error during demuxing:
 // damaged is what it says when what is in the file makes no sense to it.
 const damaged = "[in#0/avi @ 0x55d0a1b2c3d4] Error during demuxing: Invalid data found when processing input\n"
 
+// shut is what it says when the disk fails as it opens the film, which it does
+// at every jump.
+const shut = "[in#0 @ 0x55d0a1b2c3d4] Error opening input: Input/output error\nError opening input file file:/films/film.mkv.\nError opening input files: Input/output error\n"
+
 // upTo has a stand-in send a film from the chunk it was started for up to
 // chunk n, and the first second of that one, and end as after a job done:
 // that is what ffmpeg does where it can get no further. first it says why.
@@ -187,9 +191,15 @@ func TestAConverterThatEndsEarlyInGoodOrder(t *testing.T) {
 	film := standInFilm(t, 20)
 	for _, spec := range []Spec{untouched(film), film} {
 		for how, end := range map[string]func(a *actor){
-			"the disk fails": func(a *actor) { a.upTo(spec, 5, unreadable) },
-			"it is asked to end": func(a *actor) {
+			"the disk fails in the middle of chunk 5": func(a *actor) { a.upTo(spec, 5, unreadable) },
+			"the disk fails as the film is opened":    func(a *actor) { a.say(shut); a.quit(251) },
+			"it is asked to end in the middle of chunk 5": func(a *actor) {
 				a.send(append(chunksFrom(spec, 0)[:1+5:1+5], standInPart(float64(spec.Grid.Cuts[5])))...)
+				a.quit(255)
+			},
+			"it is asked to end one picture before the end of chunk 5": func(a *actor) {
+				from, to := float64(spec.Grid.Cuts[5]), float64(spec.Grid.Cuts[6])-42
+				a.send(append(chunksFrom(spec, 0)[:1+5:1+5], standInIndexOf(span{from, to}, &span{from, from + 32}), standInData(from), box("mfra", make([]byte, 20)))...)
 				a.quit(255)
 			},
 		} {
@@ -204,11 +214,30 @@ func TestAConverterThatEndsEarlyInGoodOrder(t *testing.T) {
 			})
 			token := m.Open(spec)
 			if got := inOrder(t, m, token, spec, 3, 4, 5, 6, 7); got != "3+ 4+ 5+ 6+ 7+" {
-				t.Errorf("picture converted %v, %s in the middle of chunk 5: %s", spec.Convert != nil, how, got)
+				t.Errorf("picture converted %v, %s: %s", spec.Convert != nil, how, got)
 			}
 			if n := startsOf(m, token); n != 2 {
-				t.Errorf("picture converted %v, %s in the middle of chunk 5: %d starts, want 2", spec.Convert != nil, how, n)
+				t.Errorf("picture converted %v, %s: %d starts, want 2", spec.Convert != nil, how, n)
 			}
+		}
+	}
+}
+
+// What a converter ended with, and whether something else on the PC ended it.
+// Windows has numbers of its own for that. The fault: a converter that was
+// killed there before it had sent anything was not started once more.
+func TestWhoEndedTheConverter(t *testing.T) {
+	const inputOutput, invalidData, crashed = 0xFFFFFFFB, 0xBEBBB1B7, 0xC0000005 // as Windows hands them on
+	for _, c := range []struct {
+		system  string
+		status  int64
+		outside bool
+	}{
+		{"linux", 0, false}, {"linux", 1, false}, {"linux", 251, false}, {"linux", 255, true}, {"linux", -1, true}, {"darwin", -1, true}, {"darwin", 1, false},
+		{"windows", 0, false}, {"windows", 1, true}, {"windows", 255, true}, {"windows", inputOutput, false}, {"windows", invalidData, false}, {"windows", crashed, true},
+	} {
+		if got := endedFromOutside(c.system, int(c.status)); got != c.outside {
+			t.Errorf("%s, status %#x: ended from outside: %v, want %v", c.system, c.status, got, c.outside)
 		}
 	}
 }
