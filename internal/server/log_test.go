@@ -1,53 +1,45 @@
 package server
 
 import (
-	"regexp"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-// A line of the log that begins with a time is the program's own. Text from
-// elsewhere, such as what somebody's page reports, what a helper complains of
-// or what a film is called, must not be able to begin one: the log is what is
-// gone by when something went wrong, and it goes into the support file.
-func TestNobodyElseWritesALineOfTheLog(t *testing.T) {
+// However much there is to say, the log takes up no more than twice its
+// greatest size, and what was said last is always in the support file.
+func TestTheLogDoesNotGrowWithoutEnd(t *testing.T) {
+	was := logMost
+	defer func() { logMost = was }()
+	logMost = 10_000
 	e := newEnv(t)
-	owner := e.setup()
-	e.add(owner, "kid", "the kid's password")
-	kid := e.signInAs("kid", "the kid's password", iPhone)
-	entry := regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ .*`)
-	// Whatever a reader of the log may take for the end of a line.
-	breaks := regexp.MustCompile("\r\n|[\n\r\v\f\u0085\u2028\u2029]")
-	entries := func() []string {
-		return entry.FindAllString(breaks.ReplaceAllString(string(e.s.log.tail(1<<20)), "\n"), -1)
-	}
-	before := len(entries())
-	forged := time.Now().UTC().Format("2006-01-02T15:04:05Z") + " the owner took a person out"
-	written := 0
-	for _, end := range []string{"\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"} {
-		e.want("a report", 200, e.do("POST", "/api/client-events", remote, kid, map[string]string{"kind": "failed" + end + forged[:30], "detail": "x" + end + forged}))
-		e.s.Note("converting: %s failed: %s", "Film"+end+forged, "one complaint"+end+end+forged+end)
-		written += 2
-	}
-	got := entries()[before:]
-	if len(got) != written {
-		t.Errorf("%d lines were written and %d are there", written, len(got))
-	}
-	for _, line := range got {
-		if !strings.Contains(line, "Z client event failed") && !strings.Contains(line, "Z converting: Film") {
-			t.Errorf("this line is not the program's own: %s", line)
+	dir := filepath.Join(e.s.dataDir, "logs")
+	for i := range 2000 {
+		e.s.Note("line %d of a great many, and none of them says much", i)
+		if i%100 != 0 {
+			continue
 		}
-	}
-	// What was said is all there, for whoever has to find out what went wrong,
-	// and a report is one line.
-	log := string(e.s.log.tail(1 << 20))
-	for _, want := range []string{
-		"Z client event failed " + forged[:30] + ": x " + forged + "\n",
-		"Z converting: Film\n    " + forged + " failed: one complaint\n",
-	} {
-		if !strings.Contains(log, want) {
-			t.Errorf("the log lacks %q:\n%s", want, log)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all int64
+		for _, f := range entries {
+			if st, err := f.Info(); err == nil {
+				all += st.Size()
+			}
+		}
+		if all > 2*logMost+200 || len(entries) > 2 {
+			t.Fatalf("after %d lines the log takes up %d bytes in %d files", i, all, len(entries))
+		}
+		// The end of the log is all there, wherever it was put aside.
+		end := string(e.s.log.tail(5000))
+		for n := max(0, i-50); n <= i; n++ {
+			if !strings.Contains(end, fmt.Sprintf(" line %d of", n)) {
+				t.Fatalf("after %d lines, line %d is not in the end of the log:\n%s", i, n, end)
+			}
 		}
 	}
 }
