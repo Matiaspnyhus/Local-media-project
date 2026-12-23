@@ -403,3 +403,20 @@ Both were written from fresh studies, read by two critics each (one against the 
 **Phone to TV.** An iPhone's own AirPlay comes with the player. For Google Cast the PC itself starts the film on the TV and the phone becomes the remote control. Nothing can be proven without a TV, so its slices wait for one, except the remote control for the laptop's own screen.
 
 What was recorded and tried for them (a real server's answers, the apps' operations, a model of our own side) is kept in this branch's history, in the parent called "notes" of the commits that keep unfinished work safe: `docs/design/round-december/next/`.
+
+## 2026-12-23: The film shelf: the mark, the covers and the library page
+
+The owner chose look B of `docs/design/look-round-1.md`, the film shelf. This is the first part of finishing it: what stands before the library (setup, signing in), the library page, the covers, and the icons.
+
+**Decided**
+- *Films, not books.* The mark is a film case with its disc half out, on a board; the first pages show a lit screen between films. The oak board is a flat strip half a letter high and nothing else.
+- *A film without a poster keeps its cover.* Its title and year alone choose one of 18 drawings, one of 12 sets of colours, which of the two lighter colours leads, and which way round the drawing is. The film's neighbours are not asked, because then adding a film would change other films' covers; two covers alike in one row are therefore rare but possible (counted over 400 invented titles: the same drawing on the same colour in 4 of 50 rows of eight). Adding to those two lists, or changing their order, gives most films another cover, so after the release it should be left alone.
+- *Only covers near the screen are drawn.* With 1,000 invented films and the processor slowed six times, the first list stands after about 0.9 to 1.1 seconds (1.6 to 1.8 before), with 8,600 page elements instead of 19,400, and scrolling stops noticeably 8 to 22 times instead of about 60. For the same reason nothing moves when the mouse is over a cover; only its shadow grows.
+- *The board is the upper edge of the words under a cover*, not a thing of its own. So those words may take as many lines as they need, also with large letters, and the board stays level.
+- *A long word makes a title smaller instead of being cut in two.* `covers.tsx` holds the width of each letter of the headings' typeface for this.
+- *The colours stand twice in `styles.css`*, once for the day and once for the evening (also used for televisions and while a film is open). `main.tsx` says which holds. Before, there were three copies.
+- *The line under a wrong password* says "Use the ones chosen when Local Media was set up". That is true while there is one account; when M6 gives others in the household their own, it needs other words.
+
+**Not changed:** the icon of the Windows program and its tray (`cmd/localmedia/icon.ico`) is still the older blue one.
+
+**Not checked:** Safari's engine, Chromium 87, a screen reader, a real television, Windows. The pictures were taken in the Chromium of the build machine; the television ones in the same Chromium under a television's name.
