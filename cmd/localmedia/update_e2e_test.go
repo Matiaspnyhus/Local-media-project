@@ -37,6 +37,33 @@ func exeName() string {
 	return "localmedia"
 }
 
+// seenByTheOneBefore waits until the version before must have seen that the
+// new one answers. It looks three times a second, and takes the new one's
+// place again when that is gone before it was seen. No person is as quick as
+// a test to go back or to close it.
+func seenByTheOneBefore() { time.Sleep(time.Second) }
+
+// stopAtTheEnd stops whichever version of the program is running on the data
+// folder when the test is over, and if another one has started then all the
+// same, that one as well.
+func stopAtTheEnd(t *testing.T, data string, first *os.Process) {
+	t.Cleanup(func() {
+		seenByTheOneBefore()
+		last := 0
+		for quiet := 0; quiet < 4; quiet++ {
+			b, _ := os.ReadFile(filepath.Join(data, "localmedia.pid"))
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid != last {
+				if p, err := os.FindProcess(pid); err == nil {
+					p.Kill()
+				}
+				last, quiet = pid, 0
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		first.Kill()
+	})
+}
+
 func build(t *testing.T, out, ver string, broken bool) {
 	t.Helper()
 	flags := "-X main.version=" + ver
@@ -165,20 +192,7 @@ func TestUpdateGoBackAndABrokenUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	go cmd.Wait()
-	// Whichever version is running at the end, stop it.
-	t.Cleanup(func() {
-		if b, err := os.ReadFile(filepath.Join(data, "localmedia.pid")); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-				if p, err := os.FindProcess(pid); err == nil {
-					p.Kill()
-				}
-			}
-		}
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-		time.Sleep(300 * time.Millisecond)
-	})
+	stopAtTheEnd(t, data, cmd.Process)
 
 	jar, _ := cookiejar.New(nil)
 	s := &site{t: t, base: fmt.Sprintf("http://127.0.0.1:%d", port), c: &http.Client{Jar: jar, Timeout: 20 * time.Second}}
@@ -226,6 +240,7 @@ func TestUpdateGoBackAndABrokenUpdate(t *testing.T) {
 	// A good update.
 	update("v1.1.0")
 	s.waitVersion("v1.1.0", 90*time.Second)
+	seenByTheOneBefore()
 	stillWatched("after updating to v1.1.0")
 	// The new version answers a moment before it has noted that the update
 	// went well, so "pending" is waited out rather than taken for the answer.
@@ -258,6 +273,7 @@ func TestUpdateGoBackAndABrokenUpdate(t *testing.T) {
 	// Forward again, then a version that cannot start.
 	update("v1.1.0")
 	s.waitVersion("v1.1.0", 90*time.Second)
+	seenByTheOneBefore()
 	tag = "v1.2.0"
 	update("v1.2.0")
 	// The server goes away, the broken version fails, v1.1.0 comes back.

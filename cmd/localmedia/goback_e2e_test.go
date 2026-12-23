@@ -124,17 +124,7 @@ func TestGoingBackToThePublishedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	go cmd.Wait()
-	t.Cleanup(func() {
-		if b, err := os.ReadFile(filepath.Join(data, "localmedia.pid")); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-				if p, err := os.FindProcess(pid); err == nil {
-					p.Kill()
-				}
-			}
-		}
-		cmd.Process.Kill()
-		time.Sleep(300 * time.Millisecond)
-	})
+	stopAtTheEnd(t, data, cmd.Process)
 
 	device := func(browser string) *site {
 		jar, _ := cookiejar.New(nil)
@@ -207,6 +197,7 @@ func TestGoingBackToThePublishedVersion(t *testing.T) {
 		}
 		pc.waitVersion(now, 120*time.Second)
 		settled("the update is noted as done", func(st updateStatus) bool { return st.LastResult == "ok" && st.CanUndo })
+		seenByTheOneBefore()
 	}
 	update()
 
