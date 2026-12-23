@@ -485,7 +485,7 @@ Every process goes through one function, which always comes back. `ended` is one
 | `speed` | at least twice the speed a play needs, which is 1.5 times playing speed for `sdr` and 1.2 for `hdr`: so 3 and 2.4. The lowest speed measured counts, the warm one included |
 | `not-faster` | no slower than the processor alone with that film |
 
-All these numbers are *provisional*. What only *needs a look* or goes against a limit that is a guess (`picture-needs-a-look`, `rate`, `level`, `first-chunk`) never makes a card's film a wrong one. `join` and `picture` may not ask for a run without lines marked `[error]`: a jump in `gaps` prints some with the processor too.
+All these numbers are *provisional*, and something small can stay below them: on the small films a picture that was 2 in 100 brighter, or had a green cast of 4 in 255, needed a look with `sdr` and passed with `hdr` (*ran*). What only *needs a look* or goes against a limit that is a guess (`picture-needs-a-look`, `rate`, `level`, `first-chunk`) never makes a card's film a wrong one. `join` and `picture` may not ask for a run without lines marked `[error]`: a jump in `gaps` prints some with the processor too.
 
 ### 3.8 Failure words
 
