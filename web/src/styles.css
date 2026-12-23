@@ -350,6 +350,7 @@ textarea.link:focus { color: var(--text); }
 .connect { display: grid; gap: 2rem; padding-top: 1rem; }
 .qr { background: #fff; padding: 12px; width: 17rem; height: 17rem; display: block; border-radius: var(--corner); }
 .steps { list-style: none; counter-reset: step; }
+.whole { white-space: nowrap; }
 .steps li { counter-increment: step; position: relative; padding: 0 0 1.4rem 3.1rem; font-size: 1.05rem; }
 .steps li::before, .step { content: counter(step); display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border: 1px solid var(--edge); border-radius: 50%; font-family: var(--film); font-size: 1.05rem; color: var(--screen); }
 .steps li::before { position: absolute; left: 0; top: -.2rem; }
@@ -491,6 +492,7 @@ textarea.link:focus { color: var(--text); }
   .pick { flex: 0 0 100%; width: auto; margin-bottom: 1rem; }
   .watch video ~ .under .elsewhere > button, .cannot .under button { flex: 1 0 100%; margin: 0 0 .75rem; min-height: 3.1rem; }
   .elsewhere-offer { padding: 1.1rem; }
+  textarea.link { min-height: 12.6rem; }
   .elsewhere-offer .button { width: 100%; min-height: 3.1rem; }
   .elsewhere-offer .credit h2 { padding: 0; }
   .elsewhere-offer label { margin-top: 0; }

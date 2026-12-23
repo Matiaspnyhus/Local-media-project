@@ -59,7 +59,7 @@ export function Connect({ onClose }: { onClose: (byHand: boolean) => void }) {
           <>
             <img className="qr" src="/api/connect/qr.png?i=0" alt="QR code for the address below" />
             <ol className="steps">
-              <li>Put the other device on the same Wi-Fi as this PC.</li>
+              <li>Put the other device on the same <span className="whole">Wi-Fi</span> as this PC.</li>
               <li>
                 Scan the code with the phone's camera, or type this address into its browser:
                 {urls.map((u) => (
