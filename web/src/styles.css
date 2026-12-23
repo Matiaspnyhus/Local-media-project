@@ -19,34 +19,49 @@
 */
 @font-face { font-family: Caladea; src: url(./fonts/Caladea-Bold.ttf) format('truetype'); font-weight: 700; font-display: swap; }
 
+/* The colours, each with what it is by day and what it is in the evening, so
+   that a new one cannot be given to one and forgotten for the other. Which of
+   the two counts: a name that is set to nothing (a space) takes its colour
+   away, and one that was never set (initial) lets it stand. So by day --day is
+   not set and --night is nothing, and in the evening the other way round.
+   colours_test.go holds them against what has to be readable. */
+:root { --day: initial; --night: ; }
+@media (prefers-color-scheme: dark) { :root { --day: ; --night: initial; } }
+.tv, .cinema { --day: ; --night: initial; }
 :root {
-  color-scheme: light;
-  --wall: #e8ebdf;
-  --glow: #f3f5ec;
-  --card: #f7f8f1;
-  --well: #ffffff;
-  --text: #1d2822;
-  --dim: #505e55;
-  --line: #ccd2c0;
-  --edge: #7b877c;
-  --accent: #862d52;
-  --on-accent: #fff5f2;
-  --accent-deep: #6d2041;
-  --accent-soft: #f0dfe2;
-  --track: #b9c1ae;
-  --ring: #101714;
-  --board-top: #dcb27c;
-  --board: #bf8d53;
+  color-scheme: var(--day, light) var(--night, dark);
+  --wall: var(--day, #e8ebdf) var(--night, #18211d);
+  --glow: var(--day, #f3f5ec) var(--night, #26332b);
+  --card: var(--day, #f7f8f1) var(--night, #212c27);
+  --well: var(--day, #ffffff) var(--night, #121915);
+  --text: var(--day, #1d2822) var(--night, #f1eee2);
+  --dim: var(--day, #505e55) var(--night, #b0baae);
+  --line: var(--day, #ccd2c0) var(--night, #35433b);
+  --edge: var(--day, #7b877c) var(--night, #788a7e);
+  --accent: var(--day, #862d52) var(--night, #f0a9b8);
+  --on-accent: var(--day, #fff5f2) var(--night, #33101f);
+  --accent-deep: var(--day, #6d2041) var(--night, #f7c6d0);
+  --accent-soft: var(--day, #f0dfe2) var(--night, #3a2a30);
+  --track: var(--day, #b9c1ae) var(--night, #4d5c53);
+  --ring: var(--day, #101714) var(--night, #fffbe9);
+  --board-top: var(--day, #dcb27c) var(--night, #a97a49);
+  --board: var(--day, #bf8d53) var(--night, #7d5630);
+  --warn: var(--day, #8a5300) var(--night, #f0c674);
+  --warn-soft: var(--day, #f6ebcd) var(--night, #362e1a);
+  --bad: var(--day, #a02720) var(--night, #ffab9c);
+  --bad-soft: var(--day, #f7e0da) var(--night, #40231f);
+  --hover: var(--day, #dde2d1) var(--night, #2d3a33);
+  --cover-shadow: var(--day, rgba(48, 44, 24, .28)) var(--night, rgba(0, 0, 0, .6));
+  --chevron: var(--day, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5' fill='none' stroke='%23505e55' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")) var(--night, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5' fill='none' stroke='%23b0baae' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"));
+  --glass: var(--day, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='5.5' fill='none' stroke='%23505e55' stroke-width='2'/%3E%3Cpath d='M12.8 12.8L17.5 17.5' stroke='%23505e55' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E")) var(--night, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='5.5' fill='none' stroke='%23b0baae' stroke-width='2'/%3E%3Cpath d='M12.8 12.8L17.5 17.5' stroke='%23b0baae' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"));
+  /* the plates with letters are of the same card at any hour */
   --plate: #fbf3dc;
   --on-plate: #3b2a14;
-  --warn: #8a5300;
-  --warn-soft: #f6ebcd;
-  --bad: #a02720;
-  --bad-soft: #f7e0da;
-  --hover: #dde2d1;
-  --cover-shadow: rgba(48, 44, 24, .28);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5' fill='none' stroke='%23505e55' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --glass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='5.5' fill='none' stroke='%23505e55' stroke-width='2'/%3E%3Cpath d='M12.8 12.8L17.5 17.5' stroke='%23505e55' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+/* while a film is open */
+.cinema { --wall: #0f1512; --glow: #18211d; --card: #1a231f; }
+
+:root {
   --serif: Caladea, Cambria, Georgia, serif;
   --side: min(1rem, 6vw);
   /* Nothing; but very much where the reader's letters are so large that
@@ -56,38 +71,6 @@
   --board-height: .5rem;
   --plank: linear-gradient(var(--board-top) .12rem, var(--board) .12rem);
 }
-/* In the evening. The page's program sets one of these classes as soon as
-   it runs (main.tsx); until then the wall alone follows the device, so
-   that no bright page flashes up in a dark room. */
-@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --wall: #18211d; --glow: #26332b; } }
-.evening, .tv, .cinema {
-  color-scheme: dark;
-  --wall: #18211d;
-  --glow: #26332b;
-  --card: #212c27;
-  --well: #121915;
-  --text: #f1eee2;
-  --dim: #b0baae;
-  --line: #35433b;
-  --edge: #788a7e;
-  --accent: #f0a9b8;
-  --on-accent: #33101f;
-  --accent-deep: #f7c6d0;
-  --accent-soft: #3a2a30;
-  --track: #4d5c53;
-  --ring: #fffbe9;
-  --board-top: #a97a49;
-  --board: #7d5630;
-  --warn: #f0c674;
-  --warn-soft: #362e1a;
-  --bad: #ffab9c;
-  --bad-soft: #40231f;
-  --hover: #2d3a33;
-  --cover-shadow: rgba(0, 0, 0, .6);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5' fill='none' stroke='%23b0baae' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --glass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='5.5' fill='none' stroke='%23b0baae' stroke-width='2'/%3E%3Cpath d='M12.8 12.8L17.5 17.5' stroke='%23b0baae' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
-}
-.cinema { --wall: #0f1512; --glow: #18211d; --card: #1a231f; }
 /* 26px on a television of 1920 by 1080, however many dots its browser says it has */
 .tv { font-size: max(16px, 1.354vw); }
 
@@ -419,8 +402,7 @@ select { padding-right: 2.4rem; cursor: pointer; }
 /* The colours of the cover on the wall behind it, very faint. By day they are
    made chalky first, or a dark cover would leave a grey stain; in the evening
    darker, or a pale cover would shine like a lamp. */
-.wash { --paint: contrast(.3) brightness(1.55) saturate(2.4); position: absolute; z-index: -1; top: -8rem; bottom: -10rem; left: -13rem; width: min(45rem, calc(100vw + 13rem - 2 * var(--side))); overflow: hidden; opacity: .36; pointer-events: none; }
-.evening .wash { --paint: brightness(.62) saturate(1.9); }
+.wash { --paint: var(--day, contrast(.3) brightness(1.55) saturate(2.4)) var(--night, brightness(.62) saturate(1.9)); position: absolute; z-index: -1; top: -8rem; bottom: -10rem; left: -13rem; width: min(45rem, calc(100vw + 13rem - 2 * var(--side))); overflow: hidden; opacity: .36; pointer-events: none; }
 @media (forced-colors: active) { .wash { display: none; } }
 .wash .cover { position: absolute; left: 13rem; bottom: 10rem; transform: scale(1.7, 1.2); filter: blur(3.2rem) var(--paint); }
 .show-words { --gap: var(--wall); }
@@ -545,11 +527,13 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
    it would show as steps.) */
 .tv { --rim: 5vh; --ring-width: .3rem; }
 .tv body { background: none; }
-.tv main { max-width: 90vw; padding-top: var(--rim); padding-bottom: var(--rim); }
+.tv main { max-width: 90vw; padding-top: calc(var(--rim) + .35rem); padding-bottom: var(--rim); } /* (and room for the frame of the keyboard) */
 .tv main.entrance { max-width: 27rem; }
 .tv main.entrance.wide { max-width: 38rem; }
+.tv main.watch { --around: 17rem; max-width: calc((100vh - var(--around)) * 16 / 9 + 2 * var(--side)); }
+.tv main.watch.long { --around: 18.7rem; }
 .tv .library::before { content: ''; position: fixed; z-index: 2; top: 0; left: 0; right: 0; height: var(--rim); background: var(--wall); }
-.tv .film, .tv .slip, .tv .episode { scroll-margin: calc(var(--rim) + 1.2rem) 0 var(--rim); }
+.tv button, .tv .button, .tv summary, .tv input, .tv select { scroll-margin: calc(var(--rim) + 1.2rem) 0 var(--rim); }
 .tv .shelf .film { scroll-margin-top: calc(var(--rim) + 4.4rem); }
 .tv :focus-visible, .tv .choice select:focus-visible + .picked-words { outline-width: .2rem; }
 /* The film that was begun, and below it one row of films with their names,
@@ -574,7 +558,6 @@ video::cue { font-size: 1.1em; color: #fff; background: rgba(0, 0, 0, .75); }
 .tv .controls, .tv .choice { font-size: .86rem; }
 .tv .controls { column-gap: .75rem; }
 .tv .unplayable-cover { flex-basis: 10rem; }
-.tv .watch.long { --around: 17.2rem; }
 
 @media (max-width: 1080px) {
   .top { gap: 1rem; }

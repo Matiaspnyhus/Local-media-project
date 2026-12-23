@@ -390,3 +390,41 @@ The second part of finishing look B: a show's page, the page a film plays on, "O
 **Known, and left alone:** two sentences of the PC's own still end in "arrives in a later version" (`internal/playback/playback.go`). They are seen only where the PC's converter cannot convert pictures at all, and the work on how Play decides, which is still on its own branch, keeps them from being told to anyone who is watching. And the settings say that this PC can convert sound and picture whenever it has a converter: true of the one that comes with the program, but the page is not told if somebody has put another in its place that cannot do pictures.
 
 **Not checked:** Safari's engine, Chromium 87 itself, a real screen reader, a real television, a real phone, and Windows' own high contrast (only the Chromium of the build machine pretending to be in it).
+
+## 2026-12-23: The film shelf: large collections, letters, televisions, old browsers and large text
+
+The third part of finishing look B. Two things written above no longer hold: the colours stand in one list now, not two, and the figures for 1,000 films are the ones below.
+
+**Decided**
+- *What is far from the screen has no pictures on it* (`Wall.tsx`). A long list is looked after in stretches of 24 films. What is on the screen gets its covers at once, what is near it one stretch for each picture the screen shows, and what is far away is an empty sheet again. The first 72 films are there from the first moment and the rest follow in parts; who comes back from a film gets everything down to that film at once, so the page stands where it stood, with the keyboard on the same film.
+- *A cover is one thing, not a stack of them* (`covers.tsx`). A poster is the background of the same sheet the drawn covers use. When a poster cannot be fetched, the drawn cover takes its place, as before.
+- *Letters to jump to, from 40 films on* (`Letters.tsx`; shows get them by the same rule). On a PC and a television they are a row beside "Films" and "Shows"; on a phone or tablet one button, A–Z, which stays at the top while scrolling and brings up large letters from the lower edge, within reach of a thumb. For the keyboard they are one stop: arrow keys go along them, Enter goes to the first film, and Shift and Tab go back to the same letter. Only letters that some film begins with are shown.
+- *They follow the PC's own order.* "The", "A" and "An" at the beginning do not count; figures and signs come first and share one place, `#`; letters English does not have (Å, É, Ø) come after Z, each with its own place; titles in other alphabets share the last one, `…`. The rule is written down twice, in the PC's `sortTitle` and in the page's `letterOf`, so the browser test now copies in 36 files with awkward names and checks that every letter leads to the first film the PC puts there.
+- *On a phone, everything that stood only below the last film is in Settings as well* (looking for new files, opening on another device, signing out). It still stands at the foot of the page too.
+- *On a television one whole row of films is seen without scrolling while one film is begun* (its captions end at line 1,025 of 1,080). A twentieth of the screen is kept free on every side, because many sets cut off the edge. What the remote control is on has a frame of 8 pixels. The player keeps its picture small enough that its own buttons and the choice of sound and subtitles stay inside those edges.
+- *One list of colours*, with the daytime and the evening value side by side (`styles.css`). `web/colours_test.go` reads it and fails when a colour is set anywhere else, when the browser's own bar (`index.html`) has another colour than the wall, or when words fall below 4.5 to 1 or edges below 3 to 1 against what they stand on, by day, in the evening and while a film is open.
+- *Old browsers are tried by taking away what they lack.* `node e2e/look.mjs --old` takes every rule out of the styles that Chromium 87 does not know, and hides from the page the newer parts of the browser, before it takes the pictures (`e2e/older.mjs`). All 66 pictures come out, and differ only in where lines break, how thick underlines are and the colour of a tick box.
+- *With very large letters* the covers get smaller where only one would stand in a row, and "Look for new files" is left to Settings, so that the bar stays on one line.
+
+**Measured** with 1,000 invented films and none with a poster: the processor time the page takes, times six (the pretended slow device), because the machine was busy with other work and the clock could not be trusted. "Best other look" is the one that measured best in round 1 (the cinema), on the same machine at the same time.
+
+| | before | now | best other look |
+|---|---|---|---|
+| PC: until the first films stand | 1,821 ms | 1,027 ms | 2,634 ms |
+| PC: longest pause in that | 581 ms | 137 ms | 1,344 ms |
+| PC: scrolling past about 300 films | 8,969 ms | 6,432 ms | 11,349 ms |
+| PC: longest pause in that | 170 ms | 164 ms | 197 ms |
+| PC: back from a film | 1,644 ms | 1,014 ms | 1,820 ms |
+| Phone: until the first films stand | 1,992 ms | 1,214 ms | 2,804 ms |
+| Phone: scrolling | 7,290 ms | 3,293 ms | 3,212 ms |
+| Phone: back from a film | 2,076 ms | 949 ms | 2,215 ms |
+
+By the clock, with posters on six films in ten: 2.4 seconds to the first films instead of 6.4, 1.4 to come back instead of 3.5, and 6,413 page elements instead of 8,427 (6,851 instead of 11,058 after scrolling). On the same machine in a quieter hour the first films stood after 0.7 seconds instead of 1.3.
+
+**Known, and left alone**
+- *Pauses while scrolling are not down to the 50 ms the review asked for.* They are shorter in quieter hours (83 to 99 ms) but never that short, here or in the best other look. Each picture the browser paints costs a little for every film on the page, seen or not; making that go away means taking far films off the page altogether, and then the browser's own search on the page and the scroll bar no longer tell the truth.
+- *É is not beside E.* Moving it there means changing the order the PC keeps (`sortTitle` and the names already in the database), not the page.
+- At 1,024 pixels wide, "Next up" still stands on a second board.
+- The camera's pictures of the home page can differ from one run to the next: a film it opens for the pictures of the player is sometimes remembered as begun.
+
+**Not checked:** a real Chromium 87, Safari's engine, a real television and its remote control, a real phone, a screen reader.

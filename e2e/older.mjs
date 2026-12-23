@@ -32,13 +32,14 @@ export function olderCss(css) {
       else if (c === ')') round--
       else if (!round && (c === '{' || c === '}' || c === ';')) break
     }
-    return [text.slice(from, at).trim(), text[at++]]
+    const raw = text.slice(from, at)
+    return [raw.trim(), text[at++], raw]
   }
   const passed = []
   const block = (inRule) => {
     let out = ''
     for (;;) {
-      const [words, end] = next()
+      const [words, end, raw] = next()
       if (end === '{') {
         const name = (/^@([\w-]+)/.exec(words) || [])[1]
         const inside = block(!name || name === 'font-face' || name === 'page')
@@ -52,8 +53,9 @@ export function olderCss(css) {
       if (words && inRule) {
         const [, property, value] = /^([\w-]+)\s*:\s*([^]*)$/.exec(words) || []
         const own = property?.startsWith('--')
-        if (!property || (!own && (properties.test(property) || values.test(value) || only[property]?.test(value)))) passed.push(words)
-        else out += words + ';'
+        const nothing = own && raw.endsWith(':') // it wants a space there, --name: ;
+        if (!property || nothing || (!own && (properties.test(property) || values.test(value) || only[property]?.test(value)))) passed.push(words)
+        else out += raw + ';'
       } else if (words) out += words + ';'
       if (end !== ';') return out
     }
