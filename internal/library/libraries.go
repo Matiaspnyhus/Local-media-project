@@ -42,7 +42,7 @@ func (f Folder) Reason() string {
 	case Gone:
 		return "The folder is not there. If it is on a drive that can be unplugged, that drive is probably not connected. It may also have been given another name."
 	case Emptied:
-		return "There is nothing in the folder any more. That is how it looks when the drive with the films is not connected."
+		return "There is nothing in the folder any more. That is how it looks when the drive with the films is not connected. If you have emptied it yourself, take it out of the library."
 	case Silent:
 		return "The drive does not answer."
 	case Unreadable:
@@ -56,7 +56,7 @@ func whyAway(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, errSilent):
+	case errors.Is(err, ErrSilent):
 		return Silent
 	case errors.Is(err, fs.ErrNotExist):
 		return Gone
@@ -232,8 +232,12 @@ func nameOf(p string) string {
 }
 
 // apart makes sure that a folder is neither in another library folder nor
-// around one: every film in both would be in the library twice.
+// around one (every film in both would be in the library twice), and not
+// the program's own.
 func apart(q queryer, p, except string) error {
+	if own := ownFolder(q); own != "" && within(p, own) {
+		return errors.New("that is the folder Local Media keeps its own things in")
+	}
 	folders, err := Folders(q)
 	if err != nil {
 		return err
@@ -313,7 +317,8 @@ func MoveTo(ctx context.Context, d *sql.DB, id, folder string, anyway bool) (Com
 	if err != nil {
 		return c, err
 	}
-	there, err := patiently(ctx, p, drivePatience, func(ctx context.Context, beat func()) (*found, error) { return walk(ctx, beat, p) })
+	own := ownFolder(d)
+	there, err := patiently(ctx, p, drivePatience, func(ctx context.Context, beat func()) (*found, error) { return walk(ctx, beat, p, own) })
 	if err != nil {
 		return c, errors.New("that folder cannot be read")
 	}
@@ -420,6 +425,11 @@ func Remove(d *sql.DB, id string) error {
 	}
 	var left []string
 	for _, p := range touched {
+		// (A film may have been at home in another folder, and all that
+		// was still known of it a missing file in this one.)
+		if err := f.drop(p[0], known{}); err != nil {
+			return err
+		}
 		left = append(left, p[0])
 	}
 	if err := settlePresence(tx, left); err != nil {
