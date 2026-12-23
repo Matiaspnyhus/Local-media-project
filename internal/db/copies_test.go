@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -475,5 +476,120 @@ func TestCauses(t *testing.T) {
 		if got := causeOf(code); got != want {
 			t.Errorf("%d is %q, want %q", code, got, want)
 		}
+	}
+}
+
+// bothKinds makes a copy of each kind, and says where such a copy belongs.
+var bothKinds = map[string]struct {
+	dir string
+	do  func(d *sql.DB, dir string) (string, error)
+}{
+	"before an update": {backupDir, func(d *sql.DB, dir string) (string, error) { return Backup(d, dir, SchemaVersion()) }},
+	"the day's":        {filepath.Join(backupDir, dailyDir), func(d *sql.DB, dir string) (string, error) { return CopyIfDue(d, dir, time.Now()) }},
+}
+
+// Until a copy is complete and has been looked over it does not have the
+// name of one: not when the program ends while it is made, and not when it
+// has come out damaged.
+func TestOnlyACompleteCopyHasTheNameOfOne(t *testing.T) {
+	real := copyInto
+	defer func() { copyInto = real }()
+	for name, kind := range bothKinds {
+		t.Run(name, func(t *testing.T) {
+			defer func() { copyInto = real }()
+			dir := t.TempDir()
+			watched(t, dir, 42000)
+			d, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			files := func() []string {
+				var out []string
+				entries, _ := os.ReadDir(filepath.Join(dir, kind.dir))
+				for _, e := range entries {
+					if !e.IsDir() {
+						out = append(out, e.Name())
+					}
+				}
+				return out
+			}
+
+			// It comes out damaged, in the middle, where nothing notices who
+			// only opens it. Then it is no copy, and that is said.
+			copyInto = func(d *sql.DB, out string) error {
+				if err := real(d, out); err != nil {
+					return err
+				}
+				overwrite(t, out, 80_000, bytes.Repeat([]byte("spoilt "), 2000))
+				return nil
+			}
+			if out, err := kind.do(d, dir); err == nil || out != "" {
+				t.Errorf("a damaged copy was kept: %q", out)
+			}
+			if left := files(); len(left) != 0 {
+				t.Errorf("a damaged copy is left: %v", left)
+			}
+
+			// The disk is full before it is complete.
+			copyInto = func(d *sql.DB, out string) error {
+				os.WriteFile(out, make([]byte, 5000), 0o600)
+				return errors.New("no room")
+			}
+			if out, err := kind.do(d, dir); err == nil || out != "" || len(files()) != 0 {
+				t.Errorf("half a copy was kept: %q %v", out, files())
+			}
+
+			// The program ends in the middle.
+			copyInto = func(d *sql.DB, out string) error {
+				os.WriteFile(out, make([]byte, 5000), 0o600)
+				panic("the end")
+			}
+			func() {
+				defer func() { recover() }()
+				kind.do(d, dir)
+			}()
+			if left := files(); len(left) != 1 || copyName.MatchString(left[0]) {
+				t.Errorf("what is left of it is called %v", left)
+			}
+			// What it left is in nobody's way.
+			copyInto = real
+			out, err := kind.do(d, dir)
+			if err != nil || !isGood(out) || filepath.Dir(out) != filepath.Join(dir, kind.dir) || len(files()) != 1 {
+				t.Errorf("the next copy: %q %v, and there is %v", out, err, files())
+			}
+		})
+	}
+}
+
+// The newest copy was good when it was made, and is not any more: a page in
+// the middle of it is spoilt. It opens, it has the accounts, and still the
+// one before it is used.
+func TestADamagedNewestCopyIsPassedOver(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	watched(t, dir, 41000)
+	makeCopy(t, dir, time.Now().Add(-75*time.Hour))
+	setPlace(t, dir, 42000)
+	makeCopy(t, dir, time.Now().Add(-50*time.Hour))
+	setPlace(t, dir, 43000)
+	newest := makeCopy(t, dir, time.Now().Add(-25*time.Hour))
+	overwrite(t, newest, 80_000, bytes.Repeat([]byte("spoilt "), 2000))
+	before, _ := os.ReadFile(newest)
+	os.Truncate(path, 3000)
+	d, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if place := placeIn(t, d); place != 42000 {
+		t.Errorf("the place is %d, want the one in the newest good copy, 42000", place)
+	}
+	var said string
+	if d.QueryRow(`PRAGMA integrity_check`).Scan(&said); said != "ok" {
+		t.Errorf("the database in use: %s", said)
+	}
+	if after, _ := os.ReadFile(newest); !bytes.Equal(before, after) {
+		t.Error("the damaged copy was changed or removed")
 	}
 }
