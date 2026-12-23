@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Matiaspnyhus/Local-media-project/internal/ids"
+	"github.com/Matiaspnyhus/Local-media-project/internal/library"
 	"github.com/Matiaspnyhus/Local-media-project/internal/metadata"
 	"github.com/Matiaspnyhus/Local-media-project/internal/playback"
 )
@@ -422,6 +423,7 @@ func (s *Server) loadItems(u *User, where, order string, args ...any) ([]itemVie
 			i = len(out)
 			at[v.ID] = i
 			v.Played = played != 0
+			v.PositionMs = library.Mark{Place: v.PositionMs, Length: progDur}.Resume()
 			v.Reasons = []string{}
 			out = append(out, v)
 			progDurs = append(progDurs, progDur)
@@ -527,7 +529,7 @@ func orEmpty(v []itemView) []itemView {
 // and how big the library is.
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	cont, err := s.loadItems(u, `p.position_ms > 0 AND p.played = 0`, `p.updated_at DESC`)
+	cont, err := s.loadItems(u, library.InProgress("p"), `p.updated_at DESC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Could not read the library.")
 		return
@@ -557,8 +559,10 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 // nextUp finds, for every show the user is part-way through, the episode
 // that follows the one they watched most recently.
 func (s *Server) nextUp(u *User) ([]itemView, error) {
-	// Step one: the shows this user has watched anything of (a short list).
-	srows, err := s.db.Query(`SELECT DISTINCT e.show_id FROM progress p JOIN items e ON e.id = p.item_id WHERE p.user_id = ? AND e.show_id IS NOT NULL`, u.ID)
+	// Step one: the shows this user has watched anything of (a short list),
+	// the 300 they watched last.
+	srows, err := s.db.Query(`SELECT e.show_id FROM progress p JOIN items e ON e.id = p.item_id WHERE p.user_id = ? AND e.show_id IS NOT NULL
+		GROUP BY e.show_id ORDER BY max(p.updated_at) DESC LIMIT 300`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -572,31 +576,20 @@ func (s *Server) nextUp(u *User) ([]itemView, error) {
 	if len(showIDs) == 0 {
 		return nil, nil
 	}
-	if len(showIDs) > 300 {
-		showIDs = showIDs[:300]
-	}
 	// Step two: those shows' episodes in order, through the show index.
-	rows, err := s.db.Query(`SELECT e.show_id, e.id, e.season_number, e.episode_number, COALESCE(p.played,0), COALESCE(p.position_ms,0), COALESCE(p.updated_at,0)
+	rows, err := s.db.Query(`SELECT e.show_id, e.id, e.season_number, e.episode_number, COALESCE(p.played,0), COALESCE(p.position_ms,0), COALESCE(p.duration_ms,0), COALESCE(p.updated_at,0)
 		FROM items e LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
 		WHERE e.kind = 'episode' AND e.show_id IN (?`+strings.Repeat(",?", len(showIDs)-1)+`)
 		ORDER BY e.show_id, e.season_number, e.episode_number`, append([]any{u.ID}, showIDs...)...)
 	if err != nil {
 		return nil, err
 	}
-	type ep struct {
-		id              string
-		season, episode int
-		played          bool
-		position, when  int64
-	}
-	byShow := map[string][]ep{}
+	byShow := map[string][]episodeMark{}
 	var order []string
 	for rows.Next() {
 		var show string
-		var e ep
-		var played int
-		rows.Scan(&show, &e.id, &e.season, &e.episode, &played, &e.position, &e.when)
-		e.played = played != 0
+		var e episodeMark
+		rows.Scan(&show, &e.id, &e.season, &e.episode, &e.Watched, &e.Place, &e.Length, &e.At)
 		if _, ok := byShow[show]; !ok {
 			order = append(order, show)
 		}
@@ -609,26 +602,8 @@ func (s *Server) nextUp(u *User) ([]itemView, error) {
 	}
 	var picks []pick
 	for _, show := range order {
-		eps := byShow[show]
-		last := -1
-		for i, e := range eps {
-			if e.when > 0 && (last < 0 || e.when > eps[last].when) {
-				last = i
-			}
-		}
-		if last < 0 || !eps[last].played {
-			continue // nothing watched, or mid-episode: that is "continue watching"
-		}
-		for i := last + 1; i < len(eps); i++ {
-			if eps[i].season == 0 {
-				continue // specials are never "next"
-			}
-			if !eps[i].played {
-				if eps[i].position == 0 {
-					picks = append(picks, pick{eps[i].id, eps[last].when})
-				}
-				break
-			}
+		if id, when := nextEpisode(byShow[show]); id != "" {
+			picks = append(picks, pick{id, when})
 		}
 	}
 	if len(picks) == 0 {
@@ -647,6 +622,46 @@ func (s *Server) nextUp(u *User) ([]itemView, error) {
 	}
 	sort.Slice(items, func(i, j int) bool { return rank[items[i].ID] < rank[items[j].ID] })
 	return items, nil
+}
+
+// episodeMark is an episode with what one viewer has watched of it.
+type episodeMark struct {
+	id              string
+	season, episode int
+	library.Mark
+}
+
+// nextEpisode is the episode of a show that comes next for a viewer, with
+// the time they last watched something of it, or "" when there is none. It
+// is the first one they have not watched after the one they watched last.
+// Whoever is in the middle of an episode finds that one under "Continue
+// watching", so nothing is next then. The episodes come in their order.
+func nextEpisode(eps []episodeMark) (id string, when int64) {
+	last := -1
+	for i, e := range eps {
+		// A mark that says neither is one an earlier version left when an
+		// episode was only opened.
+		if e.Watched || e.Resume() > 0 {
+			// Of several marked in the same moment (a whole season at
+			// once), the latest episode counts.
+			if last < 0 || e.At >= eps[last].At {
+				last = i
+			}
+		}
+	}
+	if last < 0 || eps[last].Resume() > 0 {
+		return "", 0
+	}
+	for _, e := range eps[last+1:] {
+		if e.season == 0 || e.Watched && e.Resume() == 0 {
+			continue // specials are never "next"
+		}
+		if e.Resume() > 0 {
+			return "", 0
+		}
+		return e.id, eps[last].At
+	}
+	return "", 0
 }
 
 func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
@@ -685,18 +700,32 @@ func (s *Server) handleShow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type season struct {
+		ID       string     `json:"id"`
 		Number   int        `json:"number"`
 		Title    string     `json:"title"`
 		Episodes []itemView `json:"episodes"`
 	}
-	var seasons []season
+	seasonIDs := map[int]string{}
+	rows, err := s.db.Query(`SELECT season_number, id FROM items WHERE parent_id=? AND kind='season'`, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Could not read the library.")
+		return
+	}
+	for rows.Next() {
+		var number int
+		var seasonID string
+		rows.Scan(&number, &seasonID)
+		seasonIDs[number] = seasonID
+	}
+	rows.Close()
+	seasons := []season{} // an empty list is sent as one, never as null
 	for _, e := range eps {
 		if len(seasons) == 0 || seasons[len(seasons)-1].Number != e.Season {
 			title := fmt.Sprintf("Season %d", e.Season)
 			if e.Season == 0 {
 				title = "Specials"
 			}
-			seasons = append(seasons, season{Number: e.Season, Title: title})
+			seasons = append(seasons, season{ID: seasonIDs[e.Season], Number: e.Season, Title: title})
 		}
 		seasons[len(seasons)-1].Episodes = append(seasons[len(seasons)-1].Episodes, e)
 	}

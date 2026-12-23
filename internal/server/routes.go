@@ -41,6 +41,8 @@ func (s *Server) routeTable() []Route {
 		{"POST", "/api/items/{id}/play", Session, s.handlePlay},
 		{"GET", "/api/items/{id}/poster", Session, s.handlePoster},
 		{"PUT", "/api/items/{id}/progress", Session, s.handleProgress},
+		{"PUT", "/api/items/{id}/watched", Session, s.handleWatched},
+		{"DELETE", "/api/items/{id}/place", Session, s.handleForgetPlace},
 		{"PUT", "/api/items/{id}/choice", Session, s.handleChoice},
 		{"POST", "/api/items/{id}/open-local", Session, s.handleOpenLocal},
 		{"GET", "/api/items/{id}/handoff", Session, s.handleHandoff},
@@ -201,45 +203,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.forgetCaps(u.SessionID)
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", HttpOnly: true, MaxAge: -1, SameSite: http.SameSiteLaxMode})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r)
-	itemID := chi.URLParam(r, "id")
-	var in struct {
-		PositionMs int64 `json:"positionMs"`
-		DurationMs int64 `json:"durationMs"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	if !ids.Valid(itemID) || in.PositionMs < 0 || in.DurationMs < 0 {
-		writeErr(w, http.StatusBadRequest, "Bad progress.")
-		return
-	}
-	var one int
-	if err := s.db.QueryRow(`SELECT 1 FROM items WHERE id=?`, itemID).Scan(&one); err != nil {
-		writeErr(w, http.StatusNotFound, "Not found.")
-		return
-	}
-	// What is saved is the film's own time. This player's clock may run
-	// ahead of it (see playerClocks), and its timeline is then as much
-	// longer.
-	if ahead := s.clockAhead(u.SessionID, itemID); ahead > 0 {
-		in.PositionMs, in.DurationMs = max(in.PositionMs-ahead, 0), max(in.DurationMs-ahead, 0)
-	}
-	played := 0
-	if in.DurationMs > 0 && in.PositionMs*100 >= in.DurationMs*92 {
-		played = 1
-	}
-	_, err := s.db.Exec(`INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES(?,?,?,?,?,?)
-		ON CONFLICT(user_id,item_id) DO UPDATE SET position_ms=excluded.position_ms, duration_ms=excluded.duration_ms,
-		played=excluded.played, updated_at=excluded.updated_at`, u.ID, itemID, in.PositionMs, in.DurationMs, played, time.Now().Unix())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "Could not save progress.")
-		return
-	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
