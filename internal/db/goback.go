@@ -74,7 +74,7 @@ var carried = []string{
 	  WHERE nv.item_id NOT IN (SELECT id FROM items)`,
 	`CREATE TEMP TABLE place AS SELECT {progress} FROM since.progress WHERE item_id IN (SELECT now FROM temp.same_film)`,
 	`UPDATE temp.place SET item_id = (SELECT was FROM temp.same_film WHERE now = place.item_id)`,
-	`INSERT OR REPLACE INTO progress({progress}) SELECT {progress} FROM temp.place`,
+	`INSERT OR REPLACE INTO progress({progress}) SELECT {progress} FROM temp.place ORDER BY updated_at`,
 	`DELETE FROM prefs`,
 	`INSERT INTO prefs({prefs}) SELECT {prefs} FROM since.prefs`,
 	`DELETE FROM track_memory WHERE scope_id IN (SELECT id FROM since.items)`,

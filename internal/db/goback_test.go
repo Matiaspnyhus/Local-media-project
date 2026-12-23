@@ -319,7 +319,8 @@ func TestComingBackAfterGoingBack(t *testing.T) {
 // A folder was taken out and added again since the update, so it and all the
 // films in it have other ids. They are the same folder and the same films to
 // anybody who watches them. The film that had been watched on is where it was
-// left, and the ones that had not are where they were before the update.
+// left, and the ones that had not are where they were before the update. Two
+// copies that are two films now were one before: the place reached last counts.
 func TestGoingBackWithAFolderThatWasAddedAgain(t *testing.T) {
 	dir, copied := updated(t)
 	d, err := Open(dir)
@@ -329,10 +330,10 @@ func TestGoingBackWithAFolderThatWasAddedAgain(t *testing.T) {
 	if _, err := d.Exec(`
 	DELETE FROM libraries WHERE id='l1';
 	INSERT INTO libraries(id,name,path,created_at) VALUES('n1','Films','D:\Films',990);
-	INSERT INTO items(id,library_id,kind,title,sort_title,year,created_at) VALUES('nm1','n1','movie','Amélie','amelie',2001,990),('nm3','n1','movie','Gone Away','gone away',1990,990),('nm9','n1','movie','New Here','new here',2020,990);
-	INSERT INTO versions VALUES('nv1','nm1',''),('nv3','nm3',''),('nv9','nm9','');
-	INSERT INTO files(id,version_id,library_id,rel_path,size,mtime) VALUES('nf1','nv1','n1','Amélie (2001)/Amélie (2001).mkv',7000,90),('nf3','nv3','n1','Gone Away (1990).mkv',7001,90),('nf9','nv9','n1','New Here (2020).mkv',7009,90);
-	INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES('u1','nm1',5000000,7300000,0,995),('u1','nm9',7,8,0,996);
+	INSERT INTO items(id,library_id,kind,title,sort_title,year,created_at) VALUES('nm1','n1','movie','Amélie','amelie',2001,990),('nm3','n1','movie','Gone Away','gone away',1990,990),('nm9','n1','movie','New Here','new here',2020,990),('nm2','n1','movie','Quiet Harbour','quiet harbour',2011,990),('nm8','n1','movie','Quiet Harbour UHD','quiet harbour uhd',2011,990);
+	INSERT INTO versions VALUES('nv1','nm1',''),('nv3','nm3',''),('nv9','nm9',''),('nv2','nm2',''),('nv8','nm8','');
+	INSERT INTO files(id,version_id,library_id,rel_path,size,mtime) VALUES('nf1','nv1','n1','Amélie (2001)/Amélie (2001).mkv',7000,90),('nf3','nv3','n1','Gone Away (1990).mkv',7001,90),('nf9','nv9','n1','New Here (2020).mkv',7009,90),('nf2','nv2','n1','Quiet Harbour (2011)/Quiet Harbour (2011) - 1080p.mkv',8000,90),('nf8','nv8','n1','Quiet Harbour (2011)/Quiet Harbour (2011) - 2160p.mkv',9000,90);
+	INSERT INTO progress(user_id,item_id,position_ms,duration_ms,played,updated_at) VALUES('u1','nm1',5000000,7300000,0,995),('u1','nm9',7,8,0,996),('u1','nm2',3000000,6000000,0,998),('u1','nm8',2000000,6000000,0,997);
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +343,7 @@ func TestGoingBackWithAFolderThatWasAddedAgain(t *testing.T) {
 	}
 	_, d = layout(t, filepath.Join(dir, FileName))
 	for q, want := range map[string]string{
-		`SELECT user_id||':'||item_id||':'||position_ms||':'||played FROM progress WHERE item_id LIKE 'm%' ORDER BY item_id, user_id`: `u1:m1:5000000:0 u2:m1:0:1 u1:m3:1000000:0`,
+		`SELECT user_id||':'||item_id||':'||position_ms||':'||played FROM progress WHERE item_id LIKE 'm%' ORDER BY item_id, user_id`: `u1:m1:5000000:0 u2:m1:0:1 u1:m2:3000000:0 u1:m3:1000000:0`,
 		`SELECT id||':'||path FROM libraries ORDER BY id`:  `l1:D:\Films l2:/srv/TV é #1`,
 		`SELECT count(*) FROM files WHERE library_id='l1'`: `5`,
 		`SELECT count(*) FROM pragma_foreign_key_check`:    `0`,
