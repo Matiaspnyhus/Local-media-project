@@ -48,6 +48,9 @@ type Convert struct {
 	// Deinterlace says that frames made up of two half-pictures, as TV has
 	// them, are made into whole ones first.
 	Deinterlace bool
+	// HalfTicks says that some of the film's frames are shown half-way between
+	// two of the converted picture's ticks (see PictureFacts.HalfTicks).
+	HalfTicks bool
 	// Colour is what the film's colours are, and Tone how they are made into
 	// normal ones where the film is HDR (see PictureFacts.Colour).
 	Colour Colour
@@ -208,6 +211,13 @@ func convertArgs(spec Spec, startSeg int) []string {
 	// every run: a frame the film lacks is filled with the one before it, and
 	// a run that starts in the middle is filled from the film's start with
 	// its first frame, which the next step drops.
+	if c.HalfTicks {
+		// A frame goes to the tick nearest to it. Some of this film's lie
+		// half-way between two, give or take a millisecond, and would go now
+		// to the one and now to the other. A quarter of a tick later there is
+		// no doubt where any of them belongs, and each gets its own.
+		chain = append(chain, fmt.Sprintf("setpts=PTS+%d/%d/4/TB", c.Den, c.Num))
+	}
 	chain = append(chain, fmt.Sprintf("fps=%d/%d:start_time=%s", c.Num, c.Den, clock(c.AnchorMs)))
 	if jump {
 		chain = append(chain, "trim=start="+from)

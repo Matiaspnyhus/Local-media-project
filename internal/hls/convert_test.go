@@ -161,6 +161,25 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 		}
 		films[key] = p
 		return p
+	case "dvdfilm", "dvdseries":
+		// What an American DVD has, kept in a Matroska file: a cinema film,
+		// or a series that is film with some video in the middle.
+		part := func(seconds, rate, steps string, more ...string) []byte {
+			made := runFfmpeg(t, ffmpeg, nil, append(append([]string{"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=" + rate + ":duration=" + seconds, "-vf", steps,
+				"-c:v", "mpeg2video", "-g", "12", "-bf", "2", "-b:v", "3M", "-pix_fmt", "yuv420p"}, more...), "-f", "mpeg2video", "-")...)
+			return bytes.TrimSuffix(made, []byte{0, 0, 1, 0xb7}) // it says at its end that there is no more
+		}
+		whole := asOnDVD(part("6", "24000/1001", "null"))
+		if name == "dvdseries" {
+			whole = append(whole, part("4", "60000/1001", "interlace=scan=tff:lowpass=0", "-flags", "+ildct+ilme")...)
+			whole = append(whole, asOnDVD(part("4", "24000/1001", "null"))...)
+		}
+		// (Through the kind of file a DVD has, in which each picture gets the
+		// time it is shown at.)
+		disc := strings.TrimSuffix(p, ".mkv") + ".mpg"
+		runFfmpeg(t, ffmpeg, whole, "-f", "mpegvideo", "-fflags", "+genpts", "-i", "-", "-c", "copy", "-f", "vob", disc)
+		recipe = join([]string{"-fflags", "+genpts", "-i", disc}, snd(map[string]string{"dvdfilm": "6", "dvdseries": "14"}[name]),
+			[]string{"-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "ac3", "-b:a", "96k", p})
 	default:
 		t.Fatalf("no recipe for a film called %q", name)
 	}
@@ -179,6 +198,40 @@ func convertFilm(t *testing.T, ffmpeg, name string) string {
 var ableHere = sync.OnceValues(func() (Abilities, error) {
 	return ReadAbilities(context.Background(), probe.FindFFmpeg())
 })
+
+// asOnDVD marks the pictures of a film in MPEG-2 the way an American DVD does:
+// 29.97 a second, and every second one stays for three half-pictures instead
+// of two.
+func asOnDVD(film []byte) []byte {
+	type picture struct{ number, at int }
+	var pictures []picture
+	before, here := 0, 0 // pictures are numbered anew in each group
+	for i := 0; i+9 < len(film); i++ {
+		if film[i] != 0 || film[i+1] != 0 || film[i+2] != 1 {
+			continue
+		}
+		switch b := film[i+3:]; {
+		case b[0] == 0xb3: // the head of the film: its rate is the fourth in the list
+			b[4] = b[4]&0xf0 | 4
+		case b[0] == 0xb5 && b[1]>>4 == 1: // and more of it: not all its frames are whole
+			b[2] &^= 0x08
+		case b[0] == 0xb8: // a group begins
+			before, here = before+here, 0
+		case b[0] == 0: // a picture, with its number in the group
+			pictures = append(pictures, picture{before + int(b[1])<<2 + int(b[2]>>6), 0})
+			here++
+		case b[0] == 0xb5 && b[1]>>4 == 8: // and more of it, where the marks go
+			pictures[len(pictures)-1].at = i
+		}
+	}
+	for _, p := range pictures {
+		// Which half-picture comes first, and whether it comes once more.
+		marks := [4]byte{0x82, 0x00, 0x02, 0x80}[p.number%4]
+		film[p.at+7] = film[p.at+7]&^0x82 | marks
+		film[p.at+8] |= 0x80 // the picture is whole
+	}
+	return film
+}
 
 func abilitiesHere(t *testing.T) Abilities {
 	t.Helper()
@@ -309,6 +362,8 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 		{"dolby5", []string{""}},
 		{"tv50i", []string{""}},
 		{"changing", []string{""}},
+		{"dvdfilm", []string{""}},
+		{"dvdseries", []string{"ac3"}},
 	} {
 		src := convertFilm(t, ffmpeg, film.name)
 		if film.name == "dolby5" && !abilitiesHere(t).ToneMapsDolbyVision() {
@@ -343,6 +398,10 @@ func TestEveryConvertedChunkBeginsWhereTheListSays(t *testing.T) {
 			case "hdr10", "hlg", "dolby5":
 				if want := map[string]Light{"hdr10": PQ, "hlg": HLG, "dolby5": DolbyVision}[film.name]; c.Colour.Light != want || c.Tone == NoTone || c.Deinterlace {
 					t.Errorf("a film in HDR is converted as %+v, way %d, half-pictures made whole: %v", c.Colour, c.Tone, c.Deinterlace)
+				}
+			case "dvdfilm", "dvdseries":
+				if want := map[string]int64{"dvdfilm": 24000, "dvdseries": 30000}[film.name]; c.Num != want || c.Den != 1001 || c.HalfTicks != (film.name == "dvdseries") {
+					t.Errorf("converted at %d/%d pictures a second, some half-way between two ticks: %v", c.Num, c.Den, c.HalfTicks)
 				}
 			case "changing":
 				out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height,interlaced_frame,color_space", "-of", "csv=p=0", src).Output()

@@ -18,7 +18,7 @@ import (
 // are kept are to be kept together with this number, and looked up again if
 // it is another one by now: it goes up whenever a look at a film finds more
 // than it used to, or finds something differently.
-const FactsVersion = 1
+const FactsVersion = 2
 
 // PictureFacts is what has to be known about a film before its picture can
 // be converted: where its clock stands, how fast its frames come, what
@@ -48,6 +48,9 @@ type PictureFacts struct {
 	// the film has, or the nearest to it.
 	RateNum int64 `json:"rateNum"`
 	RateDen int64 `json:"rateDen"`
+	// HalfTicks says that some frames of the film are shown half-way between
+	// two ticks of that rate (see dvdPace).
+	HalfTicks bool `json:"halfTicks,omitempty"`
 	// Width and Height are the frame as stored, in pixels, less the edges
 	// that the file says are not to be seen, where ffmpeg goes by that.
 	// SarNum:SarDen is the shape of one pixel (1:1 is square; DVDs and some
@@ -189,7 +192,7 @@ func (f PictureFacts) LeadMs() int64 {
 // this PC's ffmpeg can do, is added by Prepare, which is the function to call.
 func (f PictureFacts) Lattice() (Grid, Convert) {
 	g, c := Lattice(f.StartMs, f.LastMs, f.EndMs, f.RateNum, f.RateDen)
-	c.ContainerStartMs, c.LeadMs, c.SoundLasts, c.Colour = f.ContainerStartMs, f.LeadMs(), f.SoundLasts, f.Colour()
+	c.ContainerStartMs, c.LeadMs, c.SoundLasts, c.Colour, c.HalfTicks = f.ContainerStartMs, f.LeadMs(), f.SoundLasts, f.Colour(), f.HalfTicks
 	if f.Rotation == 0 && !f.rgb() {
 		// Only a recording has frames of more than one size, and none is
 		// stored like this. (A picture that is to be turned is turned before
@@ -241,6 +244,89 @@ func snapRate(avg, base float64) (num, den int64) {
 		}
 	}
 	return 25, 1 // the file says nothing at all: any rate shows its frames
+}
+
+// How the pictures of an American DVD are read.
+//
+// Such a DVD shows 29.97 frames a second, each made of two half-pictures, and
+// a cinema film has 23.976 pictures a second. Most DVDs of films store those
+// pictures whole and have the player show every second one for three
+// half-pictures instead of two: 50 ms, and then 33. What is said of the rate
+// is still 29.97. Put on the ticks of that rate, every other picture falls
+// half-way between two of them, and in a Matroska file, whose times are in
+// whole milliseconds, it is rounded now this way and now that: about twice a
+// second two pictures land on one tick, and one of them is lost.
+//
+// So such a file is looked at in a few places, and what is found there
+// decides. Where every place has the pictures of a film, the film is
+// converted at the rate it was filmed at: then each picture has a tick of its
+// own and all stay equally long, as they do in the cinema. Many series are
+// part film and part video, which does have 29.97 pictures a second. They keep
+// that rate, and their frames are put on their ticks in a way that loses none
+// (see convertArgs).
+const (
+	dvdPlaces  = 8    // how many places are looked at, from the beginning to the end
+	dvdPlaceMs = 6000 // and how much of the film at each
+)
+
+// dvdPace says how the pictures of a film stated to have 29.97 a second come,
+// by when some of them are shown: any that stay for three half-pictures, and
+// all as in a cinema film, wherever it was looked. The times are of several
+// places in the film, in any order.
+func dvdPace(times []int64) (some, all bool) {
+	times = slices.Compact(slices.Sorted(slices.Values(times)))
+	places, films := 0, 0
+	twos, threes := 0, 0 // how many pictures stay for two half-pictures here, and how many for three
+	for i := 1; i <= len(times); i++ {
+		if i < len(times) && times[i]-times[i-1] < 1000 {
+			// (Any other distance is a hole: at the end of a place some of
+			// the last pictures shown have not been read yet.)
+			switch stays := times[i] - times[i-1]; {
+			case stays >= 32 && stays <= 35:
+				twos++
+			case stays >= 49 && stays <= 51:
+				threes++
+			}
+			continue
+		}
+		// Here one place ends. In a film there are as many of one as of the
+		// other, give or take one in forty: a fifth of a second of video
+		// among six of film is more than that.
+		if n := twos + threes; n >= 40 {
+			if places++; max(twos-threes, threes-twos)*40 <= n {
+				films++
+			}
+		}
+		some = some || threes > 0
+		twos, threes = 0, 0
+	}
+	return some, places > 0 && films == places
+}
+
+// readDVD looks at how the pictures come in a film that may be from an
+// American DVD, as dvdPace has it. look asks ffprobe about the film's picture.
+func (f *PictureFacts) readDVD(look func(...string) ([]byte, error)) {
+	if f.Codec != "mpeg2video" || !f.matroska() || f.RateNum != 30000 || f.RateDen != 1001 {
+		return
+	}
+	var places []string
+	for n := range int64(dvdPlaces) {
+		at := f.StartMs + n*max(0, max(f.LastMs, f.EndMs)-f.StartMs-dvdPlaceMs)/(dvdPlaces-1)
+		places = append(places, clock(at)+"%+"+strconv.Itoa(dvdPlaceMs/1000))
+	}
+	out, err := look("-show_entries", "packet=pts_time", "-read_intervals", strings.Join(places, ","))
+	if err != nil {
+		return // it is then taken for what it says it is
+	}
+	times, _, err := parsePackets(out)
+	if err != nil {
+		return
+	}
+	some, all := dvdPace(times)
+	if all {
+		f.RateNum, f.RateDen = 24000, 1001
+	}
+	f.HalfTicks = some && !all
 }
 
 // What ffprobe prints, as far as it is read here. Nearly every value is
@@ -638,7 +724,8 @@ const tailMs = 8000
 // reads the film through, unless the film is a few seconds long or does not
 // say how long it is. A film of which the first look finds nothing said
 // about its colours is asked once more for that, which reads its first few
-// lines and no more.
+// lines and no more, and one that may be from an American DVD for how its
+// pictures come, which reads a few seconds here and there (see readDVD).
 func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, error) {
 	if ffprobe == "" {
 		return PictureFacts{}, errors.New("ffprobe is not available")
@@ -751,6 +838,9 @@ func ProbePicture(ctx context.Context, ffprobe, path string) (PictureFacts, erro
 		// The picture goes on after what was taken for the end of the file,
 		// counted from zero: whatever wrote this file did note its length.
 		f.EndMs += f.ContainerStartMs
+	}
+	if f.readDVD(run); ctx.Err() != nil {
+		return f, ctx.Err()
 	}
 	// Which sound tracks are still going when the picture ends: the ones
 	// with sound in the last few seconds before its last frame, or after it.

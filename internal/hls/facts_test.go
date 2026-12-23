@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -238,7 +239,7 @@ func TestPictureFactsFromTheFirstFrame(t *testing.T) {
 // must go up with every change to what is found: this list is what goes with
 // the number below it, and a change to one is a change to both.
 func TestTheFactsGoUpInNumberWhenTheyChange(t *testing.T) {
-	const version, found = 1, "start last containerStart end codec pixels rateNum rateDen width height sarNum sarDen rotation cutLines fieldOrder range matrix primaries transfer dovi doviBase format keyGap soundLasts"
+	const version, found = 2, "start last containerStart end codec pixels rateNum rateDen halfTicks width height sarNum sarDen rotation cutLines fieldOrder range matrix primaries transfer dovi doviBase format keyGap soundLasts"
 	var names []string
 	for of, n := reflect.TypeOf(PictureFacts{}), 0; n < of.NumField(); n++ {
 		name, _, _ := strings.Cut(of.Field(n).Tag.Get("json"), ",")
@@ -385,6 +386,83 @@ func TestFrameRatesAreSnappedToTheUsualOnes(t *testing.T) {
 		if num, den := snapRate(rate(c.avg), rate(c.base)); num != c.num || den != c.den {
 			t.Errorf("a picture at %q frames a second (counted in %q) is converted at %d/%d, want %d/%d", c.avg, c.base, num, den, c.num, c.den)
 		}
+	}
+}
+
+// How the pictures of an American DVD come, by when they are shown: those of a
+// film stay for three half-pictures and for two by turns, those of video for
+// two.
+func TestHowThePicturesOfAnAmericanDVDCome(t *testing.T) {
+	// So many pictures from this moment on, for so many half-pictures each, by
+	// turns, in whole milliseconds as Matroska has them.
+	row := func(from float64, n int, stays ...float64) (times []int64) {
+		at := from
+		for i := range n {
+			times = append(times, int64(math.Round(at)))
+			at += stays[i%len(stays)] * 1001 / 60
+		}
+		return times
+	}
+	join := func(rows ...[]int64) (all []int64) {
+		for _, r := range rows {
+			all = append(all, r...)
+		}
+		return all
+	}
+	for _, c := range []struct {
+		what      string
+		times     []int64
+		some, all bool
+	}{
+		{"a film", join(row(0, 144, 3, 2), row(600000, 144, 2, 3), row(1200007, 144, 3, 2)), true, true},
+		{"the places in another order", join(row(1200007, 144, 3, 2), row(0, 144, 3, 2)), true, true},
+		{"places that overlap", join(row(0, 144, 3, 2), row(0, 288, 3, 2)), true, true},
+		{"a film whose turns change once in a place", join(row(0, 71, 3, 2), row(0+71*2.5*1001/60+1001/120.0, 73, 3, 2)), true, true},
+		{"video", join(row(0, 180, 2), row(600000, 180, 2)), false, false},
+		{"a film with video in one of three places", join(row(0, 144, 3, 2), row(600000, 180, 2), row(1200000, 144, 3, 2)), true, false},
+		{"half a second of video at one place", join(row(0, 144, 3, 2), row(600000, 132, 3, 2), row(600000+132*2.5*1001/60, 15, 2)), true, false},
+		{"video with a little film", join(row(0, 170, 2), row(170*2*1001/60, 8, 3, 2), row(600000, 180, 2)), true, false},
+		{"pictures at the end of a place that were not read", append(row(0, 141, 3, 2), 6048), true, true},
+		{"a picture missing in the middle", append(row(0, 60, 3, 2), row(61*2.5*1001/60, 80, 2, 3)...), true, true},
+		{"too few to say", row(0, 30, 3, 2), true, false},
+		{"one", []int64{0}, false, false},
+		{"none", nil, false, false},
+		{"film from another part of the world", row(0, 144, 2.4), false, false},
+	} {
+		if some, all := dvdPace(c.times); some != c.some || all != c.all {
+			t.Errorf("%s: some stay for three half-pictures: %v, all as in a film: %v; want %v and %v", c.what, some, all, c.some, c.all)
+		}
+	}
+	// Only such a film is looked at more closely, once, from its beginning to
+	// its end, and what cannot be found out changes nothing.
+	dvd := PictureFacts{Codec: "mpeg2video", Format: "matroska,webm", RateNum: 30000, RateDen: 1001, StartMs: 40, LastMs: 6000000, EndMs: 6000040}
+	for what, c := range map[string]struct {
+		change func(*PictureFacts)
+		asked  int
+	}{
+		"a DVD": {func(*PictureFacts) {}, 1}, "one on its disc": {func(f *PictureFacts) { f.Format = "mpeg" }, 0}, "a European one": {func(f *PictureFacts) { f.RateNum, f.RateDen = 25, 1 }, 0},
+		"one that says it is a film": {func(f *PictureFacts) { f.RateNum = 24000 }, 0}, "a film in another format": {func(f *PictureFacts) { f.Codec = "h264" }, 0},
+	} {
+		f, asked := dvd, 0
+		c.change(&f)
+		before := f
+		f.readDVD(func(a ...string) ([]byte, error) {
+			asked++
+			if got := strings.Join(a, " "); !strings.Contains(got, "-read_intervals 0.040%+6,856.325%+6,") || !strings.HasSuffix(got, ",5994.040%+6") || strings.Count(got, "%") != 8 {
+				t.Errorf("%s: looked at in places: %s", what, got)
+			}
+			return nil, errors.New("no")
+		})
+		if asked != c.asked || f != before {
+			t.Errorf("%s: asked about %d times, want %d; %+v became %+v", what, asked, c.asked, before, f)
+		}
+	}
+	dvd.LastMs, dvd.EndMs, dvd.StartMs = 0, 0, 0 // nothing known of its length: its beginning says it
+	dvd.readDVD(func(a ...string) ([]byte, error) {
+		return []byte(`{"packets":[{"pts_time":"0.000"},{"pts_time":"0.050"}]}`), nil
+	})
+	if dvd.RateNum != 30000 || !dvd.HalfTicks {
+		t.Errorf("two pictures, 50 ms apart: %+v", dvd)
 	}
 }
 
